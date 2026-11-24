@@ -1,0 +1,125 @@
+# Euryphos endpoint API protocol — current baseline
+
+**Status:** Early implementation contract copied from the current Euryphos server handlers. Not yet versioned as a stable public API. Keep the server and agent implementations synchronized and add contract tests before release.
+
+Base URL is the configured Euryphos server origin. All request/response bodies use JSON. Device and administrator authentication use `Authorization: Bearer <token>`.
+
+## Endpoint enrollment
+
+`POST /api/v1/enrollment`
+
+Uses the shared enrollment token as the bearer credential.
+
+Request:
+
+```json
+{
+  "hostname": "workstation-01",
+  "os_family": "linux",
+  "os_version": "Debian GNU/Linux 13"
+}
+```
+
+Response (`201 Created`):
+
+```json
+{
+  "device_id": "<server-generated-id>",
+  "device_token": "<one-time-issued-device-token>",
+  "status": "pending_approval"
+}
+```
+
+The agent must store the device ID and token securely. The server stores a token hash and requires administrator approval before device-authenticated operations succeed.
+
+## Administrator device actions
+
+- `POST /api/v1/devices/{id}/approve` — administrator bearer token; changes pending device to approved.
+- `POST /api/v1/devices/{id}/revoke` — administrator bearer token; revokes device and clears its stored token hash.
+- `GET /api/v1/devices` — administrator bearer token; lists devices.
+
+## Heartbeat
+
+`POST /api/v1/devices/{id}/heartbeat`
+
+Requires the device token. The server accepts a JSON object containing optional `hostname`, `os_family`, and `os_version` fields. The agent currently sends the system metadata object.
+
+Successful response includes:
+
+```json
+{"status":"ok","server_time":"<RFC3339 timestamp>"}
+```
+
+## Inventory upload
+
+`POST /api/v1/devices/{id}/inventory`
+
+Requires the device token.
+
+Request:
+
+```json
+{
+  "category": "software",
+  "payload": [{"name":"example-package","version":"1.2.3","package_manager":"dpkg"}],
+  "observed_at": "2026-11-24T12:00:00Z"
+}
+```
+
+`category` must be non-empty and at most 80 characters. `payload` must be valid JSON. `observed_at` is an RFC3339 timestamp; the server supplies a time when omitted. Successful response: `202 Accepted` with `{"status":"accepted"}`.
+
+## Job polling
+
+`GET /api/v1/devices/{id}/jobs/next`
+
+Requires the device token. The server atomically claims one queued job target for the device. When no job is waiting:
+
+```json
+{"job":null}
+```
+
+When a job is available:
+
+```json
+{
+  "job": {
+    "id": "<job-id>",
+    "action": "inventory.refresh",
+    "payload": {}
+  }
+}
+```
+
+The server currently accepts these action strings at job creation: `inventory.refresh`, `patch.scan`, `patch.install`, `software.install`, `software.uninstall`, `configuration.apply`, `service.control`, `device.reboot`, `device.shutdown`, and `agent.update`. This allowlist does not mean their client executors are implemented.
+
+## Job result
+
+`POST /api/v1/devices/{id}/jobs/{job}/result`
+
+Requires the device token.
+
+Request:
+
+```json
+{
+  "status": "succeeded",
+  "result": {"message":"Inventory refreshed"},
+  "error": ""
+}
+```
+
+Accepted statuses: `started`, `succeeded`, `failed`, `cancelled`. `started` is stored as `running`. Missing `result` defaults to an empty object. Successful response: `{"status":"recorded"}`.
+
+## Administrator job operations
+
+- `POST /api/v1/jobs` — administrator bearer token. Request contains `action`, a non-empty `device_ids` array (up to 10,000 entries), and optional JSON `payload`. Response returns `job_id`, `status`, and `target_count`.
+- `GET /api/v1/jobs/{id}` — administrator bearer token. Returns job status and per-device execution state.
+
+## Current limitations and protocol hardening required
+
+- There is no stable protocol version negotiation yet.
+- The current implementation does not define a common structured error envelope or retry/idempotency contract.
+- TLS is a deployment requirement but is not terminated by this HTTP server implementation itself.
+- The agent does not yet implement all job executors, robust retry/backoff, or certificate-authority configuration.
+- Authentication secrets, token rotation/re-enrollment, request replay protection, and job expiry require further design and tests.
+- Add shared JSON Schema/OpenAPI definitions and automated contract tests that launch the real server and execute the built agent.

@@ -1,0 +1,242 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	ServerURL       string `json:"server_url"`
+	DeviceID        string `json:"device_id"`
+	DeviceToken     string `json:"device_token"`
+	EnrollmentToken string `json:"enrollment_token,omitempty"`
+	IntervalSeconds int    `json:"interval_seconds"`
+}
+type Client struct {
+	cfg  Config
+	http *http.Client
+}
+
+func main() {
+	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
+	enroll := flag.Bool("enroll", false, "enroll this endpoint")
+	flag.Parse()
+	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"), IntervalSeconds: 30}
+	if b, e := os.ReadFile(*configPath); e == nil {
+		_ = json.Unmarshal(b, &cfg)
+	}
+	if cfg.ServerURL == "" {
+		fatal("EURYPHOS_SERVER_URL or config server_url is required")
+	}
+	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
+	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}
+	if *enroll || cfg.DeviceID == "" {
+		if err := c.enroll(*configPath); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if cfg.IntervalSeconds < 5 {
+		cfg.IntervalSeconds = 30
+	}
+	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
+	defer ticker.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		if err := c.cycle(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos agent:", err)
+		}
+		cancel()
+		<-ticker.C
+	}
+}
+func (c *Client) enroll(path string) error {
+	if c.cfg.EnrollmentToken == "" {
+		return errors.New("enrollment token is required")
+	}
+	sys := systemInfo()
+	body := map[string]any{"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
+	var out struct {
+		DeviceID    string `json:"device_id"`
+		DeviceToken string `json:"device_token"`
+	}
+	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, c.cfg.EnrollmentToken); err != nil {
+		return err
+	}
+	c.cfg.DeviceID = out.DeviceID
+	c.cfg.DeviceToken = out.DeviceToken
+	c.cfg.EnrollmentToken = ""
+	if err := saveConfig(path, c.cfg); err != nil {
+		return err
+	}
+	fmt.Println("Enrolled as", c.cfg.DeviceID, "(awaiting administrator approval)")
+	return nil
+}
+func (c *Client) cycle(ctx context.Context) error {
+	sys := systemInfo()
+	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", sys, nil, c.cfg.DeviceToken); err != nil {
+		return err
+	}
+	for _, item := range []struct {
+		name string
+		data any
+	}{{"system", sys}, {"software", softwareInventory()}} {
+		if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/inventory", map[string]any{"category": item.name, "payload": item.data, "observed_at": time.Now().UTC()}, nil, c.cfg.DeviceToken); err != nil {
+			return err
+		}
+	}
+	var next struct {
+		Job *struct {
+			ID      string         `json:"id"`
+			Action  string         `json:"action"`
+			Payload map[string]any `json:"payload"`
+		} `json:"job"`
+	}
+	if err := c.request(ctx, "GET", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/next", nil, &next, c.cfg.DeviceToken); err != nil {
+		return err
+	}
+	if next.Job != nil {
+		return c.execute(ctx, next.Job.ID, next.Job.Action, next.Job.Payload)
+	}
+	return nil
+}
+func (c *Client) execute(ctx context.Context, id, action string, payload map[string]any) error {
+	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
+	state := "failed"
+	switch action {
+	case "inventory.refresh":
+		result = map[string]any{"message": "Inventory refreshed"}
+		state = "succeeded"
+	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "service.control", "device.reboot", "device.shutdown", "agent.update":
+		result["error"] = "executor_not_implemented"
+	}
+	body := map[string]any{"status": state, "result": result}
+	if state == "failed" {
+		body["error"] = "executor_not_implemented"
+	}
+	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
+}
+func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
+	var data []byte
+	var err error
+	if body != nil {
+		data, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.cfg.ServerURL+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("server returned HTTP %d for %s", res.StatusCode, path)
+	}
+	if out != nil {
+		return json.NewDecoder(res.Body).Decode(out)
+	}
+	return nil
+}
+func systemInfo() map[string]any {
+	host, _ := os.Hostname()
+	family := runtime.GOOS
+	version := runtime.GOARCH
+	if runtime.GOOS == "linux" {
+		if b, e := os.ReadFile("/etc/os-release"); e == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.HasPrefix(line, "PRETTY_NAME=") {
+					version = strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\" ")
+				}
+			}
+		}
+	} else if runtime.GOOS == "windows" {
+		if out, e := exec.Command("powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version").Output(); e == nil {
+			version = strings.TrimSpace(string(out))
+		}
+	}
+	return map[string]any{"hostname": host, "os_family": family, "os_version": version, "architecture": runtime.GOARCH, "agent_version": "0.2.0", "observed_at": time.Now().UTC()}
+}
+func softwareInventory() []map[string]any {
+	var out []map[string]any
+	if runtime.GOOS == "linux" {
+		if b, e := exec.Command("dpkg-query", "-W", "-f=${binary:Package}\t${Version}\n").Output(); e == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				p := strings.SplitN(line, "\t", 2)
+				if len(p) == 2 && p[0] != "" {
+					out = append(out, map[string]any{"name": p[0], "version": p[1], "package_manager": "dpkg"})
+				}
+			}
+		} else if b, e := exec.Command("rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\n").Output(); e == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				p := strings.SplitN(line, "\t", 2)
+				if len(p) == 2 && p[0] != "" {
+					out = append(out, map[string]any{"name": p[0], "version": p[1], "package_manager": "rpm"})
+				}
+			}
+		}
+	} else if runtime.GOOS == "windows" {
+		script := "Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Where-Object DisplayName | Select-Object DisplayName,DisplayVersion,Publisher | ConvertTo-Json -Compress"
+		if b, e := exec.Command("powershell", "-NoProfile", "-Command", script).Output(); e == nil {
+			var raw any
+			if json.Unmarshal(b, &raw) == nil {
+				rows := make([]map[string]any, 0)
+				switch value := raw.(type) {
+				case []any:
+					for _, item := range value {
+						if row, ok := item.(map[string]any); ok {
+							rows = append(rows, row)
+						}
+					}
+				case map[string]any:
+					rows = append(rows, value)
+				}
+				for _, r := range rows {
+					if name, ok := r["DisplayName"].(string); ok && name != "" {
+						out = append(out, map[string]any{"name": name, "version": r["DisplayVersion"], "publisher": r["Publisher"], "package_manager": "windows-uninstall-registry"})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+func saveConfig(path string, cfg Config) error {
+	b, e := json.MarshalIndent(cfg, "", "  ")
+	if e != nil {
+		return e
+	}
+	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return e
+	}
+	return os.WriteFile(path, b, 0600)
+}
+func defaultConfigPath() string {
+	if runtime.GOOS == "windows" {
+		base := os.Getenv("ProgramData")
+		if base == "" {
+			base = "C:\\ProgramData"
+		}
+		return filepath.Join(base, "Euryphos", "agent.json")
+	}
+	return "/etc/euryphos/agent.json"
+}
+func fatal(s string) { fmt.Fprintln(os.Stderr, s); os.Exit(1) }

@@ -1,0 +1,118 @@
+# Euryphos-Agent
+
+**The separately installable Go endpoint client for Euryphos.**
+
+Euryphos-Agent runs on managed endpoints and communicates outbound to a central [Euryphos Server](https://github.com/gitarman94/Euryphos). This repository contains client code only. It does not contain the management server, server-side administration interface, or SQLite database.
+
+> [!WARNING]
+> **Early development — not production-ready.** The current agent is a protocol/inventory foundation. It is not a complete endpoint-management agent, and its Linux/Windows installers, service integration, patch executors, and release process are not finished. Do not deploy it to production fleets.
+
+## Role in the Euryphos platform
+
+| Project | Purpose |
+|---|---|
+| [Euryphos](https://github.com/gitarman94/Euryphos) | Central Go server, HTTP API, SQLite persistence, migrations, and server deployment |
+| **Euryphos-Agent** (this repository) | Endpoint-only Go client, local inventory collection, endpoint service/install/update lifecycle |
+
+Install the server once on a central host. Install this agent separately on each managed workstation or server. The client initiates outbound requests; managed endpoints do not host the server or a database.
+
+## Current implementation
+
+The current Go agent provides an initial foundation for:
+
+- Reading server URL and enrollment credentials from environment variables or a JSON configuration file.
+- Requesting enrollment and persisting the issued device ID and token in a restricted config file.
+- Sending heartbeats after administrator approval.
+- Collecting basic hostname, OS/runtime information, and installed software inventory using basic DPKG, RPM, or Windows uninstall-registry queries.
+- Uploading categorized inventory to the Euryphos API.
+- Polling for an available job and reporting a result.
+
+Most job executors are **not implemented**. `inventory.refresh` is currently acknowledged as a basic success response; patch, software, configuration, service, reboot/shutdown, and self-update jobs are reported as unsupported. Inventory is incomplete and no distribution is currently certified.
+
+## Requirements
+
+- Go 1.23 or later to build from source.
+- Network access from the endpoint to the Euryphos server over a trusted connection.
+- A server URL and enrollment secret supplied by an administrator.
+- Administrator approval of the new device before normal device-authenticated operations are accepted.
+
+The module uses only the Go standard library and has no SQLite or server runtime dependency.
+
+## Build from source
+
+```bash
+git clone https://github.com/gitarman94/Euryphos-Agent.git
+cd Euryphos-Agent
+go test ./...
+go vet ./...
+mkdir -p bin
+go build -trimpath -o bin/euryphos-agent ./cmd/euryphos-agent
+```
+
+Cross-compile examples:
+
+```bash
+mkdir -p dist
+GOOS=linux GOARCH=amd64 go build -o dist/euryphos-agent-linux-amd64 ./cmd/euryphos-agent
+GOOS=windows GOARCH=amd64 go build -o dist/euryphos-agent-windows-amd64.exe ./cmd/euryphos-agent
+GOOS=darwin GOARCH=arm64 go build -o dist/euryphos-agent-darwin-arm64 ./cmd/euryphos-agent
+```
+
+Cross-compilation only proves that Go can produce a target binary. It does not establish OS compatibility, service operation, installer correctness, signing, notarization, or functional inventory and update support.
+
+## Development configuration
+
+The agent reads the server URL and enrollment token from these environment variables:
+
+```bash
+export EURYPHOS_SERVER_URL="https://euryphos.example.com"
+export EURYPHOS_ENROLLMENT_TOKEN="replace-with-the-enrollment-secret"
+```
+
+Then run the agent with an explicit writable development config path:
+
+```bash
+go run ./cmd/euryphos-agent --enroll --config ./agent.json
+```
+
+The server issues a device ID and per-device bearer token. The agent saves those values to the configuration file and clears the enrollment token from the saved configuration. The default config path is `/etc/euryphos/agent.json` on Linux/macOS and `%ProgramData%\Euryphos\agent.json` on Windows; writing the default path may require elevated permissions. Use an explicit path for development.
+
+After enrollment, an administrator must approve the device. The agent then performs heartbeat, inventory upload, and job polling on its configured interval (30 seconds by default). Keep the config file secret: it contains the endpoint credential.
+
+## API compatibility
+
+The current agent targets the early Euryphos API endpoints documented in [`docs/API_PROTOCOL.md`](docs/API_PROTOCOL.md). The API may change before a stable protocol version is released. The protocol has not yet passed a full end-to-end test against a production server deployment.
+
+## Platform and installer roadmap
+
+The endpoint roadmap includes:
+
+- **Arch family:** Arch Linux, CachyOS, and later EndeavourOS/Manjaro; pacman-based inventory and update provider.
+- **Debian family:** Debian, Ubuntu, Linux Mint (Ubuntu-based editions), and LMDE; apt/dpkg inventory and update provider.
+- **Fedora family:** Fedora Workstation/Server and Nobara; dnf/dnf5 and RPM provider.
+- **Image-based Linux:** Bazzite and other Fedora Atomic systems through image-aware rpm-ostree workflows.
+- **Windows:** native service integration, inventory providers, signed installers, upgrade, repair, and rollback.
+- **macOS (planned later):** Intel and Apple Silicon builds, launchd, Keychain, signed/notarized PKG, MDM deployment, and Apple-native inventory/update providers.
+
+These are roadmap targets, not certified support claims. The matrix and acceptance criteria are tracked in [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md).
+
+Client installers are intended to live in this repository, but the current archive does not yet include supported Linux or Windows installer scripts. The former `CommandPilot-Agent` scripts require a source audit and full migration to the current Euryphos protocol before reuse. Do not use legacy scripts as Euryphos installers.
+
+## Security notes
+
+- Always use HTTPS with normal certificate verification; do not disable certificate checks.
+- Use a unique enrollment secret and rotate it according to server policy.
+- Protect the agent configuration file; it contains a device bearer credential.
+- The current client has not yet implemented enterprise CA configuration, robust retry/backoff, a privilege-separated helper model, or comprehensive credential rotation.
+- Do not enable arbitrary command execution. Implement only typed, narrowly allowlisted job executors with authorization and audit evidence.
+
+## Documentation
+
+- [`docs/API_PROTOCOL.md`](docs/API_PROTOCOL.md) — current early server/agent API contract.
+- [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) — what is implemented and what is not.
+- [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md) — planned platform targets and acceptance status.
+- [`docs/INSTALLER_ROADMAP.md`](docs/INSTALLER_ROADMAP.md) — client installer and service requirements.
+
+## License
+
+A license has not yet been selected for this new standalone repository. See [`LICENSE`](LICENSE). The historical CommandPilot-Agent repository previously indicated GPL-3.0; preserve its notices if importing any of that repository's source, and decide the licensing strategy before publishing reusable releases.
