@@ -198,19 +198,20 @@ The server may allow action names to be queued. That server allowlist is not evi
 
 ## 7. Job delivery and reliability contract
 
-The agent currently polls roughly every 30 seconds. The server atomically claims one queued target as `received`. Current server code adds a 10-minute receive lease; when the same endpoint polls again, expired `received` targets are requeued and audit logged. A queued target can still be delivered when another target in the fleet job is already running.
+The agent currently polls roughly every 30 seconds. The server atomically claims one queued target as `received` and returns a unique `claim_id` plus an incrementing per-target `attempt`. The agent carries that claim ID into the job result request. The 10-minute receive lease requeues an expired unacknowledged target, clears the old claim ID, and audit logs recovery; a later delivery receives a new claim ID and incremented attempt. A queued target can still be delivered when another target in the fleet job is already running.
 
-This is a minimal recovery mechanism only. It is not a full lease/attempt model and does not cover:
+The server rejects result requests from a prior claim with HTTP 409. A duplicate terminal result with the same claim ID and same outcome is acknowledged as `already_recorded`; conflicting terminal outcomes are rejected. This prevents stale result overwrites and duplicate terminal audit entries, but it does **not** make the action itself exactly-once. The agent does not yet persist an execution journal locally, so an action may be repeated if it completed but the result was lost before server acknowledgment and the delivery is eventually reclaimed.
+
+Still not implemented:
 - lease renewal/progress for long-running work;
-- persistent local job receipt across agent process restart;
+- persistent local job receipt/execution/result journal across agent process restart;
 - job expiry/deadlines, cancellation and pause;
 - bounded retry/backoff/jitter and dead-letter/manual review;
-- delivery attempt IDs, idempotency keys, duplicate result suppression;
-- policy for repeating non-idempotent service/patch/software actions;
+- per-action idempotency keys and policy for repeating non-idempotent service/patch/software actions;
 - robust handling of server restart or network partition during execution;
 - persistent push/low-latency dispatch for connected endpoints.
 
-The intended semantics should be at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
+The intended semantics remain at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
 
 ## 8. Current HTTP API contract
 
@@ -221,8 +222,8 @@ All bodies are JSON. Enrollment and device requests use `Authorization: Bearer <
 - `POST /api/v1/enrollment` — enrollment bearer; sends hostname, OS family and OS version; receives `device_id`, `device_token`, and pending approval state.
 - `POST /api/v1/devices/{id}/heartbeat` — device bearer; sends lightweight host/OS metadata. Server presence timestamps are server-derived.
 - `POST /api/v1/devices/{id}/inventory` — device bearer; sends `category`, JSON `payload`, and `observed_at`; server records its own receipt time.
-- `GET /api/v1/devices/{id}/jobs/next` — device bearer; atomically claims at most one queued job target or returns `{"job":null}`.
-- `POST /api/v1/devices/{id}/jobs/{job}/result` — device bearer; sends status `started`, `succeeded`, `failed`, or `cancelled`, result JSON and optional error code.
+- `GET /api/v1/devices/{id}/jobs/next` — device bearer; atomically claims at most one queued job target or returns `{"job":null}`. A delivered job contains `claim_id` and incrementing `attempt`.
+- `POST /api/v1/devices/{id}/jobs/{job}/result` — device bearer; sends required `claim_id`, status `started`, `succeeded`, `failed`, or `cancelled`, result JSON and optional error code.
 
 ### Administrator-to-server
 
