@@ -15,6 +15,25 @@ import (
 	"time"
 )
 
+func TestNextEnrollmentRetryDelay(t *testing.T) {
+	cases := []struct {
+		current time.Duration
+		want    time.Duration
+	}{
+		{current: 0, want: 5 * time.Second},
+		{current: 5 * time.Second, want: 10 * time.Second},
+		{current: 10 * time.Second, want: 20 * time.Second},
+		{current: 20 * time.Second, want: 40 * time.Second},
+		{current: 160 * time.Second, want: 5 * time.Minute},
+		{current: 5 * time.Minute, want: 5 * time.Minute},
+	}
+	for _, tc := range cases {
+		if got := nextEnrollmentRetryDelay(tc.current); got != tc.want {
+			t.Errorf("nextEnrollmentRetryDelay(%s) = %s, want %s", tc.current, got, tc.want)
+		}
+	}
+}
+
 func TestNormalizeJobTimeoutSeconds(t *testing.T) {
 	cases := []struct {
 		name string
