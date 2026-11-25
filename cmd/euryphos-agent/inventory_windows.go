@@ -8,6 +8,66 @@ import (
 	"strings"
 )
 
+func collectWindowsStorageInventory() map[string]any {
+	script := `
+$ErrorActionPreference = 'SilentlyContinue'
+$disks = @()
+foreach ($disk in @(Get-Disk | Sort-Object Number)) {
+  $disks += [ordered]@{
+    key = 'disk:' + [string]$disk.Number
+    name = [string]$disk.Number
+    model = [string]$disk.FriendlyName
+    manufacturer = [string]$disk.Manufacturer
+    serial_number = [string]$disk.SerialNumber
+    interface_type = [string]$disk.BusType
+    capacity_bytes = [uint64]$disk.Size
+    is_removable = [bool]$disk.IsRemovable
+    is_rotational = $null
+    is_read_only = [bool]$disk.IsReadOnly
+    status = [string]$disk.HealthStatus
+  }
+}
+$volumes = @()
+foreach ($volume in @(Get-Volume | Where-Object { $_.Size -gt 0 } | Sort-Object DriveLetter,Path)) {
+  $diskNumber = ''
+  $driveLetter = [string]$volume.DriveLetter
+  if ($driveLetter) {
+    $partition = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($partition) { $diskNumber = [string]$partition.DiskNumber }
+  }
+  $mountPoint = if ($driveLetter) { $driveLetter + ':' } else { [string]$volume.Path }
+  $key = if ($mountPoint) { $mountPoint } else { [string]$volume.UniqueId }
+  $free = [uint64]$volume.SizeRemaining
+  $size = [uint64]$volume.Size
+  $volumes += [ordered]@{
+    key = $key
+    name = [string]$volume.FileSystemLabel
+    parent_key = if ($diskNumber -ne '') { 'disk:' + $diskNumber } else { '' }
+    filesystem = [string]$volume.FileSystem
+    mount_point = $mountPoint
+    volume_label = [string]$volume.FileSystemLabel
+    capacity_bytes = $size
+    free_bytes = $free
+    available_bytes = $free
+    used_bytes = if ($size -ge $free) { $size - $free } else { 0 }
+    is_read_only = [bool]$volume.IsReadOnly
+    status = [string]$volume.HealthStatus
+  }
+}
+$out = [ordered]@{schema_version=1;collection_status='collected';disks=$disks;volumes=$volumes}
+$out | ConvertTo-Json -Depth 5 -Compress
+`
+	out := map[string]any{"schema_version": 1, "collection_status": "unavailable",
+		"disks": []map[string]any{}, "volumes": []map[string]any{}}
+	raw, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil { return out }
+	if err := json.Unmarshal(raw, &out); err != nil { return map[string]any{
+		"schema_version": 1, "collection_status": "unavailable",
+		"disks": []map[string]any{}, "volumes": []map[string]any{},
+	} }
+	return out
+}
+
 func collectPlatformFacts() map[string]any {
 	script := `
 $ErrorActionPreference = 'Stop'
