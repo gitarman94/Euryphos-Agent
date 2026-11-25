@@ -17,6 +17,17 @@ import (
 	"time"
 )
 
+type PendingJob struct {
+	ID      string         `json:"id"`
+	ClaimID string         `json:"claim_id"`
+	Action  string         `json:"action"`
+	Attempt int            `json:"attempt"`
+	Phase   string         `json:"phase"`
+	Status  string         `json:"status,omitempty"`
+	Result  map[string]any `json:"result,omitempty"`
+	Error   string         `json:"error,omitempty"`
+}
+
 type Config struct {
 	ServerURL       string `json:"server_url"`
 	DeviceID        string `json:"device_id"`
@@ -25,6 +36,7 @@ type Config struct {
 	IntervalSeconds int    `json:"interval_seconds"`
 	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
 	Privacy         PrivacyConfig `json:"privacy"`
+	PendingJob      *PendingJob   `json:"pending_job,omitempty"`
 }
 
 type PrivacyConfig struct {
@@ -35,6 +47,7 @@ type PrivacyConfig struct {
 type Client struct {
 	cfg Config
 	http *http.Client
+	configPath string
 	lastInventoryAt time.Time
 	heartbeatPayload map[string]any
 }
@@ -57,7 +70,7 @@ func main() {
 	if cfg.InventoryIntervalSeconds < 60 {
 		cfg.InventoryIntervalSeconds = 900
 	}
-	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}
+	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
 	if *enroll || cfg.DeviceID == "" {
 		if err := c.enroll(*configPath); err != nil {
 			fatal(err.Error())
@@ -101,34 +114,47 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
 	}
+	// A persisted job always takes precedence over a new poll. In particular,
+	// a job interrupted during execution is reported as uncertain rather than
+	// silently executed again after an agent restart.
+	if c.cfg.PendingJob != nil {
+		return c.resumePendingJob(ctx)
+	}
+
 	var next struct {
 		Job *struct {
-			ID string `json:"id"`
-			Action string `json:"action"`
-			ClaimID string `json:"claim_id"`
-			Attempt int `json:"attempt"`
+			ID      string         `json:"id"`
+			Action  string         `json:"action"`
+			ClaimID string         `json:"claim_id"`
+			Attempt int            `json:"attempt"`
 			Payload map[string]any `json:"payload"`
 		} `json:"job"`
 	}
 	if err := c.request(ctx, "GET", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/next", nil, &next, c.cfg.DeviceToken); err != nil {
 		return err
 	}
-	if next.Job != nil && next.Job.Action == "inventory.refresh" {
-		if err := c.uploadInventory(ctx); err != nil {
-			return err
+	if next.Job != nil {
+		if len(next.Job.ClaimID) != 36 {
+			return errors.New("server returned a job without a valid delivery claim ID")
 		}
-		c.lastInventoryAt = time.Now()
-		return c.execute(ctx, next.Job.ID, next.Job.ClaimID, next.Job.Action, next.Job.Payload)
+		pending := &PendingJob{
+			ID: next.Job.ID, ClaimID: next.Job.ClaimID, Action: next.Job.Action,
+			Attempt: next.Job.Attempt, Phase: "received",
+		}
+		c.cfg.PendingJob = pending
+		if err := c.persistConfig(); err != nil {
+			c.cfg.PendingJob = nil
+			return fmt.Errorf("persist received job before execution: %w", err)
+		}
+		return c.runClaimedJob(ctx, next.Job.Payload)
 	}
+
 	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
 	if c.lastInventoryAt.IsZero() || time.Since(c.lastInventoryAt) >= interval {
 		if err := c.uploadInventory(ctx); err != nil {
 			return err
 		}
 		c.lastInventoryAt = time.Now()
-	}
-	if next.Job != nil {
-		return c.execute(ctx, next.Job.ID, next.Job.ClaimID, next.Job.Action, next.Job.Payload)
 	}
 	return nil
 }
@@ -158,6 +184,11 @@ func (c *Client) execute(ctx context.Context, id, claimID, action string, payloa
 	if len(claimID) != 36 {
 		return errors.New("server returned a job without a valid delivery claim ID")
 	}
+	state, result, failureCode := executeAction(ctx, action, payload)
+	return c.submitJobResult(ctx, id, claimID, state, result, failureCode)
+}
+
+func executeAction(ctx context.Context, action string, payload map[string]any) (string, map[string]any, string) {
 	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
 	state := "failed"
 	failureCode := "executor_not_implemented"
@@ -177,11 +208,105 @@ func (c *Client) execute(ctx context.Context, id, claimID, action string, payloa
 	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "device.reboot", "device.shutdown", "agent.update":
 		result["error"] = "executor_not_implemented"
 	}
+	return state, result, failureCode
+}
+
+func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) error {
+	pending := c.cfg.PendingJob
+	if pending == nil || pending.Phase != "received" {
+		return errors.New("no newly received job is available for execution")
+	}
+	pending.Phase = "executing"
+	if err := c.persistConfig(); err != nil {
+		pending.Phase = "received"
+		return fmt.Errorf("persist job execution phase before action: %w", err)
+	}
+
+	var state, failureCode string
+	var result map[string]any
+	if pending.Action == "inventory.refresh" {
+		if err := c.uploadInventory(ctx); err != nil {
+			state = "failed"
+			failureCode = "inventory_refresh_failed"
+			result = map[string]any{"message": err.Error()}
+		} else {
+			c.lastInventoryAt = time.Now()
+			state = "succeeded"
+			result = map[string]any{"message": "Inventory refreshed"}
+		}
+	} else {
+		state, result, failureCode = executeAction(ctx, pending.Action, payload)
+	}
+	pending.Status = state
+	pending.Result = result
+	pending.Error = failureCode
+	pending.Phase = "reporting"
+	if err := c.persistConfig(); err != nil {
+		return fmt.Errorf("persist job result before reporting: %w", err)
+	}
+	return c.reportPendingJob(ctx)
+}
+
+func (c *Client) resumePendingJob(ctx context.Context) error {
+	pending := c.cfg.PendingJob
+	if pending == nil {
+		return nil
+	}
+	if pending.Phase == "reporting" {
+		return c.reportPendingJob(ctx)
+	}
+	if pending.Phase != "received" && pending.Phase != "executing" {
+		return fmt.Errorf("unknown persisted job phase %q", pending.Phase)
+	}
+	// The agent may have stopped before the action began or after the action
+	// took effect but before its result was durably saved. Without a local
+	// execution journal it is unsafe to replay, so record an uncertain failure.
+	pending.Status = "failed"
+	pending.Error = "agent_interrupted_outcome_unknown"
+	pending.Result = map[string]any{
+		"message": "The agent restarted with an unfinished delivery. Its execution outcome is unknown, so the action was not automatically repeated.",
+	}
+	pending.Phase = "reporting"
+	if err := c.persistConfig(); err != nil {
+		return fmt.Errorf("persist interrupted job outcome: %w", err)
+	}
+	return c.reportPendingJob(ctx)
+}
+
+func (c *Client) reportPendingJob(ctx context.Context) error {
+	pending := c.cfg.PendingJob
+	if pending == nil {
+		return nil
+	}
+	if pending.Phase != "reporting" {
+		return fmt.Errorf("job %q is not ready to report", pending.ID)
+	}
+	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, pending.Status, pending.Result, pending.Error); err != nil {
+		return err
+	}
+	c.cfg.PendingJob = nil
+	if err := c.persistConfig(); err != nil {
+		c.cfg.PendingJob = pending
+		return fmt.Errorf("clear completed job journal: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if state == "failed" {
+	if state == "failed" && failureCode != "" {
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
+}
+
+func (c *Client) persistConfig() error {
+	if c.configPath == "" {
+		// Unit tests may construct a Client without a configuration path. The
+		// installed agent always supplies one from its -config argument.
+		return nil
+	}
+	return saveConfig(c.configPath, c.cfg)
 }
 
 func validateServiceControl(serviceName, operation string) error {
@@ -403,14 +528,39 @@ func softwareInventory() []map[string]any {
 	return out
 }
 func saveConfig(path string, cfg Config) error {
-	b, e := json.MarshalIndent(cfg, "", "  ")
-	if e != nil {
-		return e
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
 	}
-	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		return e
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
 	}
-	return os.WriteFile(path, b, 0600)
+	file, err := os.CreateTemp(dir, ".agent-config-*")
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(b); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return err
+	}
+	return nil
 }
 func defaultConfigPath() string {
 	if runtime.GOOS == "windows" {
