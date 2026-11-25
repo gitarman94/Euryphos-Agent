@@ -113,6 +113,8 @@ Client installers are intended to live in this repository, but the current archi
 - [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md) — planned platform targets and acceptance status.
 - [`docs/INSTALLER_ROADMAP.md`](docs/INSTALLER_ROADMAP.md) — client installer and service requirements.
 
-## License
+## License and commercial use
 
-A license has not yet been selected for this new standalone repository. See [`LICENSE`](LICENSE). The historical CommandPilot-Agent repository previously indicated GPL-3.0; preserve its notices if importing any of that repository's source, and decide the licensing strategy before publishing reusable releases.
+Euryphos-Agent is source-available under the **Euryphos Personal Use License (EPUL) 1.0** for material the applicable rights holder is authorized to license. Individuals may use and modify it free of charge for personal devices, home labs, hobbies, and self-directed learning. Use by or on behalf of a company or other organization—including managing organizational endpoints—requires a separate written commercial license.
+
+This is **not an OSI-approved open-source license**. Read [`LICENSE`](LICENSE) and [`COMMERCIAL-LICENSING.md`](COMMERCIAL-LICENSING.md). The historical `CommandPilot-Agent` project previously indicated GPL-3.0. Any code covered by a prior GPL-3.0 grant remains subject to that license; this policy does not revoke or narrow those rights. File-level provenance must be audited before treating the entire agent source tree as subject only to EPUL.
