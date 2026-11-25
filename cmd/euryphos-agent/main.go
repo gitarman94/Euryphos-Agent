@@ -232,6 +232,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job execution phase before action: %w", err)
 	}
 
+	stopHeartbeat := c.startJobHeartbeat(ctx, pending, 30*time.Second)
 	var state, failureCode string
 	var result map[string]any
 	if pending.Action == "inventory.refresh" {
@@ -247,6 +248,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	} else {
 		state, result, failureCode = executeAction(ctx, pending.Action, payload)
 	}
+	stopHeartbeat()
 	pending.Status = state
 	pending.Result = result
 	pending.Error = failureCode
@@ -255,6 +257,36 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job result before reporting: %w", err)
 	}
 	return c.reportPendingJob(ctx)
+}
+
+func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	heartbeatCtx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-heartbeatCtx.Done():
+				return
+			case <-ticker.C:
+				requestCtx, requestCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
+				_ = c.request(requestCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
+					c.heartbeatData(), nil, c.cfg.DeviceToken)
+				_ = c.submitJobResult(requestCtx, pending.ID, pending.ClaimID, "started",
+					map[string]any{"message": "Execution heartbeat"}, "")
+				requestCancel()
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 func (c *Client) resumePendingJob(ctx context.Context) error {
