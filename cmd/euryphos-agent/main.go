@@ -62,6 +62,33 @@ type Client struct {
 	heartbeatPayload map[string]any
 }
 
+// agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
+var agentVersion = "dev"
+
+func nextEnrollmentRetryDelay(current time.Duration) time.Duration {
+	const maximum = 5 * time.Minute
+	if current <= 0 {
+		return 5 * time.Second
+	}
+	if current >= maximum/2 {
+		return maximum
+	}
+	return current * 2
+}
+
+func (c *Client) enrollUntilSuccess(path string) {
+	delay := 5 * time.Second
+	for {
+		if err := c.enroll(path); err == nil {
+			return
+		} else {
+			fmt.Fprintf(os.Stderr, "Euryphos agent: initial enrollment failed: %v; retrying in %s\\n", err, delay)
+		}
+		time.Sleep(delay)
+		delay = nextEnrollmentRetryDelay(delay)
+	}
+}
+
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
 	if value < 60 || value > 24*60*60 {
@@ -92,9 +119,10 @@ func main() {
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
 	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
 	if *enroll || cfg.DeviceID == "" {
-		if err := c.enroll(*configPath); err != nil {
-			fatal(err.Error())
-		}
+		// Keep the service alive through temporary network/server outages during
+		// first enrollment. systemd can then manage one stable agent process
+		// instead of exhausting its restart limit before the server is reachable.
+		c.enrollUntilSuccess(*configPath)
 	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
@@ -618,7 +646,7 @@ func systemInfo() map[string]any {
 		"os_family": runtime.GOOS,
 		"os_version": operatingSystemVersion(),
 		"architecture": runtime.GOARCH,
-		"agent_version": "0.2.0",
+		"agent_version": agentVersion,
 		"timezone": time.Local.String(),
 	}
 	for key, value := range collectPlatformFacts() {
