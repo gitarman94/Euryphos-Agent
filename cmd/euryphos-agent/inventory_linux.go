@@ -58,6 +58,16 @@ func collectPlatformFacts() map[string]any {
 	if len(hardware) > 0 {
 		out["hardware"] = hardware
 	}
+	if release := parseOSRelease(readFile("/etc/os-release")); len(release) > 0 {
+		out["os_distribution"] = release["id"]
+		out["os_distribution_version"] = release["version_id"]
+	}
+	if kernel, err := exec.Command("uname", "-r").Output(); err == nil {
+		out["kernel_version"] = strings.TrimSpace(string(kernel))
+	}
+	for key, value := range collectLinuxDirectoryFacts() {
+		out[key] = value
+	}
 	if memory := parseMemInfo(readFile("/proc/meminfo")); len(memory) > 0 {
 		out["memory"] = memory
 	}
@@ -89,6 +99,53 @@ func collectPlatformFacts() map[string]any {
 	return out
 }
 
+func parseOSRelease(content string) map[string]string {
+	result := map[string]string{}
+	for _, line := range strings.Split(content, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok { continue }
+		switch key {
+		case "ID", "VERSION_ID":
+			result[strings.ToLower(key)] = strings.Trim(strings.TrimSpace(value), "\"\'")
+		}
+	}
+	return result
+}
+
+func collectLinuxDirectoryFacts() map[string]any {
+	out := map[string]any{}
+	content := readFile("/etc/sssd/sssd.conf")
+	provider, domain, searchBase := "", "", ""
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") || !strings.Contains(line, "=") { continue }
+		key, value, _ := strings.Cut(line, "=")
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
+		switch key {
+		case "id_provider": provider = strings.ToLower(value)
+		case "ad_domain", "krb5_realm": if domain == "" { domain = strings.ToLower(value) }
+		case "ldap_search_base": searchBase = value
+		}
+	}
+	if domain == "" {
+		if realm, err := exec.Command("realm", "list", "--name-only").Output(); err == nil {
+			for _, line := range strings.Split(string(realm), "\n") {
+				if value := strings.TrimSpace(line); value != "" { domain, provider = strings.ToLower(value), "ad"; break }
+			}
+		}
+	}
+	if provider == "ad" || provider == "active_directory" { out["directory_type"] = "active_directory" } else if provider == "ldap" { out["directory_type"] = "ldap" }
+	if domain != "" { out["directory_domain"] = domain }
+	if searchBase != "" {
+		ous := []string{}
+		for _, part := range strings.Split(searchBase, ",") {
+			key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(key), "OU") && strings.TrimSpace(value) != "" { ous = append(ous, strings.TrimSpace(value)) }
+		}
+		if len(ous) > 0 { out["organizational_unit"] = strings.Join(ous, "/") }
+	}
+	return out
+}
 func readFile(path string) string {
 	value, err := os.ReadFile(path)
 	if err != nil {
@@ -113,12 +170,12 @@ func parseCPUInfo(content string) map[string]any {
 		value = strings.TrimSpace(value)
 		switch key {
 		case "model name", "Hardware":
-			if _, exists := result["model"]; !exists && value != "" {
-				result["model"] = value
+			if _, exists := result["cpu_model"]; !exists && value != "" {
+				result["cpu_model"] = value
 			}
 		case "vendor_id", "CPU implementer":
-			if _, exists := result["vendor"]; !exists && value != "" {
-				result["vendor"] = value
+			if _, exists := result["cpu_vendor"]; !exists && value != "" {
+				result["cpu_vendor"] = value
 			}
 		case "physical id":
 			physicalCores["socket:"+value] = true
