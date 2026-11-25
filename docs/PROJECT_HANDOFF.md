@@ -233,6 +233,16 @@ Still not implemented:
 
 The intended semantics remain at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
 
+## 7A. Current claim-resolution change set — validation pending
+
+The current agent main branch includes these commits:
+
+- `f8122ac58801f8e286ac7e30c2a1989e4d2aa5b3` — typed HTTP status errors and server-authorized journal retirement after a stale-claim conflict.
+- `f786a4faad149f0a6f3ae4d04f1f20fb0f8d6898` — retire a received claim only after the server confirms a receive-lease reclaim; preserve executing/reporting uncertainty.
+- `602a41f5c76c7bac95dc2c06aaea22b59249a2bc`, `cebed6eb687530ada40c4c5385bd02e20bafcacc` — tests for explicit retirement authorization, retaining unresolved journals, handling HTTP 409, and restricting pre-execution retirement by local phase.
+
+The matching server endpoint and regression tests are on server commits `bffde59e20b7264b6ab13b7a44e40a6f4e0ab114` and `2754ab7ba856a7b2e15823090fd5776e088b71d2`. **No CI result has yet been verified for these newest commits in this work session.** The earlier successful agent run `45630111011` predates this change set and does not validate it.
+
 ## 8. Current HTTP API contract
 
 All bodies are JSON. Enrollment and device requests use `Authorization: Bearer <token>`. The current contract is early and not yet versioned/stable.
