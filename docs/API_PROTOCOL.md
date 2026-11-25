@@ -173,3 +173,28 @@ The Devices list and device-detail response include:
 - `last_connected_at`: server timestamp of the most recent authenticated heartbeat or accepted inventory upload.
 
 Connection state is not an agent assertion. The server compares the stored last-contact timestamp with its online grace threshold. The default is 90 seconds; deployments may set `EURYPHOS_ONLINE_GRACE_SECONDS` from 15 to 3600 seconds.
+
+
+## Typed device inventory and directory data
+
+The system inventory category is normalized into typed server columns for scalar device facts. Common directory fields are:
+
+- `directory_type`: values such as `active_directory`, `ldap`, or `workgroup`.
+- `directory_domain`: the domain/realm identity.
+- `organizational_unit`: the OU path when available.
+- `directory_site`: site metadata when exposed.
+
+Linux agents report SSSD/realmd directory configuration where present. Windows agents report AD domain membership and attempt computer-object OU lookup when joined and permitted.
+
+The server also materializes repeating data in child tables: `device_network_interfaces` and `installed_software`. Scalar facts remain columns on `devices`; the existing UUID `id` remains the agent-facing identifier, while `database_id` is the SQLite-generated internal integer.
+
+## Administrator audit, groups, and duplicate endpoints
+
+- `POST /api/v1/auth/session` checks the configured administrator bearer token and writes success/failure events.
+- `GET /api/v1/audit?limit=100` returns recent audit rows. Optional filters include `event_type`, `actor_type`, `target_type`, `target_id`, and `outcome`.
+- `GET /api/v1/groups`, `POST /api/v1/groups` — list/create static or dynamic machine groups. Dynamic rules support allowlisted normalized device fields and operators `eq`, `ne`, `contains`, `starts_with`, and `ends_with`; match mode is `all` or `any`.
+- `GET /api/v1/groups/{id}/members` — list resolved group devices. Static groups additionally support `POST /api/v1/groups/{id}/members` and `DELETE /api/v1/groups/{id}/members/{deviceID}`.
+- `GET /api/v1/devices/{id}/duplicates` — list possible duplicate candidates. Matching uses SMBIOS UUID or serial + manufacturer + model.
+- `POST /api/v1/devices/{id}/merge` with `{"canonical_device_id":"<device-id>"}` — administrator-confirmed merge. Old agent credentials on the merged source continue to route to the canonical device.
+
+These are initial operational APIs, not a complete user-management, RBAC, compliance audit, or AD inventory synchronization system.
