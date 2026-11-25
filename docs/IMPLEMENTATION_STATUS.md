@@ -36,7 +36,7 @@ The current `execute` implementation reports most recognized operations as `exec
 
 ## Complete endpoint telemetry contract
 
-The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, root-filesystem, distribution/kernel, SSSD/realmd directory facts, and systemd-networkd DHCP leases where exposed. The Windows provider collects an initial CIM-based hardware/BIOS/CPU/memory/root-volume/OS-build set, AD domain/OU where available, and per-interface DNS/DHCP facts. DHCP lease expiry derived from systemd-networkd's lease-file modification time is an estimate and is explicitly marked as such. The complete catalog is not implemented. Important outstanding fields include all physical disks and volumes, DHCP coverage for NetworkManager/dhclient and other Linux network managers, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and complete Windows/Linux distribution-specific validation. macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
+The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, physical block devices, mounted filesystems, distribution/kernel, SSSD/realmd directory facts, and systemd-networkd DHCP leases where exposed. The Windows provider collects an initial CIM-based hardware/BIOS/CPU/memory, physical disks, logical volumes, OS build, AD domain/OU where available, and per-interface DNS/DHCP facts. DHCP lease expiry derived from systemd-networkd's lease-file modification time is an estimate and is explicitly marked as such. The complete catalog is not implemented. Storage collection is an initial provider implementation: Linux reads `/sys/block` and `/proc/self/mounts`; Windows uses `Get-Disk` and `Get-Volume`. RAID/device-mapper relationships, detailed SMART/health telemetry, storage controller metadata, NetworkManager/dhclient DHCP coverage, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and complete Windows/Linux distribution-specific validation remain outstanding. macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
 
 
 ## Initial endpoint inventory implementation
@@ -44,6 +44,7 @@ The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLE
 The current Go agent source now collects these additional facts on Linux where the platform exposes them:
 
 - DMI manufacturer, model, system serial, SMBIOS UUID, chassis type, BIOS version, and BIOS release date.
+- Physical disk inventory (device name, model/vendor/serial where exposed, bus, capacity, logical block size, removable/rotational state where available) and mounted volume inventory (device, filesystem, mount, capacity, free/available/used bytes, read-only state). Windows uses Storage cmdlets; Linux uses sysfs and the current mount table.
 - CPU model/vendor, physical core count where the kernel exposes socket/core IDs, and logical processor count.
 - Total and available RAM from `/proc/meminfo`.
 - Uptime and derived last-boot timestamp from `/proc/uptime`.
@@ -52,13 +53,13 @@ The current Go agent source now collects these additional facts on Linux where t
 - Hostname/FQDN where `hostname -f` succeeds, system timezone, network interfaces, local IP addresses, MAC addresses, interface state/type, DNS nameservers, default IPv4 gateway, and systemd-networkd DHCP lease facts where exposed.
 - Installed package metadata from DPKG, RPM, and pacman-based hosts.
 
-The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp. To limit write amplification, heartbeat/job polling is separated from full inventory collection: 30-second default heartbeat cadence, 15-minute default inventory cadence, and immediate collection when an `inventory.refresh` job is received. The server refreshes the current payload on each upload but writes a history snapshot only when the category payload changes.
+The agent now uploads `system`, `network`, `storage`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp. To limit write amplification, heartbeat/job polling is separated from full inventory collection: 30-second default heartbeat cadence, 15-minute default inventory cadence, and immediate collection when an `inventory.refresh` job is received. The server refreshes the current payload on each upload but writes a history snapshot only when the category payload changes.
 
 Privacy: `privacy.gps_collection_enabled` is present in local configuration and its zero value is disabled. No GPS lookup or coordinate upload is implemented. This field is not yet a complete user-facing opt-in workflow and must not be treated as one.
 
 Platform scope: the DMI, procfs, sysfs, root filesystem, battery, and systemd-networkd lease-file providers are Linux-only. Windows uses native CIM/PowerShell for system identity, directory membership, DNS, and DHCP facts. macOS remains future work.
 
-Tests cover network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, and inventory-refresh upload ordering. They pass in the current GitHub Actions run.
+Tests cover network and storage schemas, disabled-by-default GPS configuration, Linux memory and CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, Linux storage field/path parsing, and inventory-refresh upload ordering for all four categories. They pass in the current GitHub Actions run.
 
 
 ## Automated validation
