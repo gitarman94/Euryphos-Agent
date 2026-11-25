@@ -1,0 +1,27 @@
+[Unit]
+Description=Euryphos Endpoint Agent
+Documentation=https://github.com/gitarman94/Euryphos-Agent
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStartPre=/usr/bin/test -x /opt/euryphos-agent/current/bin/euryphos-agent
+ExecStart=/opt/euryphos-agent/current/bin/euryphos-agent -config /etc/euryphos/agent.json
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=euryphos-agent
+
+[Install]
+WantedBy=multi-user.target
