@@ -5,10 +5,174 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "agent.json")
+	cfg := Config{
+		ServerURL: "http://127.0.0.1",
+		DeviceID: "device-test",
+		DeviceToken: "device-test-token",
+		IntervalSeconds: 30,
+		InventoryIntervalSeconds: 900,
+		PendingJob: &PendingJob{
+			ID: "job-interrupted",
+			ClaimID: "12345678-1234-4234-8234-123456789abc",
+			Action: "service.control",
+			Attempt: 1,
+			Phase: "executing",
+		},
+	}
+	if err := saveConfig(configPath, cfg); err != nil {
+		t.Fatalf("persist simulated in-flight job: %v", err)
+	}
+
+	var result map[string]any
+	jobPolls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+			jobPolls++
+			http.Error(w, "must not poll for another job while recovery is pending", http.StatusConflict)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-interrupted/result":
+			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
+				t.Errorf("decode interrupted result: %v", err)
+				http.Error(w, "invalid result", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"recorded"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg.ServerURL = server.URL
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+
+	if err := client.cycle(context.Background()); err != nil {
+		t.Fatalf("report interrupted job: %v", err)
+	}
+	if jobPolls != 0 {
+		t.Fatalf("agent polled for another job before resolving persisted work: %d polls", jobPolls)
+	}
+	if result["claim_id"] != "12345678-1234-4234-8234-123456789abc" ||
+		result["status"] != "failed" || result["error"] != "agent_interrupted_outcome_unknown" {
+		t.Fatalf("unexpected interrupted-job result: %#v", result)
+	}
+	resultDetails, ok := result["result"].(map[string]any)
+	if !ok || !strings.Contains(fmt.Sprint(resultDetails["message"]), "not automatically repeated") {
+		t.Fatalf("interrupted-job result does not explain non-replay: %#v", result["result"])
+	}
+	savedBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read updated agent config: %v", err)
+	}
+	var saved Config
+	if err := json.Unmarshal(savedBytes, &saved); err != nil {
+		t.Fatalf("decode updated agent config: %v", err)
+	}
+	if saved.PendingJob != nil {
+		t.Fatalf("successfully reported interrupted job was not cleared: %#v", saved.PendingJob)
+	}
+}
+
+func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "agent.json")
+	claimID := "12345678-1234-4234-8234-123456789abc"
+	cfg := Config{
+		ServerURL: "http://127.0.0.1",
+		DeviceID: "device-test",
+		DeviceToken: "device-test-token",
+		IntervalSeconds: 30,
+		InventoryIntervalSeconds: 900,
+		PendingJob: &PendingJob{
+			ID: "job-report-retry",
+			ClaimID: claimID,
+			Action: "service.control",
+			Attempt: 2,
+			Phase: "reporting",
+			Status: "succeeded",
+			Result: map[string]any{"message": "completed once"},
+		},
+	}
+	if err := saveConfig(configPath, cfg); err != nil {
+		t.Fatalf("persist result awaiting acknowledgment: %v", err)
+	}
+
+	var reports []map[string]any
+	jobPolls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+			jobPolls++
+			http.Error(w, "must not poll during result retry", http.StatusConflict)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-report-retry/result":
+			var in map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Errorf("decode retry result: %v", err)
+				http.Error(w, "invalid result", http.StatusBadRequest)
+				return
+			}
+			reports = append(reports, in)
+			if len(reports) == 1 {
+				http.Error(w, "temporary server failure", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"already_recorded"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg.ServerURL = server.URL
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+
+	if err := client.cycle(context.Background()); err == nil {
+		t.Fatal("first result submission should fail while the server is unavailable")
+	}
+	if client.cfg.PendingJob == nil || client.cfg.PendingJob.Phase != "reporting" {
+		t.Fatalf("failed result submission did not preserve reporting state: %#v", client.cfg.PendingJob)
+	}
+	if err := client.cycle(context.Background()); err != nil {
+		t.Fatalf("retry persisted result: %v", err)
+	}
+	if jobPolls != 0 || len(reports) != 2 {
+		t.Fatalf("result retry polled for new work or missed a report: polls=%d reports=%d", jobPolls, len(reports))
+	}
+	for i, report := range reports {
+		if report["claim_id"] != claimID || report["status"] != "succeeded" {
+			t.Fatalf("report %d changed claim or outcome: %#v", i, report)
+		}
+		details, ok := report["result"].(map[string]any)
+		if !ok || details["message"] != "completed once" {
+			t.Fatalf("report %d changed persisted result: %#v", i, report["result"])
+		}
+	}
+	if client.cfg.PendingJob != nil {
+		t.Fatalf("acknowledged persisted result did not clear journal: %#v", client.cfg.PendingJob)
+	}
+}
 
 func TestServiceControlFailureIsReportedToServer(t *testing.T) {
 	var result map[string]any
@@ -69,6 +233,20 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			if len(in.Payload) == 0 || string(in.Payload) == "null" {
 				t.Errorf("inventory category %q had no payload", in.Category)
 			}
+			if len(categories) == 0 {
+				configBytes, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Errorf("job journal was not persisted before inventory execution: %v", err)
+				} else {
+					var saved Config
+					if err := json.Unmarshal(configBytes, &saved); err != nil {
+						t.Errorf("decode persisted job journal: %v", err)
+					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "executing" ||
+						saved.PendingJob.ClaimID != "12345678-1234-4234-8234-123456789abc" {
+						t.Errorf("job was not durably marked executing before inventory upload: %#v", saved.PendingJob)
+					}
+				}
+			}
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-test/result":
@@ -96,6 +274,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	}))
 	defer server.Close()
 
+	configPath := filepath.Join(t.TempDir(), "agent.json")
 	client := &Client{
 		cfg: Config{
 			ServerURL: server.URL,
@@ -105,6 +284,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			InventoryIntervalSeconds: 900,
 		},
 		http: server.Client(),
+		configPath: configPath,
 	}
 
 	if err := client.cycle(context.Background()); err != nil {
@@ -122,5 +302,16 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	}
 	if client.lastInventoryAt.IsZero() || time.Since(client.lastInventoryAt) > time.Minute {
 		t.Fatalf("inventory upload timestamp was not updated: %v", client.lastInventoryAt)
+	}
+	configBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read cleared job journal: %v", err)
+	}
+	var saved Config
+	if err := json.Unmarshal(configBytes, &saved); err != nil {
+		t.Fatalf("decode cleared job journal: %v", err)
+	}
+	if saved.PendingJob != nil {
+		t.Fatalf("completed job journal was not cleared: %#v", saved.PendingJob)
 	}
 }
