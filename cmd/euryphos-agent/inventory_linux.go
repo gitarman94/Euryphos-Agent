@@ -112,7 +112,72 @@ func parseOSRelease(content string) map[string]string {
 	return result
 }
 
-func platformNetworkFacts() map[string]any { return map[string]any{} }
+func platformNetworkFacts() map[string]any {
+	return map[string]any{"dhcp_interfaces": collectSystemdDHCPInterfaces()}
+}
+
+func parseSystemdDHCPLease(index int, name, content string, modifiedAt time.Time) map[string]any {
+	values := map[string]string{}
+	for _, line := range strings.Split(content, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	server := values["SERVER_ADDRESS"]
+	if server == "" {
+		return nil
+	}
+	leaseExpires := ""
+	if lifetime, err := strconv.ParseInt(values["LIFETIME"], 10, 64); err == nil && lifetime > 0 &&
+		lifetime < int64((time.Duration(1<<63-1))/time.Second) && !modifiedAt.IsZero() {
+		leaseExpires = modifiedAt.UTC().Add(time.Duration(lifetime) * time.Second).Format(time.RFC3339Nano)
+	}
+	return map[string]any{
+		"name": name,
+		"interface_index": index,
+		"dhcp_enabled": true,
+		"dhcp_server": server,
+		"dhcp_lease_expires": leaseExpires,
+		"dhcp_lease_expiry_estimated": leaseExpires != "",
+		"dhcp_lease_lifetime_seconds": values["LIFETIME"],
+	}
+}
+
+func collectSystemdDHCPInterfaces() []map[string]any {
+	leaseDir := "/run/systemd/netif/leases"
+	entries, err := os.ReadDir(leaseDir)
+	if err != nil {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		index, err := strconv.Atoi(entry.Name())
+		if err != nil || index < 1 {
+			continue
+		}
+		path := filepath.Join(leaseDir, entry.Name())
+		content, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		name := strconv.Itoa(index)
+		if iface, err := net.InterfaceByIndex(index); err == nil && iface.Name != "" {
+			name = iface.Name
+		}
+		if item := parseSystemdDHCPLease(index, name, string(content), info.ModTime()); item != nil {
+			out = append(out, item)
+		}
+	}
+	return out
+}
 
 func collectLinuxDirectoryFacts() map[string]any {
 	out := map[string]any{}
