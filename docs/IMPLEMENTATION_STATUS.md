@@ -36,7 +36,7 @@ The current `execute` implementation reports most recognized operations as `exec
 
 ## Complete endpoint telemetry contract
 
-The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. Current code does not yet collect most of the requested hardware, directory, network, connection, boot, battery, certificate, storage, or session data. GPS collection must remain unimplemented and disabled until the client-local opt-in setting and its no-remote-override guarantees are implemented and tested. Do not claim that the complete device inventory is already collected.
+The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, and root-filesystem facts, but the complete catalog is not implemented. Important outstanding fields include directory domain/OU, all physical disks and volumes, DHCP lease details, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and reliable OS installation date. Windows still has only basic OS and installed-software collection in this milestone; macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
 
 
 ## Initial endpoint inventory implementation
