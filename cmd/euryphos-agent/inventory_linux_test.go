@@ -91,6 +91,24 @@ func TestLinuxStorageInventoryHasStableShape(t *testing.T) {
 	}
 }
 
+func TestParseSystemdServices(t *testing.T) {
+	unitFiles := "ssh.service enabled enabled\ncron.service static -\ndisabled.service disabled disabled\n"
+	units := "ssh.service loaded active running OpenSSH server daemon\ncron.service loaded active running Regular background program processing daemon\n"
+	got := parseSystemdServices(unitFiles,units)
+	byName:=map[string]map[string]any{}
+	for _,service:=range got {
+		name,_:=service["name"].(string)
+		byName[name]=service
+	}
+	if len(byName)!=3 { t.Fatalf("parsed %d services, want 3: %#v",len(byName),got) }
+	if byName["ssh.service"]["active_state"]!="active" || byName["ssh.service"]["start_type"]!="enabled" {
+		t.Fatalf("incorrect SSH service state: %#v",byName["ssh.service"])
+	}
+	if byName["disabled.service"]["start_type"]!="disabled" || byName["disabled.service"]["active_state"]!="" {
+		t.Fatalf("disabled unit should still be inventory-visible: %#v",byName["disabled.service"])
+	}
+}
+
 func TestParseCPUInfo(t *testing.T) {
 	fixture := "processor : 0\nmodel name : Example CPU\nvendor_id : ExampleVendor\nphysical id : 0\ncore id : 0\n\n" +
 		"processor : 1\nmodel name : Example CPU\nvendor_id : ExampleVendor\nphysical id : 0\ncore id : 0\n\n" +
