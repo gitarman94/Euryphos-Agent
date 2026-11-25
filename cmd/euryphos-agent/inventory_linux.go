@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -127,6 +128,76 @@ func linuxStorageParentKey(device string) string {
 		return filepath.Base(filepath.Dir(resolved))
 	}
 	return base
+}
+
+func collectServicesInventory() map[string]any {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return map[string]any{"schema_version": 1, "collection_status": "unsupported",
+			"manager": "systemd", "services": []map[string]any{}}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	unitFiles, filesErr := exec.CommandContext(ctx, "systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager").Output()
+	if ctx.Err() != nil {
+		return map[string]any{"schema_version": 1, "collection_status": "unavailable",
+			"manager": "systemd", "services": []map[string]any{}}
+	}
+	units, unitsErr := exec.CommandContext(ctx, "systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager").Output()
+	if ctx.Err() != nil {
+		return map[string]any{"schema_version": 1, "collection_status": "unavailable",
+			"manager": "systemd", "services": []map[string]any{}}
+	}
+	if filesErr != nil && unitsErr != nil {
+		return map[string]any{"schema_version": 1, "collection_status": "unavailable",
+			"manager": "systemd", "services": []map[string]any{}}
+	}
+	services := parseSystemdServices(string(unitFiles), string(units))
+	return map[string]any{"schema_version": 1, "collection_status": "collected",
+		"manager": "systemd", "services": services}
+}
+
+func parseSystemdServices(unitFilesText, unitsText string) []map[string]any {
+	type serviceState struct {
+		load, active, sub, description string
+	}
+	activeByName := make(map[string]serviceState)
+	for _, line := range strings.Split(unitsText, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !strings.HasSuffix(fields[0], ".service") {
+			continue
+		}
+		activeByName[fields[0]] = serviceState{
+			load: fields[1], active: fields[2], sub: fields[3],
+			description: strings.Join(fields[4:], " "),
+		}
+	}
+	enabledByName := make(map[string]string)
+	for _, line := range strings.Split(unitFilesText, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.HasSuffix(fields[0], ".service") {
+			continue
+		}
+		enabledByName[fields[0]] = fields[1]
+	}
+	keys := make(map[string]bool, len(activeByName)+len(enabledByName))
+	for name := range activeByName { keys[name] = true }
+	for name := range enabledByName { keys[name] = true }
+	names := make([]string, 0, len(keys))
+	for name := range keys { names = append(names, name) }
+	sort.Strings(names)
+	if len(names) > 10000 { names = names[:10000] }
+	services := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		state := activeByName[name]
+		services = append(services, map[string]any{
+			"key": name, "name": name, "display_name": state.description,
+			"manager": "systemd", "load_state": state.load,
+			"active_state": state.active, "sub_state": state.sub,
+			"start_type": enabledByName[name], "description": state.description,
+			"status": state.active,
+		})
+	}
+	return services
 }
 
 func parseSysfsBool(value string) any {
