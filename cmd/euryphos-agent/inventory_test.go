@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,24 @@ func TestServiceInventoryHasStableEnvelope(t *testing.T) {
 		if _,ok:=got[key];!ok { t.Fatalf("service inventory missing %q: %#v",key,got) }
 	}
 }
+func TestValidateServiceControlAllowsOnlyTypedOperations(t *testing.T) {
+	for _,operation:=range []string{"start","stop","restart","enable","disable"} {
+		if err:=validateServiceControl("sshd.service",operation);err!=nil {
+			t.Errorf("valid operation %q rejected: %v",operation,err)
+		}
+	}
+	for _,name:=range []string{"", "../sshd", "sshd; touch /tmp/pwned", "systemctl", "bad name", strings.Repeat("a",257)} {
+		if err:=validateServiceControl(name,"start");err==nil {
+			t.Errorf("unsafe service name %q was accepted",name)
+		}
+	}
+	for _,operation:=range []string{"shell","exec","", "start;stop"} {
+		if err:=validateServiceControl("sshd.service",operation);err==nil {
+			t.Errorf("unsupported operation %q was accepted",operation)
+		}
+	}
+}
+
 func TestGPSCollectionDefaultsToDisabled(t *testing.T) {
 	var cfg Config
 	if cfg.Privacy.GPSCollectionEnabled {
