@@ -86,7 +86,7 @@ install_build_dependencies() {
   elif command -v pacman >/dev/null 2>&1; then
     local packages=(jq)
     [[ "$missing_go" -eq 0 ]] || packages+=(go)
-    pacman -Sy --needed --noconfirm "${packages[@]}"
+    pacman -S --needed --noconfirm "${packages[@]}"
   elif command -v dnf >/dev/null 2>&1; then
     local packages=(jq)
     [[ "$missing_go" -eq 0 ]] || packages+=(golang)
