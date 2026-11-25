@@ -36,6 +36,7 @@ type Client struct {
 	cfg Config
 	http *http.Client
 	lastInventoryAt time.Time
+	heartbeatPayload map[string]any
 }
 
 func main() {
@@ -96,7 +97,7 @@ func (c *Client) enroll(path string) error {
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
-	heartbeat := heartbeatInfo()
+	heartbeat := c.heartbeatData()
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
 	}
@@ -198,6 +199,15 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 func heartbeatInfo() map[string]any {
 	host, _ := os.Hostname()
 	return map[string]any{"hostname": host, "os_family": runtime.GOOS, "os_version": operatingSystemVersion()}
+}
+
+// heartbeatData caches OS metadata so the 30-second heartbeat does not spawn
+// platform inspection commands on every poll.
+func (c *Client) heartbeatData() map[string]any {
+	if c.heartbeatPayload == nil {
+		c.heartbeatPayload = heartbeatInfo()
+	}
+	return c.heartbeatPayload
 }
 
 func operatingSystemVersion() string {
