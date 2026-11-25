@@ -114,7 +114,7 @@ check_source_and_toolchain() {
   local version minor
   version="$(cd "$REPO_ROOT" && GOTOOLCHAIN=auto go version 2>&1)" ||
     die "Go could not select a usable toolchain. Install Go 1.23 or newer."
-  minor="$(sed -E 's/^go version go1\\.([0-9]+).*/\\1/' <<<"$version")"
+  minor="$(sed -E 's/^go version go1\.([0-9]+).*/\1/' <<<"$version")"
   [[ "$minor" =~ ^[0-9]+$ ]] && (( minor >= 23 )) ||
     die "The source requires Go 1.23 or newer; detected: ${version}."
   ok "Source checkout and Go toolchain: ${version}"
@@ -216,7 +216,7 @@ switch_current_link() {
 }
 
 restore_previous_version() {
-  local previous_target="$1" was_active="$2"
+  local previous_target="$1" was_active="$2" was_enabled="$3"
   if [[ -n "$previous_target" ]]; then
     local restore_link="${CURRENT_LINK}.restore.$$"
     ln -s "$previous_target" "$restore_link"
@@ -225,6 +225,11 @@ restore_previous_version() {
     rm -f "$CURRENT_LINK"
   fi
   systemctl daemon-reload || true
+  if [[ "$was_enabled" -eq 1 ]]; then
+    systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  else
+    systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
   if [[ "$was_active" -eq 1 ]]; then
     systemctl restart "$SERVICE_NAME" || true
   else
@@ -271,7 +276,7 @@ uninstall_agent() {
 }
 
 run_install_or_upgrade() {
-  local mode="$1" previous_target="" was_active=0 release_dir=""
+  local mode="$1" previous_target="" was_active=0 was_enabled=0 release_dir=""
   detect_prebuilt_binary
   install_build_dependencies
   if [[ "$mode" == "install" ]]; then
@@ -285,6 +290,7 @@ run_install_or_upgrade() {
   check_source_and_toolchain
   previous_target="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
   systemctl is-active --quiet "$SERVICE_NAME" && was_active=1 || true
+  systemctl is-enabled --quiet "$SERVICE_NAME" && was_enabled=1 || true
 
   ui "Building Euryphos-Agent"
   install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$VERSIONS_DIR"
@@ -295,18 +301,26 @@ run_install_or_upgrade() {
   install -o root -g root -m 0644 "${REPO_ROOT}/deploy/euryphos-agent.service" "$UNIT_FILE"
   switch_current_link "$release_dir"
   systemctl daemon-reload
-  systemctl enable "$SERVICE_NAME" >/dev/null
+  if [[ "$mode" == "upgrade" ]]; then
+    if [[ "$was_enabled" -eq 1 ]]; then
+      systemctl enable "$SERVICE_NAME" >/dev/null
+    else
+      systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+    fi
+  else
+    systemctl enable "$SERVICE_NAME" >/dev/null
+  fi
 
   if [[ "$mode" == "upgrade" && "$was_active" -eq 1 ]]; then
     if ! systemctl restart "$SERVICE_NAME"; then
-      restore_previous_version "$previous_target" "$was_active"
+      restore_previous_version "$previous_target" "$was_active" "$was_enabled"
       die "New agent failed to restart; previous version restored."
     fi
   elif [[ "$mode" == "upgrade" && "$was_active" -eq 0 ]]; then
     ok "Previous service was stopped; upgrade preserved its stopped state"
   else
     if ! systemctl start "$SERVICE_NAME"; then
-      restore_previous_version "$previous_target" "$was_active"
+      restore_previous_version "$previous_target" "$was_active" "$was_enabled"
       die "Agent service could not start; previous version restored where available."
     fi
   fi
@@ -317,7 +331,7 @@ run_install_or_upgrade() {
     sleep 1
   done
   if ! systemctl is-active --quiet "$SERVICE_NAME"; then
-    restore_previous_version "$previous_target" "$was_active"
+    restore_previous_version "$previous_target" "$was_active" "$was_enabled"
     journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
     die "Agent service did not remain active; previous version restored where available."
   fi
