@@ -10,6 +10,35 @@ import (
 	"time"
 )
 
+func TestServiceControlFailureIsReportedToServer(t *testing.T) {
+	var result map[string]any
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Method!=http.MethodPost || r.URL.Path!="/api/v1/devices/device-test/jobs/job-service/result" {
+			http.NotFound(w,r);return
+		}
+		if r.Header.Get("Authorization")!="Bearer device-test-token" {
+			http.Error(w,"unauthorized",http.StatusUnauthorized);return
+		}
+		if err:=json.NewDecoder(r.Body).Decode(&result);err!=nil {
+			t.Errorf("decode job result: %v",err)
+			http.Error(w,"invalid",http.StatusBadRequest);return
+		}
+		w.Header().Set("Content-Type","application/json")
+		_,_=w.Write([]byte(`{"status":"recorded"}`))
+	}))
+	defer server.Close()
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:"device-test",DeviceToken:"device-test-token"},
+		http:server.Client(),
+	}
+	if err:=client.execute(context.Background(),"job-service","service.control",map[string]any{
+		"service_name":"../invalid","operation":"start",
+	});err!=nil { t.Fatalf("report rejected service control job: %v",err) }
+	if result["status"]!="failed" || result["error"]!="service_control_failed" {
+		t.Fatalf("unsafe service request was not reported as a typed failure: %#v",result)
+	}
+}
+
 func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	categories := []string{}
 	reportedStatus := ""
