@@ -315,6 +315,37 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	}
 }
 
+func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T) {
+	pending := &PendingJob{ID:"job-a", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"reporting"}
+	client := &Client{cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { http.Error(w, "unexpected", http.StatusMethodNotAllowed); return }
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"journal_action":"retire"}`))
+	}))
+	defer server.Close()
+	client.cfg.ServerURL = server.URL
+	client.http = server.Client()
+	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
+	if err != nil { t.Fatal(err) }
+	if !retired || client.cfg.PendingJob != nil { t.Fatalf("expected server-authorized retirement; retired=%v pending=%#v", retired, client.cfg.PendingJob) }
+}
+
+func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
+	pending := &PendingJob{ID:"job-b", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"executing"}
+	client := &Client{cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"journal_action":"retain"}`))
+	}))
+	defer server.Close()
+	client.cfg.ServerURL = server.URL
+	client.http = server.Client()
+	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
+	if err != nil { t.Fatal(err) }
+	if retired || client.cfg.PendingJob == nil { t.Fatal("uncertain journal was retired without server authorization") }
+}
+
 func TestServiceControlFailureIsReportedToServer(t *testing.T) {
 	var result map[string]any
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
