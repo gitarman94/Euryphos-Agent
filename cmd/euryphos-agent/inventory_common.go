@@ -4,7 +4,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"time"
 )
 
 // networkInventory reports interface-local facts collected by the Go runtime.
