@@ -10,9 +10,60 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestJobHeartbeatRenewsDeviceAndRunningClaim(t *testing.T) {
+	var deviceHeartbeats int32
+	var jobHeartbeats int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+			atomic.AddInt32(&deviceHeartbeats, 1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-running/result":
+			var in struct {
+				ClaimID string `json:"claim_id"`
+				Status string `json:"status"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Errorf("decode running heartbeat: %v", err)
+				http.Error(w, "invalid", http.StatusBadRequest)
+				return
+			}
+			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" || in.Status != "started" {
+				t.Errorf("unexpected running heartbeat payload: %#v", in)
+			}
+			atomic.AddInt32(&jobHeartbeats, 1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"heartbeat_recorded"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := &Client{
+		cfg: Config{ServerURL: server.URL, DeviceID: "device-test", DeviceToken: "device-test-token"},
+		http: server.Client(),
+	}
+	pending := &PendingJob{ID: "job-running", ClaimID: "12345678-1234-4234-8234-123456789abc"}
+	stop := client.startJobHeartbeat(context.Background(), pending, 5*time.Millisecond)
+	time.Sleep(30 * time.Millisecond)
+	stop()
+	if got := atomic.LoadInt32(&deviceHeartbeats); got == 0 {
+		t.Fatal("long-running job did not refresh the device heartbeat")
+	}
+	if got := atomic.LoadInt32(&jobHeartbeats); got == 0 {
+		t.Fatal("long-running job did not renew its server-side running claim")
+	}
+}
 
 func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "agent.json")
