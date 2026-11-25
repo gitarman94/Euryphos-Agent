@@ -211,7 +211,7 @@ func operatingSystemVersion() string {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		if out, err := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption").Output(); err == nil {
+		if out, err := exec.Command("powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version").Output(); err == nil {
 			return strings.TrimSpace(string(out))
 		}
 	}
