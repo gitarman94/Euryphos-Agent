@@ -14,6 +14,72 @@ import (
 	"time"
 )
 
+func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "agent.json")
+	claimID := "12345678-1234-4234-8234-123456789abc"
+	cfg := Config{
+		ServerURL: "http://127.0.0.1",
+		DeviceID: "device-test",
+		DeviceToken: "device-test-token",
+		IntervalSeconds: 30,
+		InventoryIntervalSeconds: 900,
+		PendingJob: &PendingJob{
+			ID: "job-starting",
+			ClaimID: claimID,
+			Action: "service.control",
+			Attempt: 1,
+			Phase: "starting",
+		},
+	}
+	if err := saveConfig(configPath, cfg); err != nil {
+		t.Fatalf("persist starting job before simulated restart: %v", err)
+	}
+
+	var statuses []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+			t.Error("agent polled for another job while a start acknowledgement was pending")
+			http.Error(w, "unexpected job poll", http.StatusConflict)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-starting/result":
+			var in map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Errorf("decode resumed result: %v", err)
+				http.Error(w, "invalid result", http.StatusBadRequest)
+				return
+			}
+			if in["claim_id"] != claimID {
+				t.Errorf("resumed result claim ID = %v, want %s", in["claim_id"], claimID)
+			}
+			statuses = append(statuses, fmt.Sprint(in["status"]))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"recorded"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg.ServerURL = server.URL
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+
+	if err := client.cycle(context.Background()); err != nil {
+		t.Fatalf("recover job from starting phase: %v", err)
+	}
+	if !reflect.DeepEqual(statuses, []string{"started", "failed"}) {
+		t.Fatalf("recovered starting phase statuses = %#v, want [started failed]", statuses)
+	}
+	if client.cfg.PendingJob != nil {
+		t.Fatalf("recovered starting job was not cleared after acknowledgement: %#v", client.cfg.PendingJob)
+	}
+}
+
 func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 	cfg := Config{
@@ -208,6 +274,7 @@ func TestServiceControlFailureIsReportedToServer(t *testing.T) {
 func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	categories := []string{}
 	reportedStatus := ""
+	reportedStarted := false
 	reportedBeforeUpload := false
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 
@@ -253,9 +320,6 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-test/result":
-			if len(categories) != 5 {
-				reportedBeforeUpload = true
-			}
 			var in struct {
 				ClaimID string `json:"claim_id"`
 				Status string `json:"status"`
@@ -265,9 +329,33 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				http.Error(w, "invalid result", http.StatusBadRequest)
 				return
 			}
-			reportedStatus = in.Status
 			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" {
 				t.Errorf("agent result claim ID = %q, want the claim returned by the server", in.ClaimID)
+			}
+			if in.Status == "started" {
+				if len(categories) != 0 {
+					t.Errorf("job start was acknowledged after inventory upload began")
+				}
+				configBytes, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Errorf("job start was not persisted before acknowledgement: %v", err)
+				} else {
+					var saved Config
+					if err := json.Unmarshal(configBytes, &saved); err != nil {
+						t.Errorf("decode starting journal: %v", err)
+					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "starting" {
+						t.Errorf("expected starting phase before server acknowledgement, got %#v", saved.PendingJob)
+					}
+				}
+				reportedStarted = true
+			} else {
+				if !reportedStarted {
+					t.Errorf("terminal result arrived before started acknowledgement")
+				}
+				if len(categories) != 5 {
+					reportedBeforeUpload = true
+				}
+				reportedStatus = in.Status
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
@@ -291,6 +379,9 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("run inventory refresh cycle: %v", err)
+	}
+	if !reportedStarted {
+		t.Fatal("agent did not acknowledge job start before execution")
 	}
 	if reportedBeforeUpload {
 		t.Fatal("agent reported the refresh job before uploading all inventory categories")
