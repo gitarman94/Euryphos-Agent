@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -228,7 +229,6 @@ func systemInfo() map[string]any {
 		"architecture": runtime.GOARCH,
 		"agent_version": "0.2.0",
 		"timezone": time.Local.String(),
-		"observed_at": time.Now().UTC(),
 	}
 	for key, value := range collectPlatformFacts() {
 		out[key] = value
@@ -284,6 +284,14 @@ func softwareInventory() []map[string]any {
 			}
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		left := strings.ToLower(out[i]["name"].(string))
+		right := strings.ToLower(out[j]["name"].(string))
+		if left == right {
+			return textValue(out[i]["version"]) < textValue(out[j]["version"])
+		}
+		return left < right
+	})
 	return out
 }
 func saveConfig(path string, cfg Config) error {
