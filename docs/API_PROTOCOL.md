@@ -133,7 +133,7 @@ The server also exposes the following administrator-authenticated endpoints:
 - `GET /api/v1/devices/{id}/inventory/history?category=system&limit=100` — newest-first inventory snapshots. The optional `category` filter is limited to 80 characters; `limit` is 1–500 (default 100).
 - History pagination uses `before_id=<snapshot-id>`; responses include `has_more` and `next_before_id`.
 
-The server retains latest category values separately from change-only history snapshots; repeated scans with identical category payloads update current freshness without appending duplicate history rows. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
+The server retains latest category values separately from change-history snapshots. For the system category, history comparison ignores volatile uptime/last-boot, free/available memory and disk space, and battery charge/status; current values still refresh. Repeated identical network/software scans update freshness without rewriting normalized child rows. This history is not a metrics time-series store. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
 
 
 ## Agent collection cadence
