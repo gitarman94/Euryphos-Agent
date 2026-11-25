@@ -115,6 +115,6 @@ Client installers are intended to live in this repository, but the current archi
 
 ## License and commercial use
 
-Euryphos-Agent is source-available under the **Euryphos Personal Use License (EPUL) 1.0** for material the applicable rights holder is authorized to license. Individuals may use and modify it free of charge for personal devices, home labs, hobbies, and self-directed learning. Use by or on behalf of a company or other organization—including managing organizational endpoints—requires a separate written commercial license.
+Euryphos-Agent is source-available under the **Euryphos Personal Use License (EPUL) 1.0** for material the applicable rights holder is authorized to license. Individuals may use and modify it free of charge for their own personal devices, home labs, hobbies, and self-directed learning. Use by or on behalf of a company, corporation, or other business—including managing its endpoints—requires a separate written commercial license. Other institutional situations are addressed in [`LICENSE`](LICENSE).
 
 This is **not an OSI-approved open-source license**. Read [`LICENSE`](LICENSE) and [`COMMERCIAL-LICENSING.md`](COMMERCIAL-LICENSING.md). The historical `CommandPilot-Agent` project previously indicated GPL-3.0. Any code covered by a prior GPL-3.0 grant remains subject to that license; this policy does not revoke or narrow those rights. File-level provenance must be audited before treating the entire agent source tree as subject only to EPUL.
