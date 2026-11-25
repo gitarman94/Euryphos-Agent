@@ -50,6 +50,9 @@ Current command/source files:
 - `cmd/euryphos-agent/*_test.go` — provider, parser, job-cycle and regression tests.
 - `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
 - `Makefile` — local test/build targets; inspect it before changing release commands.
+- `deploy/euryphos-agent.service` — initial native systemd unit for Linux endpoints; currently runs as root for system-wide inventory and the initial service executor.
+- `scripts/install.sh` — initial Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, and explicit credential-purge modes.
+- `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with a SHA-256 manifest; no versioned release has been published yet.
 - `README.md` — concise repository landing page.
 - `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
 
@@ -63,6 +66,7 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 - Enrollment uses `POST /api/v1/enrollment` with the enrollment bearer token and a minimal hostname/OS identity payload.
 - The server issues a device UUID and per-device bearer token and creates a pending device record.
 - The agent saves device identity/token to its config file and clears the enrollment token from the saved config.
+- On first enrollment only, connection/authentication failures are retried with bounded backoff starting at five seconds and capped at five minutes. This keeps the initial systemd process alive during temporary server/network outages; it does not yet provide general retry/backoff for all heartbeat, inventory, or result requests.
 - Server administrator approval is required before normal device-authenticated requests succeed.
 
 ### Configuration and defaults
@@ -82,7 +86,7 @@ Default config locations:
 - Windows: `%ProgramData%\Euryphos\agent.json`;
 - macOS currently falls through to the non-Windows path; this is not a native macOS service/config implementation and must be replaced in a future macOS phase.
 
-The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
+The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. The initial Linux systemd installer owns `/etc/euryphos` and `agent.json` as root and mode 0600. Its service currently runs as root because complete system inventory and the initial service-control executor need elevated access; this is an early integration compromise and must be replaced by a least-privilege design or a narrow privileged helper before production. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
 
 Configuration contains server URL, device ID, device bearer token, optional enrollment token, heartbeat/poll interval, inventory interval, bounded job timeout, pending job journal, and privacy settings. Treat config as a secret because it contains the device credential.
 
@@ -95,7 +99,7 @@ The current lifecycle is:
 4. Otherwise, upload scheduled full inventory when the configured inventory interval elapsed.
 5. Execute the received typed job and report its result.
 
-The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). It does not yet implement durable local job storage, robust retry/backoff/jitter, custom CA/proxy configuration, persistent push connection, protocol version negotiation, device certificate identity, or request replay protection.
+The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). Apart from the initial-enrollment retry loop, it does not yet implement general request retry/backoff/jitter, custom CA/proxy configuration, persistent push connection, protocol version negotiation, device certificate identity, or request replay protection. The pending-job journal is persisted in the existing config file.
 
 ## 5. Current implemented inventory
 
