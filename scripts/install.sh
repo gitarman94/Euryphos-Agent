@@ -170,12 +170,10 @@ configure_first_enrollment() {
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
   umask 077
-  jq -n \
-    --arg server_url "$server_url" \
-    --arg enrollment_token "$enrollment_token" \
-    '{
+  printf '%s' "$enrollment_token" | jq -Rn --arg server_url "$server_url" \
+    'input as $token | {
       server_url: $server_url,
-      enrollment_token: $enrollment_token,
+      enrollment_token: $token,
       interval_seconds: 30,
       inventory_interval_seconds: 900,
       job_timeout_seconds: 14400,
@@ -325,15 +323,25 @@ run_install_or_upgrade() {
     fi
   fi
 
-  local attempt
-  for attempt in $(seq 1 20); do
-    systemctl is-active --quiet "$SERVICE_NAME" && break
-    sleep 1
-  done
-  if ! systemctl is-active --quiet "$SERVICE_NAME"; then
-    restore_previous_version "$previous_target" "$was_active" "$was_enabled"
-    journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
-    die "Agent service did not remain active; previous version restored where available."
+  if [[ "$mode" == "upgrade" && "$was_active" -eq 0 ]]; then
+    local load_state
+    load_state="$(systemctl show "$SERVICE_NAME" -p LoadState --value 2>/dev/null || true)"
+    if [[ "$load_state" != "loaded" ]]; then
+      restore_previous_version "$previous_target" "$was_active" "$was_enabled"
+      die "Agent systemd unit is not loaded after upgrade; previous version restored where available."
+    fi
+    ok "Previous service was stopped; new binary installed and stopped state preserved"
+  else
+    local attempt
+    for attempt in $(seq 1 20); do
+      systemctl is-active --quiet "$SERVICE_NAME" && break
+      sleep 1
+    done
+    if ! systemctl is-active --quiet "$SERVICE_NAME"; then
+      restore_previous_version "$previous_target" "$was_active" "$was_enabled"
+      journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
+      die "Agent service did not remain active; previous version restored where available."
+    fi
   fi
 
   if [[ "$mode" != "upgrade" ]]; then
