@@ -35,6 +35,7 @@ type Config struct {
 	EnrollmentToken string `json:"enrollment_token,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
 	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
+	JobTimeoutSeconds int `json:"job_timeout_seconds"`
 	Privacy         PrivacyConfig `json:"privacy"`
 	PendingJob      *PendingJob   `json:"pending_job,omitempty"`
 }
@@ -56,7 +57,8 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enroll := flag.Bool("enroll", false, "enroll this endpoint")
 	flag.Parse()
-	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"), IntervalSeconds: 30, InventoryIntervalSeconds: 900}
+	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"),
+		IntervalSeconds: 30, InventoryIntervalSeconds: 900, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
@@ -70,6 +72,9 @@ func main() {
 	if cfg.InventoryIntervalSeconds < 60 {
 		cfg.InventoryIntervalSeconds = 900
 	}
+	if cfg.JobTimeoutSeconds < 60 || cfg.JobTimeoutSeconds > 24*60*60 {
+		cfg.JobTimeoutSeconds = 4 * 60 * 60
+	}
 	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
 	if *enroll || cfg.DeviceID == "" {
 		if err := c.enroll(*configPath); err != nil {
@@ -79,7 +84,7 @@ func main() {
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.cfg.JobTimeoutSeconds)*time.Second)
 		if err := c.cycle(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "Euryphos agent:", err)
 		}
@@ -247,6 +252,13 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		}
 	} else {
 		state, result, failureCode = executeAction(ctx, pending.Action, payload)
+	}
+	if ctx.Err() != nil {
+		state = "failed"
+		failureCode = "agent_interrupted_outcome_unknown"
+		result = map[string]any{
+			"message": "The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
+		}
 	}
 	stopHeartbeat()
 	pending.Status = state
