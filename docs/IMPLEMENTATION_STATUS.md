@@ -60,7 +60,7 @@ Privacy: `privacy.gps_collection_enabled` is present in local configuration and 
 
 Platform scope: the DMI, procfs, sysfs, root filesystem, battery, and systemd-networkd lease-file providers are Linux-only. Windows uses native CIM/PowerShell for system identity, directory membership, DNS, and DHCP facts. macOS remains future work.
 
-Tests cover network and storage schemas, disabled-by-default GPS configuration, Linux memory and CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, Linux storage field/path parsing, and inventory-refresh upload ordering for all four categories. They pass in the current GitHub Actions run.
+Tests cover network/storage/services schemas, disabled-by-default GPS configuration, Linux memory and CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, Linux storage field/path parsing, systemd service parsing (including stopped/disabled units), and inventory-refresh upload ordering for all five categories. They pass in the current GitHub Actions run.
 
 
 ## Automated validation
