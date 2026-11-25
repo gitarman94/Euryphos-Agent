@@ -288,7 +288,7 @@ func softwareInventory() []map[string]any {
 		left := strings.ToLower(fmt.Sprint(out[i]["name"]))
 		right := strings.ToLower(fmt.Sprint(out[j]["name"]))
 		if left == right {
-			return fmt.Sprint(out[i]["version"]) < textValue(out[j]["version"])
+			return fmt.Sprint(out[i]["version"]) < fmt.Sprint(out[j]["version"])
 		}
 		return left < right
 	})
