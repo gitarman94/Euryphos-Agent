@@ -96,9 +96,10 @@ func collectLinuxStorageInventory() map[string]any {
 			total, free, available := stats.Blocks*blockSize, stats.Bfree*blockSize, stats.Bavail*blockSize
 			used := uint64(0)
 			if total >= free { used = total - free }
+			parentKey := linuxStorageParentKey(device)
 			volumes = append(volumes, map[string]any{
 				"key": device + "@" + mountPoint, "name": filepath.Base(mountPoint),
-				"device": device, "filesystem": filesystem, "mount_point": mountPoint,
+				"parent_key": parentKey, "device": device, "filesystem": filesystem, "mount_point": mountPoint,
 				"capacity_bytes": total, "free_bytes": free, "available_bytes": available,
 				"used_bytes": used, "block_size": blockSize,
 				"is_read_only": strings.Contains(","+options+",", ",ro,"),
@@ -110,6 +111,22 @@ func collectLinuxStorageInventory() map[string]any {
 		"schema_version": 1, "collection_status": "collected",
 		"disks": disks, "volumes": volumes,
 	}
+}
+
+func linuxStorageParentKey(device string) string {
+	base := filepath.Base(device)
+	if !strings.HasPrefix(device, "/dev/") || base == "." || base == "/" {
+		return ""
+	}
+	sysPath := filepath.Join("/sys/class/block", base)
+	resolved, err := filepath.EvalSymlinks(sysPath)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(sysPath, "partition")); err == nil {
+		return filepath.Base(filepath.Dir(resolved))
+	}
+	return base
 }
 
 func parseSysfsBool(value string) any {
