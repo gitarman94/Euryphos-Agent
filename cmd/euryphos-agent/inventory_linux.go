@@ -106,7 +106,7 @@ func parseOSRelease(content string) map[string]string {
 		if !ok { continue }
 		switch key {
 		case "ID", "VERSION_ID":
-			result[strings.ToLower(key)] = strings.Trim(strings.TrimSpace(value), "\"\'")
+			result[strings.ToLower(key)] = strings.Trim(strings.TrimSpace(value), "\"'")
 		}
 	}
 	return result
