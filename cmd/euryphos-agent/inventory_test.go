@@ -7,7 +7,7 @@ import (
 
 func TestNetworkInventoryIncludesStableContract(t *testing.T) {
 	got := networkInventory()
-	for _, key := range []string{"schema_version", "collection_status", "interfaces", "dns_servers"} {
+	for _, key := range []string{"schema_version", "collection_status", "interfaces", "dns_servers", "dhcp_interfaces"} {
 		if _, ok := got[key]; !ok {
 			t.Fatalf("network inventory is missing %q", key)
 		}
