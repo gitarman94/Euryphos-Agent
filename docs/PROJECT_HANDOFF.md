@@ -338,22 +338,16 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-The first service-control test run, **45614617941** on commit `fb7696d087a8e46672bcbae1cbf33ea44b2fd814`, failed because `TestValidateServiceControlAllowsOnlyTypedOperations` accepted the reserved name `systemctl`.
-
-The validator was fixed to reject `systemctl` case-insensitively in commit `305ad77ccf12ff9c7ce8e8aadbd3a155befbba58`. Regression coverage for lowercase, uppercase and mixed-case forms was added in commit `7c9ed69b65a2239a79be161de468e94e443788c9`.
-
-GitHub Actions run **[45616652855](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45616652855)** on commit `7c9ed69b65a2239a79be161de468e94e443788c9` completed successfully. It passed:
+GitHub Actions run **[45626748042](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45626748042)** on agent commit `14b2b6372b57b174f61c9b7c235685126cc68904` completed successfully on 2026-11-25. It passed:
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-The detailed handoff document commit `ecc6440091b26396a8dade63eb0ee6b6820a305f` was also tested by run **[45619181420](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45619181420)**, which passed all of the same steps. Later README and Markdown-consolidation commits changed documentation only, not Go source. The latest fully completed agent workflow after the service-control fix and the README/docs consolidation was run [45619458190](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45619458190) on commit `aaf14775f7e005e3bea54e475bf62dc5fb8bc75d`. It passed tests, vet, the Linux build, and Windows/macOS cross-builds. The Go source had not changed since the validated service-control source commit `7c9ed69b65a2239a79be161de468e94e443788c9`; commits after that source revision changed documentation only.
+This run includes the updated job result protocol: the agent reads the server's `claim_id` and includes it in result submissions. The service-control failure-report test and full inventory-refresh cycle test verify the claim ID is carried through. The immediately following documentation-only commit is `54ac7e6f680df39e79461e306ce5ef1022547f0f`; check its CI and the current main HEAD when resuming.
 
-The final handoff metadata pointer update is commit `fce56a6685bcd59590859c681d50394a697197c9`. Its push-triggered run [45619783078](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45619783078) was in progress during setup at the time of this snapshot. The immediately preceding documentation-only run [45619641282](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45619641282) had completed tests and vet successfully and was building Linux while Windows/macOS cross-builds were pending. Check the actual main HEAD and most recent Actions run when resuming; later documentation-only commits may advance the branch.
-
-**Interpretation:** agent unit/integration tests, vet and Linux build pass on the corrected service-control source; Windows/macOS were cross-built only. This is not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
+**Interpretation:** agent tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the claim-aware source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
 
 ### What has not been demonstrated
 
@@ -374,10 +368,9 @@ Work in this order unless fresh CI evidence reveals another blocker. Do not expa
 ### P0 — Verify latest commits
 
 1. Check current main HEAD and Actions for this repository and the server.
-2. Verify the case-insensitive reserved-name fix passes the agent test suite.
-3. Verify server job receive-lease and dispatch regression changes pass server CI.
-4. Fix demonstrated failures only; run gofmt, `go test ./...`, `go vet ./...`, Linux build and Windows/macOS cross-build.
-5. Update this handoff with exact current commits/run IDs/results.
+2. Confirm agent claim-ID propagation and server stale-claim/idempotent-result tests pass on the current revisions.
+3. Fix demonstrated failures only; run gofmt, `go test ./...`, `go vet ./...`, Linux build and Windows/macOS cross-build.
+4. Update this handoff with exact current commits/run IDs/results.
 
 ### P1 — Prove real agent/server vertical slice
 
@@ -481,7 +474,7 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-**Verify the current agent CI and current server CI on the actual latest main heads.** The last known agent workflow failed because `systemctl` was not rejected; the source and tests were subsequently corrected case-insensitively, but a green rerun is unconfirmed. The last green agent CI predates service control. Once CI is green, perform the real enrollment/inventory/job-result vertical test with one Linux and one Windows VM. Then finish delivery lease/attempt/idempotency/recovery before building read-only patch discovery.
+**Implement durable local job execution state before enabling more non-idempotent actions.** The server now issues a unique `claim_id` and incrementing `attempt` for each delivery; the agent returns that claim ID with results. The server rejects stale claims and idempotently acknowledges duplicate matching terminal results. This prevents stale server updates, but the agent does not yet persist an in-flight job across restarts. Next, persist the active job and execution phase before invoking an action, report uncertain interrupted execution conservatively, and prevent automatic re-execution when the outcome is unknown. Add restart/lost-response tests, then run the real enrollment/inventory/job result vertical test on disposable Linux and Windows VMs before read-only patch discovery.
 
 ---
 
