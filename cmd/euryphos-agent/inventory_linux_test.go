@@ -18,7 +18,7 @@ func TestParseMemInfo(t *testing.T) {
 }
 
 func TestParseOSRelease(t *testing.T) {
-	got := parseOSRelease("ID=cachyos\\nVERSION_ID=rolling\\nPRETTY_NAME=\\"CachyOS\\"\\n")
+	got := parseOSRelease("ID=cachyos\nVERSION_ID=rolling\n")
 	if got["id"] != "cachyos" || got["version_id"] != "rolling" {
 		t.Fatalf("unexpected distribution identity: %#v", got)
 	}
@@ -37,7 +37,7 @@ func TestParseCPUInfo(t *testing.T) {
 		"processor : 2\nmodel name : Example CPU\nvendor_id : ExampleVendor\nphysical id : 0\ncore id : 1\n"
 	got := parseCPUInfo(fixture)
 	if got["cpu_model"] != "Example CPU" {
-		t.Fatalf("unexpected CPU model: %#v", got["model"])
+		t.Fatalf("unexpected CPU model: %#v", got["cpu_model"])
 	}
 	if got["cpu_vendor"] != "ExampleVendor" {
 		t.Fatalf("unexpected CPU vendor: %#v", got["vendor"])
