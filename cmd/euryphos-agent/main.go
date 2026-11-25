@@ -22,6 +22,13 @@ type Config struct {
 	DeviceToken     string `json:"device_token"`
 	EnrollmentToken string `json:"enrollment_token,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
+	Privacy         PrivacyConfig `json:"privacy"`
+}
+
+type PrivacyConfig struct {
+	// GPS collection remains a local opt-in and defaults to false.
+	// Server policy must never override this setting.
+	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
 	cfg  Config
@@ -90,7 +97,7 @@ func (c *Client) cycle(ctx context.Context) error {
 	for _, item := range []struct {
 		name string
 		data any
-	}{{"system", sys}, {"software", softwareInventory()}} {
+	}{{"system", sys}, {"network", networkInventory()}, {"software", softwareInventory()}} {
 		if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/inventory", map[string]any{"category": item.name, "payload": item.data, "observed_at": time.Now().UTC()}, nil, c.cfg.DeviceToken); err != nil {
 			return err
 		}
@@ -169,11 +176,24 @@ func systemInfo() map[string]any {
 			}
 		}
 	} else if runtime.GOOS == "windows" {
-		if out, e := exec.Command("powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version").Output(); e == nil {
+		if out, e := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption").Output(); e == nil {
 			version = strings.TrimSpace(string(out))
 		}
 	}
-	return map[string]any{"hostname": host, "os_family": family, "os_version": version, "architecture": runtime.GOARCH, "agent_version": "0.2.0", "observed_at": time.Now().UTC()}
+	out := map[string]any{
+		"schema_version": 1,
+		"hostname": host,
+		"os_family": family,
+		"os_version": version,
+		"architecture": runtime.GOARCH,
+		"agent_version": "0.2.0",
+		"timezone": time.Local.String(),
+		"observed_at": time.Now().UTC(),
+	}
+	for key, value := range collectPlatformFacts() {
+		out[key] = value
+	}
+	return out
 }
 func softwareInventory() []map[string]any {
 	var out []map[string]any
