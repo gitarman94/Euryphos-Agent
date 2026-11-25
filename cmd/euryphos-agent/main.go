@@ -183,6 +183,10 @@ func validateServiceControl(serviceName, operation string) error {
 	if len(serviceName) < 1 || len(serviceName) > 256 {
 		return errors.New("service_name must contain 1 to 256 characters")
 	}
+	first := serviceName[0]
+	if !(first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first >= '0' && first <= '9') {
+		return errors.New("service_name must begin with a letter or number")
+	}
 	for _, char := range serviceName {
 		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
 			char >= '0' && char <= '9' || strings.ContainsRune("._@:-", char)) {
