@@ -109,6 +109,7 @@ Client installers are intended to live in this repository, but the current archi
 ## Documentation
 
 - [`docs/API_PROTOCOL.md`](docs/API_PROTOCOL.md) — current early server/agent API contract.
+- [`docs/TELEMETRY_COLLECTION_SPEC.md`](docs/TELEMETRY_COLLECTION_SPEC.md) — endpoint telemetry field catalog, platform providers, and mandatory GPS opt-in controls.
 - [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) — what is implemented and what is not.
 - [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md) — planned platform targets and acceptance status.
 - [`docs/INSTALLER_ROADMAP.md`](docs/INSTALLER_ROADMAP.md) — client installer and service requirements.
