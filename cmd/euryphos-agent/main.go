@@ -274,12 +274,15 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 			case <-heartbeatCtx.Done():
 				return
 			case <-ticker.C:
-				requestCtx, requestCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
-				_ = c.request(requestCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
+				deviceCtx, deviceCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
+				_ = c.request(deviceCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
 					c.heartbeatData(), nil, c.cfg.DeviceToken)
-				_ = c.submitJobResult(requestCtx, pending.ID, pending.ClaimID, "started",
+				deviceCancel()
+
+				jobCtx, jobCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
+				_ = c.submitJobResult(jobCtx, pending.ID, pending.ClaimID, "started",
 					map[string]any{"message": "Execution heartbeat"}, "")
-				requestCancel()
+				jobCancel()
 			}
 		}
 	}()
