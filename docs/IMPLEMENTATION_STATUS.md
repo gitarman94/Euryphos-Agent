@@ -58,12 +58,22 @@ Privacy: `privacy.gps_collection_enabled` is present in local configuration and 
 
 Platform scope: the additional DMI, procfs, sysfs, root filesystem, battery, and default-route providers are Linux-only. Windows still uses the pre-existing basic operating-system and uninstall-registry software collection in this milestone. macOS remains future work.
 
-Tests were added for network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, and CPU parsing. They have not been executed in a build environment.
+Tests cover network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, CPU parsing, and inventory-refresh upload ordering. They pass in the current GitHub Actions run.
 
 
 ## Automated validation
 
-GitHub Actions run [45598751354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45598751354), against commit `5c6615f5b6ef060914200404b25a45ad17ea666a`, has passed its test, vet, Linux build, Windows amd64 cross-build, and macOS arm64 cross-build steps. The workflow is still completing its final runner cleanup at the time this status was recorded. The run includes the HTTP-level `inventory.refresh` test.
+GitHub Actions run [45603624034](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45603624034), against commit `0ab6e49140ca8fcead06678333e7f57ff29acf3e`, completed successfully on 2026-11-25. The run passed:
+
+- `go test ./...`
+- `go vet ./...`
+- Linux build
+- Windows amd64 cross-build
+- macOS arm64 cross-build
+
+The test suite includes the HTTP-level `inventory.refresh` flow, checking that system, network, and software data are uploaded before the successful job result is reported.
+
+Cross-compilation demonstrates that Go can produce target binaries; it is not platform certification or proof of end-to-end Windows/macOS inventory behavior.
 
 
 ## Current directory-provider coverage
