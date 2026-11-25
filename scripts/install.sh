@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+INSTALLER_REVISION="2026-11-25.1"
+SERVICE_NAME="euryphos-agent.service"
+CONFIG_DIR="/etc/euryphos"
+CONFIG_FILE="\${CONFIG_DIR}/agent.json"
+INSTALL_ROOT="/opt/euryphos-agent"
+VERSIONS_DIR="\${INSTALL_ROOT}/versions"
+CURRENT_LINK="\${INSTALL_ROOT}/current"
+UNIT_FILE="/etc/systemd/system/\${SERVICE_NAME}"
+REPO_ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+ui() { printf '\n== %s ==\n' "$1"; }
+ok() { printf '  [OK]   %s\n' "$1"; }
+warn() { printf '  [WARN] %s\n' "$1" >&2; }
+die() { printf '\n  [ERROR] %s\n' "$1" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Euryphos-Agent Linux installer
+
+Usage:
+  sudo ./scripts/install.sh install
+  sudo ./scripts/install.sh upgrade
+  sudo ./scripts/install.sh repair
+  sudo ./scripts/install.sh uninstall
+  sudo ./scripts/install.sh uninstall --purge
+
+Actions:
+  install       Build from this checkout, configure enrollment, install and start.
+  upgrade       Build from this checkout and replace the binary; preserve credentials.
+  repair        Rebuild/reinstall and ensure the service is enabled and running.
+  uninstall     Remove the service and binaries; keep the agent identity/config.
+  uninstall --purge
+                Also delete /etc/euryphos/agent.json and its device credential.
+
+The install action prompts for the server URL and enrollment token unless these
+are already supplied as EURYPHOS_SERVER_URL and EURYPHOS_ENROLLMENT_TOKEN.
+The enrollment token is never printed.
+EOF
+}
+
+require_root() {
+  [[ "$EUID" -eq 0 ]] || die "Run this installer as root (sudo)."
+}
+
+require_systemd() {
+  command -v systemctl >/dev/null 2>&1 || die "systemctl is required."
+  [[ -d /run/systemd/system ]] || die "This installer requires a running systemd host."
+}
+
+read_os_release() {
+  [[ -r /etc/os-release ]] || die "/etc/os-release is missing."
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  OS_ID="\${ID,,}"
+}
+
+install_build_dependencies() {
+  local missing_go=0 missing_jq=0
+  command -v go >/dev/null 2>&1 || missing_go=1
+  command -v jq >/dev/null 2>&1 || missing_jq=1
+  [[ "$missing_go" -eq 0 && "$missing_jq" -eq 0 ]] && return 0
+
+  if [[ "$OS_ID" == "bazzite" ]]; then
+    die "Bazzite is image-based. This source-build installer will not layer packages onto the host. Provide Go 1.23+ and jq yourself, or use a future prebuilt/image-aware installer."
+  fi
+
+  ui "Installing build prerequisites"
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go jq
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --needed --noconfirm go jq
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y golang jq
+  else
+    die "Go 1.23+ and jq are required. Install them with this distribution's package manager, then rerun."
+  fi
+
+  command -v go >/dev/null 2>&1 || die "Go installation did not provide the go command."
+  command -v jq >/dev/null 2>&1 || die "jq installation did not provide jq."
+}
+
+check_source_and_toolchain() {
+  [[ -f "\${REPO_ROOT}/go.mod" && -d "\${REPO_ROOT}/cmd/euryphos-agent" ]] ||
+    die "Run this script from a complete Euryphos-Agent source checkout."
+  [[ -f "\${REPO_ROOT}/deploy/euryphos-agent.service" ]] ||
+    die "The systemd unit file is missing from this checkout."
+  local version minor
+  version="$(cd "$REPO_ROOT" && GOTOOLCHAIN=auto go version 2>&1)" ||
+    die "Go could not select a usable toolchain. Install Go 1.23 or newer."
+  minor="$(sed -E 's/^go version go1\.([0-9]+).*/\1/' <<<"$version")"
+  [[ "$minor" =~ ^[0-9]+$ ]] && (( minor >= 23 )) ||
+    die "The source requires Go 1.23 or newer; detected: \${version}."
+  ok "Source checkout and Go toolchain: \${version}"
+}
+
+validate_server_url() {
+  local url="$1" authority
+  [[ "$url" == https://* || "$url" == http://* ]] ||
+    die "Server URL must start with https:// or http://."
+  authority="\${url#*://}"
+  authority="\${authority%/}"
+  [[ -n "$authority" && "$authority" != *[\/\?#@[:space:]]* ]] ||
+    die "Use a server base URL without a path, credentials, query, or fragment."
+}
+
+configure_first_enrollment() {
+  local server_url="\${EURYPHOS_SERVER_URL:-}"
+  local enrollment_token="\${EURYPHOS_ENROLLMENT_TOKEN:-}"
+  local allow_http="\${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
+
+  if [[ -f "$CONFIG_FILE" ]]; then
+    jq -e '.server_url and (.device_id or .enrollment_token)' "$CONFIG_FILE" >/dev/null ||
+      die "Existing agent configuration is invalid or incomplete; refusing to overwrite it."
+    chmod 0600 "$CONFIG_FILE"
+    chown root:root "$CONFIG_FILE"
+    ok "Existing agent identity/configuration preserved"
+    return 0
+  fi
+
+  ui "First-time enrollment configuration"
+  if [[ -z "$server_url" ]]; then
+    read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url
+  fi
+  server_url="\${server_url%/}"
+  validate_server_url "$server_url"
+
+  if [[ "$server_url" == http://* ]]; then
+    warn "HTTP sends enrollment and device bearer credentials without transport encryption."
+    warn "Use HTTP only on an isolated trusted LAN for initial testing; configure HTTPS for normal use."
+    if [[ "$allow_http" != "1" ]]; then
+      local confirmation
+      read -r -p "Type YES to continue with unencrypted HTTP: " confirmation
+      [[ "$confirmation" == "YES" ]] || die "HTTP enrollment was not confirmed."
+    fi
+  fi
+
+  if [[ -z "$enrollment_token" ]]; then
+    read -r -s -p "Enrollment token (input hidden): " enrollment_token
+    printf '\n'
+  fi
+  [[ -n "$enrollment_token" ]] || die "An enrollment token is required."
+
+  install -d -o root -g root -m 0700 "$CONFIG_DIR"
+  local temporary
+  temporary="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+  umask 077
+  jq -n \
+    --arg server_url "$server_url" \
+    --arg enrollment_token "$enrollment_token" \
+    '{
+      server_url: $server_url,
+      enrollment_token: $enrollment_token,
+      interval_seconds: 30,
+      inventory_interval_seconds: 900,
+      job_timeout_seconds: 14400,
+      privacy: {gps_collection_enabled: false}
+    }' >"$temporary"
+  chmod 0600 "$temporary"
+  chown root:root "$temporary"
+  mv -f "$temporary" "$CONFIG_FILE"
+  unset enrollment_token
+  ok "Enrollment configuration written with root-only permissions"
+}
+
+build_agent() {
+  local source_id build_id stage_dir release_dir
+  source_id="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || printf 'source')"
+  build_id="\${source_id}-$(date -u +%Y%m%d%H%M%S)"
+  stage_dir="$(mktemp -d "\${VERSIONS_DIR}/.staging.XXXXXX")"
+  release_dir="\${VERSIONS_DIR}/\${build_id}"
+  mkdir -p "\${stage_dir}/bin"
+  if ! (cd "$REPO_ROOT" && GOTOOLCHAIN=auto go build -trimpath \
+      -ldflags "-s -w -X main.agentVersion=\${source_id}" \
+      -o "\${stage_dir}/bin/euryphos-agent" ./cmd/euryphos-agent); then
+    rm -rf "$stage_dir"
+    die "Agent build failed; the currently installed version was not changed."
+  fi
+  chmod 0755 "\${stage_dir}/bin/euryphos-agent"
+  chmod 0755 "$stage_dir" "\${stage_dir}/bin"
+  mv "$stage_dir" "$release_dir"
+  printf '%s\n' "$release_dir"
+}
+
+switch_current_link() {
+  local release_dir="$1" temporary_link="\${CURRENT_LINK}.new.$$"
+  ln -s "$release_dir" "$temporary_link"
+  mv -Tf "$temporary_link" "$CURRENT_LINK"
+}
+
+restore_previous_version() {
+  local previous_target="$1" was_active="$2"
+  if [[ -n "$previous_target" ]]; then
+    local restore_link="\${CURRENT_LINK}.restore.$$"
+    ln -s "$previous_target" "$restore_link"
+    mv -Tf "$restore_link" "$CURRENT_LINK"
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+  systemctl daemon-reload || true
+  if [[ "$was_active" -eq 1 ]]; then
+    systemctl restart "$SERVICE_NAME" || true
+  else
+    systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+}
+
+show_completion() {
+  printf '\n'
+  ok "Agent service: $(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)"
+  printf '  Service:  systemctl status %s\n' "$SERVICE_NAME"
+  printf '  Logs:     journalctl -u %s -f\n' "$SERVICE_NAME"
+  printf '  Config:   %s (root-only; contains device credential)\n' "$CONFIG_FILE"
+  if jq -e '.device_id | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null 2>&1; then
+    printf '  Device:   enrolled; awaiting administrator approval if still pending\n'
+  else
+    warn "Enrollment is not confirmed yet. The service will retry; inspect its journal and verify the server URL/token."
+  fi
+}
+
+uninstall_agent() {
+  local purge="$1"
+  ui "Uninstall Euryphos-Agent"
+  if [[ "$purge" == "1" ]]; then
+    local confirmation
+    warn "Purge permanently deletes this endpoint's server URL, device ID, and device bearer token."
+    read -r -p "Type DELETE EURYPHOS AGENT DATA to continue: " confirmation
+    [[ "$confirmation" == "DELETE EURYPHOS AGENT DATA" ]] || die "Purge confirmation did not match."
+  fi
+
+  systemctl disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
+  rm -f "$UNIT_FILE"
+  systemctl daemon-reload
+  systemctl reset-failed "$SERVICE_NAME" >/dev/null 2>&1 || true
+  rm -rf "$INSTALL_ROOT"
+
+  if [[ "$purge" == "1" ]]; then
+    rm -f "$CONFIG_FILE"
+    rmdir "$CONFIG_DIR" >/dev/null 2>&1 || true
+    ok "Agent binary, service, and local device credentials removed"
+  else
+    ok "Agent binary and service removed; device identity/configuration retained"
+  fi
+}
+
+run_install_or_upgrade() {
+  local mode="$1" previous_target="" was_active=0 release_dir=""
+  if [[ "$mode" == "install" ]]; then
+    [[ ! -e "$CURRENT_LINK" ]] || die "Agent is already installed. Use 'upgrade' or 'repair'."
+    configure_first_enrollment
+  else
+    [[ -f "$CONFIG_FILE" ]] || die "No agent configuration exists. Use 'install' for first enrollment."
+    [[ -e "$CURRENT_LINK" ]] || die "No installed agent binary exists. Use 'install' to create a new installation."
+  fi
+
+  install_build_dependencies
+  check_source_and_toolchain
+  previous_target="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
+  systemctl is-active --quiet "$SERVICE_NAME" && was_active=1 || true
+
+  ui "Building Euryphos-Agent"
+  install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$VERSIONS_DIR"
+  release_dir="$(build_agent)"
+  ok "Built \${release_dir##*/}"
+
+  ui "Installing service"
+  install -o root -g root -m 0644 "\${REPO_ROOT}/deploy/euryphos-agent.service" "$UNIT_FILE"
+  switch_current_link "$release_dir"
+  systemctl daemon-reload
+  systemctl enable "$SERVICE_NAME" >/dev/null
+
+  if [[ "$mode" == "upgrade" && "$was_active" -eq 1 ]]; then
+    if ! systemctl restart "$SERVICE_NAME"; then
+      restore_previous_version "$previous_target" "$was_active"
+      die "New agent failed to restart; previous version restored."
+    fi
+  elif [[ "$mode" == "upgrade" && "$was_active" -eq 0 ]]; then
+    ok "Previous service was stopped; upgrade preserved its stopped state"
+  else
+    if ! systemctl start "$SERVICE_NAME"; then
+      restore_previous_version "$previous_target" "$was_active"
+      die "Agent service could not start; previous version restored where available."
+    fi
+  fi
+
+  local attempt
+  for attempt in $(seq 1 20); do
+    systemctl is-active --quiet "$SERVICE_NAME" && break
+    sleep 1
+  done
+  if ! systemctl is-active --quiet "$SERVICE_NAME"; then
+    restore_previous_version "$previous_target" "$was_active"
+    journalctl -u "$SERVICE_NAME" -n 40 --no-pager >&2 || true
+    die "Agent service did not remain active; previous version restored where available."
+  fi
+
+  if [[ "$mode" != "upgrade" ]]; then
+    local wait_count
+    for wait_count in $(seq 1 45); do
+      jq -e '.device_id | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
+
+  show_completion
+}
+
+main() {
+  require_root
+  require_systemd
+  read_os_release
+
+  local mode="\${1:-}"
+  local purge=0
+  case "$mode" in
+    install|upgrade|repair) ;;
+    uninstall)
+      if [[ "\${2:-}" == "--purge" ]]; then purge=1
+      elif [[ -n "\${2:-}" ]]; then usage; die "Unknown uninstall option."
+      fi
+      uninstall_agent "$purge"
+      return 0
+      ;;
+    -h|--help|help|"") usage; return 0 ;;
+    *) usage; die "Unknown action: $mode" ;;
+  esac
+
+  ui "Euryphos-Agent Linux installer \${INSTALLER_REVISION}"
+  printf '  Distribution: %s\n' "$OS_ID"
+  printf '  Source:       %s\n' "$REPO_ROOT"
+  run_install_or_upgrade "$mode"
+  ok "Installation workflow finished"
+}
+
+main "$@"
