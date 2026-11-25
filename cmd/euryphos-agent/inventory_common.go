@@ -50,6 +50,11 @@ func networkInventory() map[string]any {
 		"interfaces": interfaces,
 		"dns_servers": dnsServers,
 	}
+	// Platform-specific providers add facts not exposed consistently by net.Interface,
+	// such as Windows DHCP server and lease data.
+	for key, value := range platformNetworkFacts() {
+		out[key] = value
+	}
 	if gateway := defaultGateway(); gateway != "" {
 		out["default_gateway"] = gateway
 	}
