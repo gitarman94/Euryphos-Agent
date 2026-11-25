@@ -31,10 +31,10 @@ func TestServiceControlFailureIsReportedToServer(t *testing.T) {
 		cfg:Config{ServerURL:server.URL,DeviceID:"device-test",DeviceToken:"device-test-token"},
 		http:server.Client(),
 	}
-	if err:=client.execute(context.Background(),"job-service","service.control",map[string]any{
+	if err:=client.execute(context.Background(),"job-service","12345678-1234-4234-8234-123456789abc","service.control",map[string]any{
 		"service_name":"../invalid","operation":"start",
 	});err!=nil { t.Fatalf("report rejected service control job: %v",err) }
-	if result["status"]!="failed" || result["error"]!="service_control_failed" {
+	if result["status"]!="failed" || result["error"]!="service_control_failed" || result["claim_id"]!="12345678-1234-4234-8234-123456789abc" {
 		t.Fatalf("unsafe service request was not reported as a typed failure: %#v",result)
 	}
 }
@@ -55,7 +55,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"job":{"id":"job-test","action":"inventory.refresh","payload":{}}}`))
+			_, _ = w.Write([]byte(`{"job":{"id":"job-test","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
 			var in struct {
 				Category string          `json:"category"`
@@ -76,6 +76,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				reportedBeforeUpload = true
 			}
 			var in struct {
+				ClaimID string `json:"claim_id"`
 				Status string `json:"status"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -84,6 +85,9 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				return
 			}
 			reportedStatus = in.Status
+			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" {
+				t.Errorf("agent result claim ID = %q, want the claim returned by the server", in.ClaimID)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		default:
