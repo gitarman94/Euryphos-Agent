@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,10 +61,12 @@ func collectPlatformFacts() map[string]any {
 	if memory := parseMemInfo(readFile("/proc/meminfo")); len(memory) > 0 {
 		out["memory"] = memory
 	}
-	if uptime, err := strconv.ParseFloat(strings.Fields(readFile("/proc/uptime"))[0], 64); err == nil && uptime >= 0 {
-		now := time.Now().UTC()
-		out["uptime_seconds"] = uptime
-		out["last_boot"] = now.Add(-time.Duration(uptime * float64(time.Second))).Format(time.RFC3339Nano)
+	if uptimeFields := strings.Fields(readFile("/proc/uptime")); len(uptimeFields) > 0 {
+		if uptime, err := strconv.ParseFloat(uptimeFields[0], 64); err == nil && uptime >= 0 {
+			now := time.Now().UTC()
+			out["uptime_seconds"] = uptime
+			out["last_boot"] = now.Add(-time.Duration(uptime * float64(time.Second))).Format(time.RFC3339Nano)
+		}
 	}
 	var filesystem syscall.Statfs_t
 	if err := syscall.Statfs("/", &filesystem); err == nil {
@@ -95,7 +98,7 @@ func readFile(path string) string {
 }
 
 func cpuCount() int {
-	return net.InterfaceAddrsCountPlaceholder()
+	return runtime.NumCPU()
 }
 
 func parseCPUInfo(content string) map[string]any {
