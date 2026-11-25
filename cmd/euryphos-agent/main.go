@@ -105,6 +105,8 @@ func (c *Client) cycle(ctx context.Context) error {
 		Job *struct {
 			ID string `json:"id"`
 			Action string `json:"action"`
+			ClaimID string `json:"claim_id"`
+			Attempt int `json:"attempt"`
 			Payload map[string]any `json:"payload"`
 		} `json:"job"`
 	}
@@ -116,7 +118,7 @@ func (c *Client) cycle(ctx context.Context) error {
 			return err
 		}
 		c.lastInventoryAt = time.Now()
-		return c.execute(ctx, next.Job.ID, next.Job.Action, next.Job.Payload)
+		return c.execute(ctx, next.Job.ID, next.Job.ClaimID, next.Job.Action, next.Job.Payload)
 	}
 	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
 	if c.lastInventoryAt.IsZero() || time.Since(c.lastInventoryAt) >= interval {
@@ -126,7 +128,7 @@ func (c *Client) cycle(ctx context.Context) error {
 		c.lastInventoryAt = time.Now()
 	}
 	if next.Job != nil {
-		return c.execute(ctx, next.Job.ID, next.Job.Action, next.Job.Payload)
+		return c.execute(ctx, next.Job.ID, next.Job.ClaimID, next.Job.Action, next.Job.Payload)
 	}
 	return nil
 }
@@ -152,7 +154,10 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 	}
 	return nil
 }
-func (c *Client) execute(ctx context.Context, id, action string, payload map[string]any) error {
+func (c *Client) execute(ctx context.Context, id, claimID, action string, payload map[string]any) error {
+	if len(claimID) != 36 {
+		return errors.New("server returned a job without a valid delivery claim ID")
+	}
 	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
 	state := "failed"
 	failureCode := "executor_not_implemented"
@@ -172,7 +177,7 @@ func (c *Client) execute(ctx context.Context, id, action string, payload map[str
 	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "device.reboot", "device.shutdown", "agent.update":
 		result["error"] = "executor_not_implemented"
 	}
-	body := map[string]any{"status": state, "result": result}
+	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
 	if state == "failed" {
 		body["error"] = failureCode
 	}
