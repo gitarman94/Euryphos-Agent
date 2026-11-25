@@ -216,9 +216,19 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	if pending == nil || pending.Phase != "received" {
 		return errors.New("no newly received job is available for execution")
 	}
-	pending.Phase = "executing"
+	pending.Phase = "starting"
 	if err := c.persistConfig(); err != nil {
 		pending.Phase = "received"
+		return fmt.Errorf("persist job start phase before acknowledgement: %w", err)
+	}
+	// Tell the server this claim is now owned by an executing agent before
+	// starting work. The server handles a repeated acknowledgement idempotently.
+	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
+		map[string]any{"message": "Agent accepted execution"}, ""); err != nil {
+		return fmt.Errorf("acknowledge job start: %w", err)
+	}
+	pending.Phase = "executing"
+	if err := c.persistConfig(); err != nil {
 		return fmt.Errorf("persist job execution phase before action: %w", err)
 	}
 
@@ -255,7 +265,16 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending.Phase == "reporting" {
 		return c.reportPendingJob(ctx)
 	}
-	if pending.Phase != "received" && pending.Phase != "executing" {
+	if pending.Phase == "starting" {
+		// The start request may have reached the server even if its response
+		// was lost. Repeating it is safe; the server acknowledges the same
+		// claim idempotently. We still do not run the action after restart.
+		if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
+			map[string]any{"message": "Agent recovered the start acknowledgement"}, ""); err != nil {
+			return err
+		}
+	}
+	if pending.Phase != "received" && pending.Phase != "starting" && pending.Phase != "executing" {
 		return fmt.Errorf("unknown persisted job phase %q", pending.Phase)
 	}
 	// The agent may have stopped before the action began or after the action
