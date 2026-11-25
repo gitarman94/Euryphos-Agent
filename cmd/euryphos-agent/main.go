@@ -53,6 +53,14 @@ type Client struct {
 	heartbeatPayload map[string]any
 }
 
+func normalizeJobTimeoutSeconds(value int) int {
+	const defaultSeconds = 4 * 60 * 60
+	if value < 60 || value > 24*60*60 {
+		return defaultSeconds
+	}
+	return value
+}
+
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enroll := flag.Bool("enroll", false, "enroll this endpoint")
@@ -72,9 +80,7 @@ func main() {
 	if cfg.InventoryIntervalSeconds < 60 {
 		cfg.InventoryIntervalSeconds = 900
 	}
-	if cfg.JobTimeoutSeconds < 60 || cfg.JobTimeoutSeconds > 24*60*60 {
-		cfg.JobTimeoutSeconds = 4 * 60 * 60
-	}
+	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
 	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
 	if *enroll || cfg.DeviceID == "" {
 		if err := c.enroll(*configPath); err != nil {
