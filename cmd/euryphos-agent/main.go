@@ -183,6 +183,11 @@ func validateServiceControl(serviceName, operation string) error {
 	if len(serviceName) < 1 || len(serviceName) > 256 {
 		return errors.New("service_name must contain 1 to 256 characters")
 	}
+	// Do not accept the command's own executable name as a target service.
+	// Service names are still passed as a single argument, never through a shell.
+	if strings.EqualFold(serviceName, "systemctl") {
+		return errors.New("service_name is a reserved command name")
+	}
 	first := serviceName[0]
 	if !(first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first >= '0' && first <= '9') {
 		return errors.New("service_name must begin with a letter or number")
