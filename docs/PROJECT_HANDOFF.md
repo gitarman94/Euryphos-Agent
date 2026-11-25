@@ -166,6 +166,21 @@ Windows uses the machine uninstall registry through PowerShell and captures disp
 
 Not complete: distribution-aware update discovery, package source/repository provenance, install scope, package architecture, application product codes, lifecycle/EOL/security classifications, and software deployment catalog.
 
+### Performance telemetry — not implemented
+
+The current agent does **not** collect or upload performance time series. Its system inventory reports relatively static identity/capacity facts, such as CPU model/core counts, memory capacity (available-memory detail depends on provider), uptime where supplied, and filesystem capacity/free space. These values are not CPU utilization, memory-pressure history, disk I/O rates, network throughput, or process resource usage.
+
+The current upload loop sends only the five categories listed above. There is no performance/metrics category, sampling loop, counter-delta engine, metrics batch endpoint contract, or retained sample queue. The 30-second heartbeat is a liveness/job-poll mechanism; it is not a performance sampler. The 15-minute inventory interval is not a suitable substitute for monitoring.
+
+When implementing telemetry:
+- Keep performance samples separate from inventory snapshots and heartbeat payloads.
+- Start with bounded CPU utilization, memory/swap use, load or pressure indicators where supported, per-disk I/O counters, and per-interface byte/packet/error counters.
+- Calculate rates from monotonic elapsed time and counter deltas; label first samples, counter resets, interface/device changes, suspend/resume, permission failures, and unsupported providers accurately.
+- Batch authenticated samples with timestamps and collection status. Bound sample count, request size, sampling frequency, retries, and local buffering.
+- Coordinate the schema with the server handoff before changing the API. Avoid collecting process command lines or other high-sensitivity details by default; process-level monitoring needs explicit privacy controls and a documented opt-in.
+
+The server Performance UI must not be considered implemented until samples are collected on real endpoints, persisted server-side, queried by time range, and rendered with truthful freshness/error states.
+
 ## 6. Current job executors
 
 ### Implemented: inventory refresh
@@ -472,7 +487,7 @@ Prioritize high-value fleet searches and reliable data:
 - scheduled tasks, cron and systemd timers;
 - firewall, encryption, AV/EDR and other posture facts;
 - software scope/source/architecture, AppX/MSIX and additional app ecosystems;
-- metrics sampling and collection freshness/errors;
+- performance telemetry sampling for CPU, memory/swap, load/pressure, disk I/O, and network counters, with freshness/error metadata and bounded local overhead;
 - macOS native providers in the later phase.
 
 ### P7 — Installers and operational release
@@ -503,9 +518,10 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Run the complete server-agent workflow on disposable Linux and Windows VMs, including enrollment, approval, all five inventory categories, safe service control, heartbeat loss, agent/server restart, lost result response, overdue review, administrator resolution, and old-claim journal retirement.
-2. Fix failures demonstrated by those real-platform runs and record exact OS/build/test evidence.
-3. Add bounded automatic retry/backoff/jitter only after per-action idempotency is proven; keep patch/software execution disabled until then.
+1. Run this private agent on one disposable Linux endpoint against the operator's Debian 13 test server: enroll, approve in the console, verify heartbeat and all five inventory uploads, confirm normalized inventory and timestamps in the server, then exercise `inventory.refresh` and one safe service-control action.
+2. Repeat the same end-to-end workflow on a disposable Windows VM and record exact OS edition/version, permissions, logs, and commit evidence. Fix runtime failures before declaring support.
+3. Add the separate performance-sampling pipeline only after the initial inventory vertical slice is proven. Coordinate sample schema, API, SQLite storage, and the Performance UI with the server project handoff.
+4. Continue job restart/network-loss/reconciliation tests and add bounded retry/backoff/jitter only after per-action idempotency is proven; keep patch/software execution disabled until then.
 ---
 
 ## 16. Product completion definition
