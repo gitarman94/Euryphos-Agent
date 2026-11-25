@@ -123,3 +123,14 @@ Accepted statuses: `started`, `succeeded`, `failed`, `cancelled`. `started` is s
 - The agent does not yet implement all job executors, robust retry/backoff, or certificate-authority configuration.
 - Authentication secrets, token rotation/re-enrollment, request replay protection, and job expiry require further design and tests.
 - Add shared JSON Schema/OpenAPI definitions and automated contract tests that launch the real server and execute the built agent.
+
+
+## Administrator device detail and inventory history
+
+The server also exposes the following administrator-authenticated endpoints:
+
+- `GET /api/v1/devices/{id}` — device identity plus the latest payload and observation/receipt times for each inventory category.
+- `GET /api/v1/devices/{id}/inventory/history?category=system&limit=100` — newest-first inventory snapshots. The optional `category` filter is limited to 80 characters; `limit` is 1–500 (default 100).
+- History pagination uses `before_id=<snapshot-id>`; responses include `has_more` and `next_before_id`.
+
+The server retains latest category values separately from append-only history snapshots. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
