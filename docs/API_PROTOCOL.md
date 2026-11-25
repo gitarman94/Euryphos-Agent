@@ -133,7 +133,7 @@ The server also exposes the following administrator-authenticated endpoints:
 - `GET /api/v1/devices/{id}/inventory/history?category=system&limit=100` — newest-first inventory snapshots. The optional `category` filter is limited to 80 characters; `limit` is 1–500 (default 100).
 - History pagination uses `before_id=<snapshot-id>`; responses include `has_more` and `next_before_id`.
 
-The server retains latest category values separately from append-only history snapshots. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
+The server retains latest category values separately from change-only history snapshots; repeated scans with identical category payloads update current freshness without appending duplicate history rows. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
 
 
 ## Agent collection cadence
@@ -145,11 +145,12 @@ The current agent defaults to a 30-second lightweight heartbeat/job-poll interva
 
 `GET /api/v1/devices` supports optional query parameters:
 
-- `q` searches hostname, OS family, and OS version (maximum 200 characters).
+- `q` searches hostname, FQDN, OS family/version/distribution, directory domain, and OU (maximum 200 characters).
 - `status` filters to `pending`, `approved`, or `revoked`.
 - `os_family` applies an exact OS-family filter (maximum 40 characters).
+- `os_distribution`, `directory_domain`, and `organizational_unit` apply exact filters to normalized fields.
 - `connection_state` filters to `online`, `offline`, or `never_connected` based on server-side contact timestamps.
-- `sort` accepts `hostname`, `os_family`, `os_version`, `status`, `last_seen`, or `created_at`.
+- `sort` accepts `database_id`, `hostname`, `os_family`, `os_version`, `os_distribution`, `directory_domain`, `organizational_unit`, `manufacturer`, `model`, `status`, `last_seen`, or `created_at`.
 - `direction` accepts `asc` or `desc`.
 - `page` is 1-based and defaults to 1.
 - `page_size` defaults to 50 and is limited to 200.
