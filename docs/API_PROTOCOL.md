@@ -160,3 +160,15 @@ GET /api/v1/devices?q=workstation&status=approved&os_family=linux&page=1&page_si
 ```
 
 The response includes `items`, `count` (items on this page), `total` (all matches), `page`, `page_size`, and `has_more`. Authentication remains administrator bearer-token authentication.
+
+
+## Device connection presence
+
+The Devices list and device-detail response include:
+
+- `status`: enrollment/approval state (`pending`, `approved`, or `revoked`).
+- `connection_state`: server-derived `online`, `offline`, `never_connected`, or `unknown`.
+- `first_connected_at`: server timestamp of the first authenticated heartbeat or accepted inventory upload.
+- `last_connected_at`: server timestamp of the most recent authenticated heartbeat or accepted inventory upload.
+
+Connection state is not an agent assertion. The server compares the stored last-contact timestamp with its online grace threshold. The default is 90 seconds; deployments may set `EURYPHOS_ONLINE_GRACE_SECONDS` from 15 to 3600 seconds.
