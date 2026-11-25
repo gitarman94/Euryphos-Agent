@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-11-25.2"
+INSTALLER_REVISION="2026-11-25.3"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
