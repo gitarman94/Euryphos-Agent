@@ -233,7 +233,7 @@ Still not implemented:
 
 The intended semantics remain at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
 
-## 7A. Current claim-resolution change set — validation pending
+## 7A. Current claim-resolution change set — CI verified
 
 The current agent main branch includes these commits:
 
@@ -241,7 +241,7 @@ The current agent main branch includes these commits:
 - `f786a4faad149f0a6f3ae4d04f1f20fb0f8d6898` — retire a received claim only after the server confirms a receive-lease reclaim; preserve executing/reporting uncertainty.
 - `602a41f5c76c7bac95dc2c06aaea22b59249a2bc`, `cebed6eb687530ada40c4c5385bd02e20bafcacc` — tests for explicit retirement authorization, retaining unresolved journals, handling HTTP 409, and restricting pre-execution retirement by local phase.
 
-The matching server endpoint and regression tests are on server commits `bffde59e20b7264b6ab13b7a44e40a6f4e0ab114` and `2754ab7ba856a7b2e15823090fd5776e088b71d2`. **No CI result has yet been verified for these newest commits in this work session.** The earlier successful agent run `45630111011` predates this change set and does not validate it.
+The matching server endpoint and regression tests are on server commits `bffde59e20b7264b6ab13b7a44e40a6f4e0ab114` and `2754ab7ba856a7b2e15823090fd5776e088b71d2`. **CI verification:** [GitHub Actions run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318) completed successfully on 2026-11-25 against current main commit `4963c7a96cb79e986de2acf20f5edce641a0db41`. It passed `go test ./...`, `go vet ./...`, Linux build, Windows amd64 cross-build, and macOS arm64 cross-build. This verifies the current agent source at CI level; it does not replace runtime testing on installed endpoints.
 
 ## 8. Current HTTP API contract
 
@@ -370,16 +370,17 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-GitHub Actions run **[45630111011](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45630111011)** on agent commit `333e9c8f5c31057d7a31e701daaf3342bfb0dfb3` completed successfully on 2026-11-25. It passed:
+GitHub Actions [run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318) on current agent main commit `4963c7a96cb79e986de2acf20f5edce641a0db41` completed successfully on 2026-11-25. The `validate` job passed:
+
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-This run covers claim-ID propagation, persistent job journal phases, start acknowledgement before action execution, safe recovery after interruption during the start handshake or execution, periodic device and same-claim running-job heartbeats, retry of a persisted result after a failed response, bounded job timeout normalization (60 seconds to 24 hours, four-hour default), and clearing the journal after server acknowledgment. This is source/CI evidence only; it does not prove runtime behavior on installed Linux/Windows hosts or complete server/agent deployment.
+This current run includes the claim-resolution handshake and regression tests for HTTP 409 handling, explicit journal-retirement authorization, preserving unresolved journals, and restricting receive-lease retirement to pre-execution phases. It also includes the prior journal lifecycle, start acknowledgement, heartbeat, and bounded timeout behavior.
 
-**Interpretation:** tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the journal-enabled agent source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
+**Interpretation:** current tests, vet, Linux build, Windows cross-build, and macOS cross-build pass. These do not prove real Windows/macOS runtime compatibility, safe service execution on production hosts, installer behavior, or end-to-end server/agent operation.
 
 ### What has not been demonstrated
 
@@ -397,13 +398,9 @@ Always distinguish source existence, unit tests, CI pass, cross-build, named-OS 
 
 Work in this order unless fresh CI evidence reveals another blocker. Do not expand inventory/UI endlessly while job delivery and protocol reliability are weak.
 
-### P0 — Verify current server and agent CI
+### P0 — CI verification completed
 
-1. Check both repositories' current main heads and newest GitHub Actions runs.
-2. Confirm server CI covers schema version 14, overdue-alert queue, administrator resolution, safe retry restrictions, audit events, console JavaScript, and the regression tests.
-3. Confirm the agent's persistent journal, duplicate start acknowledgement, heartbeat and result retry tests remain green against the new server behavior.
-4. Fix demonstrated failures only; run gofmt, `go test ./...`, `go vet ./...`, Linux build and Windows/macOS cross-build.
-5. Update both handoffs with exact current commits/run IDs/results.
+The current server main head `dfca0912ab8dfdf10df092cb858e7ff76254c3b5` passed [server run 45641090250](https://github.com/gitarman94/Euryphos/actions/runs/45641090250). The current agent main head `4963c7a96cb79e986de2acf20f5edce641a0db41` passed [agent run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318). See Section 13 for exact steps and evidence. This closes CI-only verification; it does not close the real-platform integration work below.
 
 ### P1 — Prove real agent/server vertical slice on Linux and Windows
 
@@ -506,11 +503,9 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Verify server and agent CI against the current main heads, including schema version 14, claim-resolution API, safe stale-journal retirement, and tests for unauthorized retirement.
-2. Run the complete server-agent workflow on disposable Linux and Windows VMs, including enrollment, approval, all five inventory categories, safe service control, heartbeat loss, agent/server restart, lost result response, overdue review, administrator resolution, and old-claim journal retirement.
-3. Fix failures demonstrated by those real-platform runs and record exact OS/build/test evidence.
-4. Add bounded automatic retry/backoff/jitter only after per-action idempotency is proven; keep patch/software execution disabled until then.
-
+1. Run the complete server-agent workflow on disposable Linux and Windows VMs, including enrollment, approval, all five inventory categories, safe service control, heartbeat loss, agent/server restart, lost result response, overdue review, administrator resolution, and old-claim journal retirement.
+2. Fix failures demonstrated by those real-platform runs and record exact OS/build/test evidence.
+3. Add bounded automatic retry/backoff/jitter only after per-action idempotency is proven; keep patch/software execution disabled until then.
 ---
 
 ## 16. Product completion definition
