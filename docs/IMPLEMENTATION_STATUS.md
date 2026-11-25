@@ -36,7 +36,7 @@ The current `execute` implementation reports most recognized operations as `exec
 
 ## Complete endpoint telemetry contract
 
-The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, root-filesystem, distribution/kernel, and SSSD/realmd directory facts. The Windows provider collects an initial CIM-based hardware/BIOS/CPU/memory/root-volume/OS-build set and AD domain/OU where available. The complete catalog is not implemented. Important outstanding fields include all physical disks and volumes, DHCP coverage for NetworkManager/dhclient and other Linux network managers, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and complete Windows/Linux distribution-specific validation. macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
+The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, root-filesystem, distribution/kernel, SSSD/realmd directory facts, and systemd-networkd DHCP leases where exposed. The Windows provider collects an initial CIM-based hardware/BIOS/CPU/memory/root-volume/OS-build set, AD domain/OU where available, and per-interface DNS/DHCP facts. DHCP lease expiry derived from systemd-networkd's lease-file modification time is an estimate and is explicitly marked as such. The complete catalog is not implemented. Important outstanding fields include all physical disks and volumes, DHCP coverage for NetworkManager/dhclient and other Linux network managers, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and complete Windows/Linux distribution-specific validation. macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
 
 
 ## Initial endpoint inventory implementation
@@ -58,12 +58,12 @@ Privacy: `privacy.gps_collection_enabled` is present in local configuration and 
 
 Platform scope: the DMI, procfs, sysfs, root filesystem, battery, and systemd-networkd lease-file providers are Linux-only. Windows uses native CIM/PowerShell for system identity, directory membership, DNS, and DHCP facts. macOS remains future work.
 
-Tests cover network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, CPU parsing, and inventory-refresh upload ordering. They pass in the current GitHub Actions run.
+Tests cover network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, and inventory-refresh upload ordering. They pass in the current GitHub Actions run.
 
 
 ## Automated validation
 
-GitHub Actions run [45604125423](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45604125423), against commit `97e493fcbb520618db3bfbb67bbb7ffccdc70877`, completed successfully on 2026-11-25. It passed:
+GitHub Actions run [45610280091](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45610280091), against commit `efe2b69ac50fa2d03071eefa4bdc34b3bc0941a8`, completed successfully on 2026-11-25. It passed:
 
 - `go test ./...`
 - `go vet ./...`
@@ -71,7 +71,7 @@ GitHub Actions run [45604125423](https://github.com/gitarman94/Euryphos-Agent/ac
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-The test suite includes the HTTP-level `inventory.refresh` flow, checking that system, network, and software data are uploaded before the successful job result is reported.
+The test suite includes systemd-networkd DHCP lease parsing and estimated-expiry handling, plus the HTTP-level `inventory.refresh` flow, checking that system, network, and software data are uploaded before the successful job result is reported.
 
 Cross-compilation demonstrates that Go can produce target binaries; it is not platform certification or proof of end-to-end Windows/macOS inventory behavior.
 
