@@ -71,8 +71,11 @@ Configuration is represented by the Go `Config` struct in `main.go`. Current def
 - heartbeat/job poll interval: **30 seconds** (values below 5 seconds reset to default);
 - full inventory interval: **900 seconds / 15 minutes** (values below 60 seconds reset to default);
 - HTTP client timeout: **20 seconds**;
-- each main poll cycle context: **45 seconds**;
-- service-control command timeout: **35 seconds**.
+- ordinary HTTP request timeout: **20 seconds**;
+- job execution deadline: **four hours by default**, configurable with `job_timeout_seconds` from 60 seconds through 24 hours; unset or out-of-range values use the four-hour default;
+- service-control command timeout: **35 seconds**, bounded by the overall job deadline.
+
+The job deadline is not the receive lease. During an accepted running job, the agent sends a device heartbeat and same-claim `started` heartbeat about every 30 seconds. If the bounded execution deadline expires before a confirmed result, the agent saves an `agent_interrupted_outcome_unknown` failure result and retries reporting it on the next cycle rather than automatically repeating the action.
 
 Default config locations:
 - Linux: `/etc/euryphos/agent.json`;
@@ -81,7 +84,7 @@ Default config locations:
 
 The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
 
-Configuration contains server URL, device ID, device bearer token, optional enrollment token, heartbeat/poll interval, inventory interval, and privacy settings. Treat config as a secret because it contains the device credential.
+Configuration contains server URL, device ID, device bearer token, optional enrollment token, heartbeat/poll interval, inventory interval, bounded job timeout, pending job journal, and privacy settings. Treat config as a secret because it contains the device credential.
 
 ### Main cycle
 
@@ -217,8 +220,8 @@ The agent acknowledges `started` with the same claim ID before it performs work.
 The current journal intentionally does not persist the entire action payload or attempt to infer whether a partly executed operation actually took effect. It favors a visible failed/unknown outcome over an automatic retry. It does not protect against loss or deletion of the config file itself, nor does it provide Windows ACL hardening. A stale-claim HTTP 409 currently remains pending for manual recovery rather than silently discarding the local uncertainty.
 
 Still not implemented:
-- running-lease renewal/heartbeat and server-side stale-running detection/recovery;
-- job expiry/deadlines, cancellation and pause;
+- server-side stale-running detection, visible stalled/indeterminate state, and administrator-safe resolution; the server and agent now renew running activity, but an unreachable running endpoint is not automatically requeued;
+- job expiry/deadlines beyond the agent's bounded execution timeout, cancellation and pause;
 - bounded retry/backoff/jitter and dead-letter/manual review;
 - per-action idempotency keys and policy for repeating non-idempotent service/patch/software actions;
 - robust server-restart/network-partition reconciliation and administrator resolution of stale local claims;
@@ -351,14 +354,14 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-GitHub Actions run **[45628878525](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45628878525)** on agent commit `0df8e48a5fd6dfa97c2899d3968d97bef95eaa2f` completed successfully on 2026-11-25. It passed:
+GitHub Actions run **[45630111011](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45630111011)** on agent commit `333e9c8f5c31057d7a31e701daaf3342bfb0dfb3` completed successfully on 2026-11-25. It passed:
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-This run covers claim-ID propagation, persistent job journal phases, start acknowledgement before action execution, safe recovery after interruption during the start handshake or execution, retry of a persisted result after a failed response, and clearing the journal after server acknowledgment. The run is source validation only; it does not prove runtime behavior on installed Linux/Windows hosts or a complete server/agent deployment.
+This run covers claim-ID propagation, persistent job journal phases, start acknowledgement before action execution, safe recovery after interruption during the start handshake or execution, periodic device and same-claim running-job heartbeats, retry of a persisted result after a failed response, bounded job timeout normalization (60 seconds to 24 hours, four-hour default), and clearing the journal after server acknowledgment. This is source/CI evidence only; it does not prove runtime behavior on installed Linux/Windows hosts or complete server/agent deployment.
 
 **Interpretation:** tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the journal-enabled agent source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
 
@@ -381,7 +384,7 @@ Work in this order unless fresh CI evidence reveals another blocker. Do not expa
 ### P0 — Verify latest commits
 
 1. Check current main HEAD and Actions for this repository and the server.
-2. Confirm agent claim-ID propagation and server stale-claim/idempotent-result tests pass on the current revisions.
+2. Confirm the current claim, journal, start-ack, running heartbeat, and bounded timeout changes pass both repositories' tests and cross-build checks.
 3. Fix demonstrated failures only; run gofmt, `go test ./...`, `go vet ./...`, Linux build and Windows/macOS cross-build.
 4. Update this handoff with exact current commits/run IDs/results.
 
@@ -487,9 +490,9 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Design and implement a running-job heartbeat/lease that is separate from the receive lease. Long-running actions must renew their server-side running state while they execute; a stale running job must become visibly stalled/indeterminate, not silently requeued.
-2. Add an administrator-visible resolution path for a pending local journal whose claim is stale (HTTP 409). Never silently clear uncertainty or automatically replay a non-idempotent action.
-3. Test heartbeat loss, agent crash/restart during execution, server restart, duplicate start acknowledgement, lost final result response, and recovery against the server protocol.
+1. Add server-side stale-running detection and administrator-visible `stalled/indeterminate` status using the renewed target timestamps; never automatically requeue running work.
+2. Add an explicit administrator resolution path for a stale local journal/claim (HTTP 409), with audit evidence and retry restrictions for non-idempotent actions.
+3. Test heartbeat loss, job deadline, agent crash/restart during execution, server restart, duplicate start acknowledgement, lost final result response, and operator resolution against the server protocol.
 4. Run real installed server + agent tests on disposable Linux and Windows VMs, including enrollment, approval, five inventory categories, safe service control and reconnect.
 5. Add bounded retry/backoff/jitter and per-action retry safety before any patch/software operation is enabled.
 
