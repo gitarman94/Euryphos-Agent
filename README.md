@@ -23,7 +23,7 @@ The current Go agent provides an initial foundation for:
 - Reading server URL and enrollment credentials from environment variables or a JSON configuration file.
 - Requesting enrollment and persisting the issued device ID and token in a restricted config file.
 - Sending heartbeats after administrator approval.
-- Collecting Linux DMI identity, CPU/RAM, uptime/last boot, physical block devices, mounted volumes, root filesystem, battery data, interfaces/IP/MAC/DNS/gateway, systemd-networkd DHCP leases where available, OS distribution/kernel, and SSSD/realmd directory domain/OU data where configured; Windows CIM/Storage PowerShell providers collect hardware/BIOS/CPU/memory, physical disks, logical volumes, network DHCP/DNS, OS build, and AD domain/OU data where available. Software inventory is collected from DPKG, RPM, pacman, and the Windows uninstall registry.
+- Collecting Linux DMI identity, CPU/RAM, uptime/last boot, physical block devices, mounted volumes, root filesystem, systemd services, battery data, interfaces/IP/MAC/DNS/gateway, systemd-networkd DHCP leases where available, OS distribution/kernel, and SSSD/realmd directory domain/OU data where configured; Windows CIM/Storage/PowerShell providers collect hardware/BIOS/CPU/memory, physical disks, logical volumes, Windows services, network DHCP/DNS, OS build, and AD domain/OU data where available. Software inventory is collected from DPKG, RPM, pacman, and the Windows uninstall registry.
 - Uploading categorized inventory to the Euryphos API.
 - Polling for an available job and reporting a result.
 
