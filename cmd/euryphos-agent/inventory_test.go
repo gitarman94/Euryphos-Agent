@@ -60,7 +60,7 @@ func TestValidateServiceControlAllowsOnlyTypedOperations(t *testing.T) {
 			t.Errorf("valid operation %q rejected: %v",operation,err)
 		}
 	}
-	for _,name:=range []string{"", "../sshd", "sshd; touch /tmp/pwned", "systemctl", "bad name", strings.Repeat("a",257)} {
+	for _,name:=range []string{"", "../sshd", "--help", "sshd; touch /tmp/pwned", "systemctl", "bad name", strings.Repeat("a",257)} {
 		if err:=validateServiceControl(name,"start");err==nil {
 			t.Errorf("unsafe service name %q was accepted",name)
 		}
