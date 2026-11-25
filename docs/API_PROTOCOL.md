@@ -139,3 +139,24 @@ The server retains latest category values separately from append-only history sn
 ## Agent collection cadence
 
 The current agent defaults to a 30-second lightweight heartbeat/job-poll interval and a 900-second full inventory interval. The full interval is configurable through the agent's local `inventory_interval_seconds` setting (values below 60 seconds are reset to the 900-second default). An `inventory.refresh` job performs and uploads the full `system`, `network`, and `software` categories before the agent reports that job as successful. GPS coordinates are not collected.
+
+
+## Administrator device directory filters
+
+`GET /api/v1/devices` supports optional query parameters:
+
+- `q` searches hostname, OS family, and OS version (maximum 200 characters).
+- `status` filters to `pending`, `approved`, or `revoked`.
+- `os_family` applies an exact OS-family filter (maximum 40 characters).
+- `sort` accepts `hostname`, `os_family`, `os_version`, `status`, `last_seen`, or `created_at`.
+- `direction` accepts `asc` or `desc`.
+- `page` is 1-based and defaults to 1.
+- `page_size` defaults to 50 and is limited to 200.
+
+Example:
+
+```http
+GET /api/v1/devices?q=workstation&status=approved&os_family=linux&page=1&page_size=50&sort=hostname&direction=asc
+```
+
+The response includes `items`, `count` (items on this page), `total` (all matches), `page`, `page_size`, and `has_more`. Authentication remains administrator bearer-token authentication.
