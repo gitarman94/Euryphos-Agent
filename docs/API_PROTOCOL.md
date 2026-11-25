@@ -148,6 +148,7 @@ The current agent defaults to a 30-second lightweight heartbeat/job-poll interva
 - `q` searches hostname, OS family, and OS version (maximum 200 characters).
 - `status` filters to `pending`, `approved`, or `revoked`.
 - `os_family` applies an exact OS-family filter (maximum 40 characters).
+- `connection_state` filters to `online`, `offline`, or `never_connected` based on server-side contact timestamps.
 - `sort` accepts `hostname`, `os_family`, `os_version`, `status`, `last_seen`, or `created_at`.
 - `direction` accepts `asc` or `desc`.
 - `page` is 1-based and defaults to 1.
