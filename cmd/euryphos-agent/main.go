@@ -49,17 +49,17 @@ func main() {
 		fatal("EURYPHOS_SERVER_URL or config server_url is required")
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
-	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}
-	if *enroll || cfg.DeviceID == "" {
-		if err := c.enroll(*configPath); err != nil {
-			fatal(err.Error())
-		}
-	}
 	if cfg.IntervalSeconds < 5 {
 		cfg.IntervalSeconds = 30
 	}
 	if cfg.InventoryIntervalSeconds < 60 {
 		cfg.InventoryIntervalSeconds = 900
+	}
+	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}
+	if *enroll || cfg.DeviceID == "" {
+		if err := c.enroll(*configPath); err != nil {
+			fatal(err.Error())
+		}
 	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
@@ -95,8 +95,7 @@ func (c *Client) enroll(path string) error {
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
-	heartbeat := systemInfo()
-	heartbeatPayload := map[string]any{"hostname": heartbeat["hostname"], "os_family": heartbeat["os_family"], "os_version": heartbeat["os_version"]}
+	heartbeat := heartbeatInfo()
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeatPayload, nil, c.cfg.DeviceToken); err != nil {
 		return err
 	}
@@ -195,28 +194,37 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 	return nil
 }
-func systemInfo() map[string]any {
+func heartbeatInfo() map[string]any {
 	host, _ := os.Hostname()
-	family := runtime.GOOS
-	version := runtime.GOARCH
+	return map[string]any{"hostname": host, "os_family": runtime.GOOS, "os_version": operatingSystemVersion()}
+}
+
+func operatingSystemVersion() string {
 	if runtime.GOOS == "linux" {
-		if b, e := os.ReadFile("/etc/os-release"); e == nil {
+		if b, err := os.ReadFile("/etc/os-release"); err == nil {
 			for _, line := range strings.Split(string(b), "\n") {
 				if strings.HasPrefix(line, "PRETTY_NAME=") {
-					version = strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\" ")
+					value := strings.TrimSpace(strings.TrimPrefix(line, "PRETTY_NAME="))
+					return strings.Trim(value, string(rune(34)))
 				}
 			}
 		}
-	} else if runtime.GOOS == "windows" {
-		if out, e := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption").Output(); e == nil {
-			version = strings.TrimSpace(string(out))
+	}
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption").Output(); err == nil {
+			return strings.TrimSpace(string(out))
 		}
 	}
+	return runtime.GOARCH
+}
+
+func systemInfo() map[string]any {
+	host, _ := os.Hostname()
 	out := map[string]any{
 		"schema_version": 1,
 		"hostname": host,
-		"os_family": family,
-		"os_version": version,
+		"os_family": runtime.GOOS,
+		"os_version": operatingSystemVersion(),
 		"architecture": runtime.GOARCH,
 		"agent_version": "0.2.0",
 		"timezone": time.Local.String(),
