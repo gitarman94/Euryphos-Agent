@@ -84,6 +84,54 @@ $out | ConvertTo-Json -Depth 6 -Compress
 	return out
 }
 
+func platformNetworkFacts() map[string]any {
+	script := `
+$ErrorActionPreference = 'SilentlyContinue'
+$dns = @()
+$interfaces = @()
+$adapters = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True")
+foreach ($adapter in $adapters) {
+  $alias = ''
+  try {
+    $configuration = Get-NetIPConfiguration -InterfaceIndex $adapter.InterfaceIndex
+    if ($configuration) { $alias = [string]$configuration.InterfaceAlias }
+  } catch {}
+  if (-not $alias) { $alias = [string]$adapter.Description }
+  $lease = ''
+  if ($adapter.DHCPLeaseExpires) {
+    try {
+      $lease = [Management.ManagementDateTimeConverter]::ToDateTime([string]$adapter.DHCPLeaseExpires).ToUniversalTime().ToString('o')
+    } catch {
+      $lease = [string]$adapter.DHCPLeaseExpires
+    }
+  }
+  $servers = @($adapter.DNSServerSearchOrder | Where-Object { $_ })
+  $dns += $servers
+  $interfaces += [ordered]@{
+    name = $alias
+    dhcp_enabled = [bool]$adapter.DHCPEnabled
+    dhcp_server = [string]$adapter.DHCPServer
+    dhcp_lease_expires = $lease
+    dns_servers = $servers
+  }
+}
+$out = [ordered]@{
+  dns_servers = @($dns | Select-Object -Unique)
+  dhcp_interfaces = $interfaces
+}
+$out | ConvertTo-Json -Depth 5 -Compress
+`
+	out := map[string]any{}
+	raw, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil {
+		return out
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]any{}
+	}
+	return out
+}
+
 func defaultGateway() string {
 	script := "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop)"
 	out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
