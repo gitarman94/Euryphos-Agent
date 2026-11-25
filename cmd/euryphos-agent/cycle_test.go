@@ -15,6 +15,28 @@ import (
 	"time"
 )
 
+func TestNormalizeJobTimeoutSeconds(t *testing.T) {
+	cases := []struct {
+		name string
+		value int
+		want int
+	}{
+		{name: "unset uses four hours", value: 0, want: 4 * 60 * 60},
+		{name: "below minimum uses default", value: 59, want: 4 * 60 * 60},
+		{name: "minimum is accepted", value: 60, want: 60},
+		{name: "custom timeout is accepted", value: 900, want: 900},
+		{name: "maximum is accepted", value: 24 * 60 * 60, want: 24 * 60 * 60},
+		{name: "above maximum uses default", value: 24*60*60 + 1, want: 4 * 60 * 60},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeJobTimeoutSeconds(tc.value); got != tc.want {
+				t.Fatalf("normalizeJobTimeoutSeconds(%d) = %d, want %d", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestJobHeartbeatRenewsDeviceAndRunningClaim(t *testing.T) {
 	var deviceHeartbeats int32
 	var jobHeartbeats int32
