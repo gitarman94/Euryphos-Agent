@@ -28,6 +28,15 @@ type PendingJob struct {
 	Error   string         `json:"error,omitempty"`
 }
 
+type HTTPStatusError struct {
+	StatusCode int
+	Path       string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("server returned HTTP %d for %s", e.StatusCode, e.Path)
+}
+
 type Config struct {
 	ServerURL       string `json:"server_url"`
 	DeviceID        string `json:"device_id"`
@@ -236,6 +245,15 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	// starting work. The server handles a repeated acknowledgement idempotently.
 	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
 		map[string]any{"message": "Agent accepted execution"}, ""); err != nil {
+		if c.isClaimConflict(err) {
+			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
+			if reconcileErr == nil && retired {
+				return nil
+			}
+			if reconcileErr != nil {
+				return fmt.Errorf("acknowledge job start: %w (claim reconciliation: %v)", err, reconcileErr)
+			}
+		}
 		return fmt.Errorf("acknowledge job start: %w", err)
 	}
 	pending.Phase = "executing"
@@ -324,6 +342,15 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 		// claim idempotently. We still do not run the action after restart.
 		if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
 			map[string]any{"message": "Agent recovered the start acknowledgement"}, ""); err != nil {
+			if c.isClaimConflict(err) {
+				retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
+				if reconcileErr == nil && retired {
+					return nil
+				}
+				if reconcileErr != nil {
+					return fmt.Errorf("%w (claim reconciliation: %v)", err, reconcileErr)
+				}
+			}
 			return err
 		}
 	}
@@ -354,6 +381,15 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 		return fmt.Errorf("job %q is not ready to report", pending.ID)
 	}
 	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, pending.Status, pending.Result, pending.Error); err != nil {
+		if c.isClaimConflict(err) {
+			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
+			if reconcileErr == nil && retired {
+				return nil
+			}
+			if reconcileErr != nil {
+				return fmt.Errorf("%w (claim reconciliation: %v)", err, reconcileErr)
+			}
+		}
 		return err
 	}
 	c.cfg.PendingJob = nil
@@ -370,6 +406,44 @@ func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string,
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
+}
+
+
+func (c *Client) isClaimConflict(err error) bool {
+	var statusErr *HTTPStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict
+}
+
+// retirePendingJobAfterServerResolution may clear only the exact persisted
+// claim after the server returns an explicit administrator resolution, or
+// confirms that a received/starting claim was superseded before execution.
+// It never replays the old action.
+func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pending *PendingJob) (bool, error) {
+	if pending == nil || c.cfg.PendingJob == nil ||
+		c.cfg.PendingJob.ID != pending.ID || c.cfg.PendingJob.ClaimID != pending.ClaimID {
+		return false, errors.New("persisted job journal changed during claim reconciliation")
+	}
+	var resolution struct {
+		JournalAction string `json:"journal_action"`
+	}
+	path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/claims/" + pending.ClaimID
+	if err := c.request(ctx, http.MethodGet, path, nil, &resolution, c.cfg.DeviceToken); err != nil {
+		return false, err
+	}
+	authorized := resolution.JournalAction == "retire"
+	if resolution.JournalAction == "retire_if_not_started" &&
+		(pending.Phase == "received" || pending.Phase == "starting") {
+		authorized = true
+	}
+	if !authorized {
+		return false, errors.New("server has not authorized retirement of this uncertain job journal; it remains pending")
+	}
+	c.cfg.PendingJob = nil
+	if err := c.persistConfig(); err != nil {
+		c.cfg.PendingJob = pending
+		return false, fmt.Errorf("persist server-authorized journal retirement: %w", err)
+	}
+	return true, nil
 }
 
 func (c *Client) persistConfig() error {
@@ -484,7 +558,7 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("server returned HTTP %d for %s", res.StatusCode, path)
+		return &HTTPStatusError{StatusCode: res.StatusCode, Path: path}
 	}
 	if out != nil {
 		return json.NewDecoder(res.Body).Decode(out)
