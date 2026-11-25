@@ -4,12 +4,12 @@ set -Eeuo pipefail
 INSTALLER_REVISION="2026-11-25.1"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
-CONFIG_FILE="\${CONFIG_DIR}/agent.json"
+CONFIG_FILE="${CONFIG_DIR}/agent.json"
 INSTALL_ROOT="/opt/euryphos-agent"
-VERSIONS_DIR="\${INSTALL_ROOT}/versions"
-CURRENT_LINK="\${INSTALL_ROOT}/current"
-UNIT_FILE="/etc/systemd/system/\${SERVICE_NAME}"
-REPO_ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+VERSIONS_DIR="${INSTALL_ROOT}/versions"
+CURRENT_LINK="${INSTALL_ROOT}/current"
+UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}"
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 ui() { printf '\n== %s ==\n' "$1"; }
 ok() { printf '  [OK]   %s\n' "$1"; }
@@ -54,7 +54,7 @@ read_os_release() {
   [[ -r /etc/os-release ]] || die "/etc/os-release is missing."
   # shellcheck disable=SC1091
   . /etc/os-release
-  OS_ID="\${ID,,}"
+  OS_ID="${ID,,}"
 }
 
 install_build_dependencies() {
@@ -84,33 +84,33 @@ install_build_dependencies() {
 }
 
 check_source_and_toolchain() {
-  [[ -f "\${REPO_ROOT}/go.mod" && -d "\${REPO_ROOT}/cmd/euryphos-agent" ]] ||
+  [[ -f "${REPO_ROOT}/go.mod" && -d "${REPO_ROOT}/cmd/euryphos-agent" ]] ||
     die "Run this script from a complete Euryphos-Agent source checkout."
-  [[ -f "\${REPO_ROOT}/deploy/euryphos-agent.service" ]] ||
+  [[ -f "${REPO_ROOT}/deploy/euryphos-agent.service" ]] ||
     die "The systemd unit file is missing from this checkout."
   local version minor
   version="$(cd "$REPO_ROOT" && GOTOOLCHAIN=auto go version 2>&1)" ||
     die "Go could not select a usable toolchain. Install Go 1.23 or newer."
   minor="$(sed -E 's/^go version go1\.([0-9]+).*/\1/' <<<"$version")"
   [[ "$minor" =~ ^[0-9]+$ ]] && (( minor >= 23 )) ||
-    die "The source requires Go 1.23 or newer; detected: \${version}."
-  ok "Source checkout and Go toolchain: \${version}"
+    die "The source requires Go 1.23 or newer; detected: ${version}."
+  ok "Source checkout and Go toolchain: ${version}"
 }
 
 validate_server_url() {
   local url="$1" authority
   [[ "$url" == https://* || "$url" == http://* ]] ||
     die "Server URL must start with https:// or http://."
-  authority="\${url#*://}"
-  authority="\${authority%/}"
+  authority="${url#*://}"
+  authority="${authority%/}"
   [[ -n "$authority" && "$authority" != *[\/\?#@[:space:]]* ]] ||
     die "Use a server base URL without a path, credentials, query, or fragment."
 }
 
 configure_first_enrollment() {
-  local server_url="\${EURYPHOS_SERVER_URL:-}"
-  local enrollment_token="\${EURYPHOS_ENROLLMENT_TOKEN:-}"
-  local allow_http="\${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
+  local server_url="${EURYPHOS_SERVER_URL:-}"
+  local enrollment_token="${EURYPHOS_ENROLLMENT_TOKEN:-}"
+  local allow_http="${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
     jq -e '(.server_url | type == "string" and length > 0) and ((.device_id | type == "string" and length > 0) or (.enrollment_token | type == "string" and length > 0))' "$CONFIG_FILE" >/dev/null ||
@@ -125,7 +125,7 @@ configure_first_enrollment() {
   if [[ -z "$server_url" ]]; then
     read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url
   fi
-  server_url="\${server_url%/}"
+  server_url="${server_url%/}"
   validate_server_url "$server_url"
 
   if [[ "$server_url" == http://* ]]; then
@@ -146,7 +146,7 @@ configure_first_enrollment() {
 
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
-  temporary="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
   umask 077
   jq -n \
     --arg server_url "$server_url" \
@@ -169,24 +169,24 @@ configure_first_enrollment() {
 build_agent() {
   local source_id build_id stage_dir release_dir
   source_id="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || printf 'source')"
-  build_id="\${source_id}-$(date -u +%Y%m%d%H%M%S)"
-  stage_dir="$(mktemp -d "\${VERSIONS_DIR}/.staging.XXXXXX")"
-  release_dir="\${VERSIONS_DIR}/\${build_id}"
-  mkdir -p "\${stage_dir}/bin"
+  build_id="${source_id}-$(date -u +%Y%m%d%H%M%S)"
+  stage_dir="$(mktemp -d "${VERSIONS_DIR}/.staging.XXXXXX")"
+  release_dir="${VERSIONS_DIR}/${build_id}"
+  mkdir -p "${stage_dir}/bin"
   if ! (cd "$REPO_ROOT" && GOTOOLCHAIN=auto go build -trimpath \
-      -ldflags "-s -w -X main.agentVersion=\${source_id}" \
-      -o "\${stage_dir}/bin/euryphos-agent" ./cmd/euryphos-agent); then
+      -ldflags "-s -w -X main.agentVersion=${source_id}" \
+      -o "${stage_dir}/bin/euryphos-agent" ./cmd/euryphos-agent); then
     rm -rf "$stage_dir"
     die "Agent build failed; the currently installed version was not changed."
   fi
-  chmod 0755 "\${stage_dir}/bin/euryphos-agent"
-  chmod 0755 "$stage_dir" "\${stage_dir}/bin"
+  chmod 0755 "${stage_dir}/bin/euryphos-agent"
+  chmod 0755 "$stage_dir" "${stage_dir}/bin"
   mv "$stage_dir" "$release_dir"
   printf '%s\n' "$release_dir"
 }
 
 switch_current_link() {
-  local release_dir="$1" temporary_link="\${CURRENT_LINK}.new.$$"
+  local release_dir="$1" temporary_link="${CURRENT_LINK}.new.$$"
   ln -s "$release_dir" "$temporary_link"
   mv -Tf "$temporary_link" "$CURRENT_LINK"
 }
@@ -194,7 +194,7 @@ switch_current_link() {
 restore_previous_version() {
   local previous_target="$1" was_active="$2"
   if [[ -n "$previous_target" ]]; then
-    local restore_link="\${CURRENT_LINK}.restore.$$"
+    local restore_link="${CURRENT_LINK}.restore.$$"
     ln -s "$previous_target" "$restore_link"
     mv -Tf "$restore_link" "$CURRENT_LINK"
   else
@@ -264,10 +264,10 @@ run_install_or_upgrade() {
   ui "Building Euryphos-Agent"
   install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$VERSIONS_DIR"
   release_dir="$(build_agent)"
-  ok "Built \${release_dir##*/}"
+  ok "Built ${release_dir##*/}"
 
   ui "Installing service"
-  install -o root -g root -m 0644 "\${REPO_ROOT}/deploy/euryphos-agent.service" "$UNIT_FILE"
+  install -o root -g root -m 0644 "${REPO_ROOT}/deploy/euryphos-agent.service" "$UNIT_FILE"
   switch_current_link "$release_dir"
   systemctl daemon-reload
   systemctl enable "$SERVICE_NAME" >/dev/null
@@ -313,13 +313,13 @@ main() {
   require_systemd
   read_os_release
 
-  local mode="\${1:-}"
+  local mode="${1:-}"
   local purge=0
   case "$mode" in
     install|upgrade|repair) ;;
     uninstall)
-      if [[ "\${2:-}" == "--purge" ]]; then purge=1
-      elif [[ -n "\${2:-}" ]]; then usage; die "Unknown uninstall option."
+      if [[ "${2:-}" == "--purge" ]]; then purge=1
+      elif [[ -n "${2:-}" ]]; then usage; die "Unknown uninstall option."
       fi
       uninstall_agent "$purge"
       return 0
@@ -328,7 +328,7 @@ main() {
     *) usage; die "Unknown action: $mode" ;;
   esac
 
-  ui "Euryphos-Agent Linux installer \${INSTALLER_REVISION}"
+  ui "Euryphos-Agent Linux installer ${INSTALLER_REVISION}"
   printf '  Distribution: %s\n' "$OS_ID"
   printf '  Source:       %s\n' "$REPO_ROOT"
   run_install_or_upgrade "$mode"
