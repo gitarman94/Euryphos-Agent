@@ -96,7 +96,7 @@ func (c *Client) enroll(path string) error {
 }
 func (c *Client) cycle(ctx context.Context) error {
 	heartbeat := heartbeatInfo()
-	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeatPayload, nil, c.cfg.DeviceToken); err != nil {
+	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
 	}
 	var next struct {
