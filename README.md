@@ -52,7 +52,7 @@ A cross-build only proves that Go can produce a target binary. It does not estab
 
 ## Linux systemd installation (initial testing path)
 
-The repository includes an initial source-build installer for systemd-based Linux endpoints. The installer supports Debian/Ubuntu/Mint-family hosts using apt, Arch-family hosts using pacman, and Fedora/Nobara-family hosts using dnf when Go 1.23+ and jq can be installed by those package managers. It builds from the checked-out source, installs a versioned binary under `/opt/euryphos-agent`, and creates `euryphos-agent.service`.
+The repository includes an initial source-build installer for systemd-based Linux endpoints. The installer supports Debian/Ubuntu/Mint-family hosts using apt, Arch-family hosts using pacman, and Fedora/Nobara-family hosts using dnf when Go 1.23+ and jq can be installed by those package managers. On Arch/CachyOS, update the rolling system normally before installing; the script does not force a partial `pacman -Sy` upgrade. It builds from the checked-out source, installs a versioned binary under `/opt/euryphos-agent`, and creates `euryphos-agent.service`.
 
 The agent repository is currently private, so clone it using an account that has access:
 
