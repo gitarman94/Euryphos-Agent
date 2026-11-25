@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"net"
 	"os"
 	"os/exec"
@@ -30,6 +31,10 @@ func isPseudoFilesystem(name string) bool {
 	default:
 		return false
 	}
+}
+
+func collectStorageInventory() map[string]any {
+	return collectLinuxStorageInventory()
 }
 
 func collectLinuxStorageInventory() map[string]any {
