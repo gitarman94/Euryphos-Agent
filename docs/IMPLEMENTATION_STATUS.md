@@ -11,6 +11,7 @@
 - Linux: DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data, network interfaces/IP/MAC/DNS/gateway, systemd-networkd DHCP server and lease lifetime where available, OS distribution/kernel, FQDN, DPKG/RPM/pacman software, and SSSD/realmd directory domain/OU metadata where configured. Linux systemd-networkd lease expiry is estimated from the lease file timestamp and is explicitly marked estimated. Windows: native CIM hardware/BIOS/CPU/memory/root C: volume/OS build/install date, AD domain/OU discovery where joined, DNS servers, DHCP enabled/server/lease expiry, gateway, and uninstall-registry software.
 - Linux systemd service inventory includes loaded/running state and unit-file enablement, including stopped and disabled services; Windows uses CIM `Win32_Service` for state, start mode, account, path, process ID, and description. Unsupported/unavailable providers report status rather than fabricate an empty collection.
 - Polls for a queued job and reports job results; `inventory.refresh` is acknowledged only after a full inventory upload succeeds.
+- Initial typed `service.control` executor for Linux (`systemctl`) and Windows (constrained PowerShell service cmdlets), with start/stop/restart/enable/disable operations, strict service-name/operation validation, bounded execution time, and structured result reporting. This code path is awaiting successful CI and runtime validation on real Linux and Windows endpoints.
 - Uses only Go standard library packages.
 
 ## Not implemented
@@ -20,12 +21,12 @@
 - macOS native service/launchd, Keychain credential storage, PKG signing/notarization, MDM deployment, or native inventory/update provider.
 - Full hardware, storage, network, service, security, and configuration inventory providers.
 - Arch/pacman, full Debian/apt, Fedora/dnf/dnf5, Bazzite/rpm-ostree update executors.
-- Windows Update, application deployment, configuration enforcement, service control, reboot/shutdown, and self-update executors.
+- Patch discovery/install, Windows Update, application deployment/removal, configuration enforcement, reboot/shutdown, and signed self-update executors.
 - Robust retry/backoff, proxy/custom CA configuration, protocol version negotiation, request signing/replay defense, credential rotation, and structured diagnostics.
 - Privilege separation for elevated platform operations.
 - End-to-end integration test against a real running Euryphos server.
 
-The current `execute` implementation reports most recognized operations as `executor_not_implemented`. The job action allowlist on the server is not evidence that the endpoint can perform those actions.
+The current `execute` implementation performs `inventory.refresh` and includes an initial `service.control` executor; most other recognized operations still report `executor_not_implemented`. The job action allowlist on the server is not evidence that the endpoint can perform those actions.
 
 ## Validation required before release
 
