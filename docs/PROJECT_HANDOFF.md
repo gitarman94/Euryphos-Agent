@@ -207,16 +207,17 @@ The server rejects result requests from a prior claim with HTTP 409. A duplicate
 The agent persists its current job in the existing protected agent configuration JSON; it does not create a separate database or journal file. The `pending_job` object records job ID, claim ID, action, delivery attempt, phase, and (once available) final status/result/error. The execution phases are:
 
 1. `received`: saved immediately after a job is claimed and before any action begins.
-2. `executing`: saved before inventory collection or a typed action is invoked.
-3. `reporting`: saved with the final outcome before the result request is sent.
-4. Cleared only after the server acknowledges the result.
+2. `starting`: saved before the agent sends the `started` acknowledgement to the server.
+3. `executing`: saved after the server accepts the start acknowledgement and before inventory collection or a typed action is invoked.
+4. `reporting`: saved with the final outcome before the result request is sent.
+5. Cleared only after the server acknowledges the result.
 
-On restart, a persisted `reporting` job resends the same claim ID and same result; a failed response leaves it in place for the next cycle. A persisted `received` or `executing` job is treated conservatively as an unknown outcome: the agent reports `agent_interrupted_outcome_unknown` and does not execute it again. The local config is written through a same-directory temporary file, synced, and renamed into place; Unix mode is 0600. This avoids silently replaying an operation that may already have taken effect.
+The agent acknowledges `started` with the same claim ID before it performs work. If the response is lost, the agent can safely resend the acknowledgement; the server treats a repeated `started` request for the same active claim as `already_recorded` without duplicating the audit entry. A persisted `starting` job on restart first retries that acknowledgement, then reports an uncertain failure rather than executing the action. A persisted `received` or `executing` job is also treated conservatively as an unknown outcome: the agent reports `agent_interrupted_outcome_unknown` and does not execute it again. A persisted `reporting` job resends the same claim ID and same result; a failed response leaves it in place for the next cycle. The local config is written through a same-directory temporary file, synced, and renamed into place; Unix mode is 0600. This avoids silently replaying an operation that may already have taken effect.
 
 The current journal intentionally does not persist the entire action payload or attempt to infer whether a partly executed operation actually took effect. It favors a visible failed/unknown outcome over an automatic retry. It does not protect against loss or deletion of the config file itself, nor does it provide Windows ACL hardening. A stale-claim HTTP 409 currently remains pending for manual recovery rather than silently discarding the local uncertainty.
 
 Still not implemented:
-- server acknowledgement of `started` before the agent begins long-running work, plus running-lease renewal/progress;
+- running-lease renewal/heartbeat and server-side stale-running detection/recovery;
 - job expiry/deadlines, cancellation and pause;
 - bounded retry/backoff/jitter and dead-letter/manual review;
 - per-action idempotency keys and policy for repeating non-idempotent service/patch/software actions;
@@ -350,14 +351,14 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-GitHub Actions run **[45628111290](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45628111290)** on agent commit `485652bbe3f819b41729301b27293baf5c9c8214` completed successfully on 2026-11-25. It passed:
+GitHub Actions run **[45628878525](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45628878525)** on agent commit `0df8e48a5fd6dfa97c2899d3968d97bef95eaa2f` completed successfully on 2026-11-25. It passed:
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-This run covers claim-ID propagation, persistence of a claimed job before execution, interrupted-job recovery without replay, retry of a persisted result after a failed response, and clearing the journal after server acknowledgment. The run is source validation only; it does not prove runtime behavior on installed Linux/Windows hosts or a complete server/agent deployment.
+This run covers claim-ID propagation, persistent job journal phases, start acknowledgement before action execution, safe recovery after interruption during the start handshake or execution, retry of a persisted result after a failed response, and clearing the journal after server acknowledgment. The run is source validation only; it does not prove runtime behavior on installed Linux/Windows hosts or a complete server/agent deployment.
 
 **Interpretation:** tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the journal-enabled agent source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
 
@@ -486,11 +487,11 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Add an explicit `started` acknowledgement before beginning a long-running action. Make duplicate `started` reports idempotent on the server; then add a running-lease/heartbeat policy for work that can exceed the 10-minute receive lease.
-2. Add a controlled administrator-visible resolution path for a locally persisted job that receives HTTP 409 `stale_job_claim`. Never silently clear uncertainty or automatically repeat a non-idempotent action.
-3. Run a real server + agent end-to-end test on disposable Linux and Windows VMs: enrollment, approval, all five inventory categories, safe service action, lost result response, agent restart, disconnect/reconnect, and stale-claim behavior.
-4. Add bounded retry/backoff/jitter and per-action retry safety rules before patch or software operations.
-5. Keep patch installation disabled until the real execution and recovery behavior has been verified on each target platform.
+1. Design and implement a running-job heartbeat/lease that is separate from the receive lease. Long-running actions must renew their server-side running state while they execute; a stale running job must become visibly stalled/indeterminate, not silently requeued.
+2. Add an administrator-visible resolution path for a pending local journal whose claim is stale (HTTP 409). Never silently clear uncertainty or automatically replay a non-idempotent action.
+3. Test heartbeat loss, agent crash/restart during execution, server restart, duplicate start acknowledgement, lost final result response, and recovery against the server protocol.
+4. Run real installed server + agent tests on disposable Linux and Windows VMs, including enrollment, approval, five inventory categories, safe service control and reconnect.
+5. Add bounded retry/backoff/jitter and per-action retry safety before any patch/software operation is enabled.
 
 ---
 
