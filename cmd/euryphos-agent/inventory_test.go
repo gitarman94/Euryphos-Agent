@@ -39,6 +39,14 @@ func TestClassifyInterface(t *testing.T) {
 	}
 }
 
+func TestStorageInventoryHasStableEnvelope(t *testing.T) {
+	got := collectStorageInventory()
+	for _, key := range []string{"schema_version", "collection_status", "disks", "volumes"} {
+		if _, ok := got[key]; !ok {
+			t.Fatalf("storage inventory is missing %q: %#v", key, got)
+		}
+	}
+}
 func TestGPSCollectionDefaultsToDisabled(t *testing.T) {
 	var cfg Config
 	if cfg.Privacy.GPSCollectionEnabled {
