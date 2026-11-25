@@ -63,7 +63,7 @@ Tests cover network schema/classification, disabled-by-default GPS configuration
 
 ## Automated validation
 
-GitHub Actions run [45603624034](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45603624034), against commit `0ab6e49140ca8fcead06678333e7f57ff29acf3e`, completed successfully on 2026-11-25. The run passed:
+GitHub Actions run [45604125423](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45604125423), against commit `97e493fcbb520618db3bfbb67bbb7ffccdc70877`, completed successfully on 2026-11-25. It passed:
 
 - `go test ./...`
 - `go vet ./...`
