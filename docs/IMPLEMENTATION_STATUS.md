@@ -7,9 +7,9 @@
 - Standalone Go command under `cmd/euryphos-agent`.
 - Reads server URL and enrollment token from environment variables or a JSON configuration file.
 - Performs enrollment through `POST /api/v1/enrollment` and stores the returned device ID and device bearer token.
-- Sends heartbeat and categorized inventory requests after device approval.
+- Sends lightweight heartbeats and polls jobs every 30 seconds by default; performs full system/network/software inventory uploads every 15 minutes by default, configurable with `inventory_interval_seconds` (minimum 60 seconds). An `inventory.refresh` job triggers an immediate upload.
 - Collects Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data where exposed, network interfaces/local IPs/MACs, DNS/default gateway, timezone, FQDN when available, and DPKG/RPM/pacman software; Windows retains basic OS and uninstall-registry software collection.
-- Polls for a queued job and reports job results.
+- Polls for a queued job and reports job results; `inventory.refresh` is acknowledged only after a full inventory upload succeeds.
 - Uses only Go standard library packages.
 
 ## Not implemented
@@ -52,7 +52,7 @@ The current Go agent source now collects these additional facts on Linux where t
 - Hostname/FQDN where `hostname -f` succeeds, system timezone, network interfaces, local IP addresses, MAC addresses, interface state/type, DNS nameservers, and default IPv4 gateway.
 - Installed package metadata from DPKG, RPM, and pacman-based hosts.
 
-The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp.
+The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp. To keep append-only server history from growing on every heartbeat, heartbeat/job polling is separated from full inventory collection: 30-second default heartbeat cadence, 15-minute default inventory cadence, and immediate collection when an `inventory.refresh` job is received.
 
 Privacy: `privacy.gps_collection_enabled` is present in local configuration and its zero value is disabled. No GPS lookup or coordinate upload is implemented. This field is not yet a complete user-facing opt-in workflow and must not be treated as one.
 
