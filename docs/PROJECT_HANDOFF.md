@@ -405,15 +405,20 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-GitHub Actions [run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318) on current agent main commit `4963c7a96cb79e986de2acf20f5edce641a0db41` completed successfully on 2026-11-25. The `validate` job passed:
+The latest source/installer revision `60b7364705e8a68fe376a11536d0a023c6f5f334` passed GitHub Actions [run 45667491352](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667491352) on 2026-11-25. The validation job passed:
 
+- `bash -n scripts/install.sh`
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-This current run includes the claim-resolution handshake and regression tests for HTTP 409 handling, explicit journal-retirement authorization, preserving unresolved journals, and restricting receive-lease retirement to pre-execution phases. It also includes the prior journal lifecycle, start acknowledgement, heartbeat, and bounded timeout behavior.
+This verifies compilation/tests and Bash syntax for the initial Linux installer, not a real installation or endpoint/server exchange. The following README-only commit `8b43fbea090584ae4605f449da1d00509a441f5d` is undergoing its own validation at [run 45667753608](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667753608); do not claim that run passed until it completes.
+
+Earlier agent CI [run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318) passed the claim-resolution handshake and regression tests for HTTP 409 handling, explicit journal-retirement authorization, preserving unresolved journals, and restricting receive-lease retirement to pre-execution phases. It also included the prior journal lifecycle, start acknowledgement, heartbeat, and bounded timeout behavior.
+
+The tag-triggered release workflow is present but has not been exercised by publishing a version tag. No signed/versioned release has been published.
 
 **Interpretation:** current tests, vet, Linux build, Windows cross-build, and macOS cross-build pass. These do not prove real Windows/macOS runtime compatibility, safe service execution on production hosts, installer behavior, or end-to-end server/agent operation.
 
@@ -435,7 +440,7 @@ Work in this order unless fresh CI evidence reveals another blocker. Do not expa
 
 ### P0 — CI verification completed
 
-The current server main head `dfca0912ab8dfdf10df092cb858e7ff76254c3b5` passed [server run 45641090250](https://github.com/gitarman94/Euryphos/actions/runs/45641090250). The current agent main head `4963c7a96cb79e986de2acf20f5edce641a0db41` passed [agent run 45638390318](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45638390318). See Section 13 for exact steps and evidence. This closes CI-only verification; it does not close the real-platform integration work below.
+The current server main head has passing CI for tests, vet, build, and installer syntax; see the server project handoff for exact run evidence. Agent source/installer revision `60b7364705e8a68fe376a11536d0a023c6f5f334` passed [run 45667491352](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667491352), including Go tests, vet, Linux build, Windows/macOS cross-builds, and Linux installer Bash syntax. The README-only head's CI run is still pending. This closes CI-only verification for the installer source; it does not certify an endpoint install or live server/agent deployment.
 
 ### P1 — Prove real agent/server vertical slice on Linux and Windows
 
