@@ -220,7 +220,7 @@ The agent acknowledges `started` with the same claim ID before it performs work.
 The current journal intentionally does not persist the entire action payload or attempt to infer whether a partly executed operation actually took effect. It favors a visible failed/unknown outcome over an automatic retry. It does not protect against loss or deletion of the config file itself, nor does it provide Windows ACL hardening. A stale-claim HTTP 409 currently remains pending for manual recovery rather than silently discarding the local uncertainty.
 
 Still not implemented:
-- server-side stale-running detection, visible stalled/indeterminate state, and administrator-safe resolution; the server and agent now renew running activity, but an unreachable running endpoint is not automatically requeued;
+- server-side notifications/persistent stalled state and administrator-safe resolution; the server now exposes a read-only overdue heartbeat flag after the configured grace, but an unreachable running endpoint is not automatically requeued;
 - job expiry/deadlines beyond the agent's bounded execution timeout, cancellation and pause;
 - bounded retry/backoff/jitter and dead-letter/manual review;
 - per-action idempotency keys and policy for repeating non-idempotent service/patch/software actions;
@@ -490,7 +490,7 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Add server-side stale-running detection and administrator-visible `stalled/indeterminate` status using the renewed target timestamps; never automatically requeue running work.
+1. Extend the server's read-only `heartbeat_state=overdue` into an operator notification and explicit `stalled/indeterminate` presentation without changing the underlying execution state or automatically requeueing work.
 2. Add an explicit administrator resolution path for a stale local journal/claim (HTTP 409), with audit evidence and retry restrictions for non-idempotent actions.
 3. Test heartbeat loss, job deadline, agent crash/restart during execution, server restart, duplicate start acknowledgement, lost final result response, and operator resolution against the server protocol.
 4. Run real installed server + agent tests on disposable Linux and Windows VMs, including enrollment, approval, five inventory categories, safe service control and reconnect.
