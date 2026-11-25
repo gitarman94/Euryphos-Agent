@@ -43,7 +43,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-test/result":
-			if len(categories) != 4 {
+			if len(categories) != 5 {
 				reportedBeforeUpload = true
 			}
 			var in struct {
@@ -83,7 +83,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	if reportedStatus != "succeeded" {
 		t.Fatalf("refresh job result status = %q, want succeeded", reportedStatus)
 	}
-	want := []string{"system", "network", "storage", "software"}
+	want := []string{"system", "network", "storage", "services", "software"}
 	if !reflect.DeepEqual(categories, want) {
 		t.Fatalf("inventory categories = %#v, want %#v", categories, want)
 	}
