@@ -335,18 +335,22 @@ GitHub Actions run **45610280091** on commit `efe2b69ac50fa2d03071eefa4bdc34b3bc
 
 That run included system/network/storage/service/software inventory work but **predates service-control implementation**. It is not evidence that the current HEAD passes.
 
-### Latest known failure and attempted correction
+### Latest verified agent CI
 
-Agent CI run **45614617941** on commit `fb7696d087a8e46672bcbae1cbf33ea44b2fd814` failed during `go test ./...`:
+The first service-control test run, **45614617941** on commit `fb7696d087a8e46672bcbae1cbf33ea44b2fd814`, failed because `TestValidateServiceControlAllowsOnlyTypedOperations` accepted the reserved name `systemctl`.
 
-`TestValidateServiceControlAllowsOnlyTypedOperations: unsafe service name "systemctl" was accepted`.
+The validator was fixed to reject `systemctl` case-insensitively in commit `305ad77ccf12ff9c7ce8e8aadbd3a155befbba58`. Regression coverage for lowercase, uppercase and mixed-case forms was added in commit `7c9ed69b65a2239a79be161de468e94e443788c9`.
 
-Correction:
-- commit `305ad77ccf12ff9c7ce8e8aadbd3a155befbba58` rejects `systemctl` case-insensitively in `validateServiceControl`;
-- commit `7c9ed69b65a2239a79be161de468e94e443788c9` adds uppercase/mixed-case regression cases;
-- documentation commits include `870e22a2b35fa0990d8395e6a7f86ccd877e62f1`.
+GitHub Actions run **[45616652855](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45616652855)** on commit `7c9ed69b65a2239a79be161de468e94e443788c9` completed successfully. It passed:
+- `go test ./...`
+- `go vet ./...`
+- Linux agent build
+- Windows amd64 cross-build
+- macOS arm64 cross-build
 
-No passing follow-up CI run has been confirmed in the current session. The GitHub connector did not expose a subsequent run for the corrected HEAD. Recheck current Actions before further implementation.
+The detailed handoff document commit `ecc6440091b26396a8dade63eb0ee6b6820a305f` was also tested by run **[45619181420](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45619181420)**, which passed all of the same steps. Later README and Markdown-consolidation commits changed documentation only, not Go source. The latest HEAD observed during this update is `aaf14775f7e005e3bea54e475bf62dc5fb8bc75d`; a push-triggered run for this documentation-only head was still in progress at the time of the snapshot.
+
+**Interpretation:** agent unit/integration tests, vet and Linux build pass on the corrected service-control source; Windows/macOS were cross-built only. This is not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
 
 ### What has not been demonstrated
 
