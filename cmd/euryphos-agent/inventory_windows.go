@@ -8,6 +8,32 @@ import (
 	"strings"
 )
 
+func collectServicesInventory() map[string]any {
+	script := `
+$ErrorActionPreference = 'Stop'
+$services = @(Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,StartName,PathName,ProcessId,ServiceType,Description)
+$out = [ordered]@{
+  schema_version = 1
+  collection_status = 'collected'
+  manager = 'windows-service-control'
+  services = $services
+}
+$out | ConvertTo-Json -Depth 5 -Compress
+`
+	out := map[string]any{"schema_version": 1, "collection_status": "unavailable",
+		"manager": "windows-service-control", "services": []map[string]any{}}
+	raw, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err != nil { return out }
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]any{"schema_version": 1, "collection_status": "unavailable",
+			"manager": "windows-service-control", "services": []map[string]any{}}
+	}
+	if _, ok := out["services"]; !ok {
+		out["services"] = []map[string]any{}
+	}
+	return out
+}
+
 func collectStorageInventory() map[string]any {
 	return collectWindowsStorageInventory()
 }
