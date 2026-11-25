@@ -47,6 +47,12 @@ func TestStorageInventoryHasStableEnvelope(t *testing.T) {
 		}
 	}
 }
+func TestServiceInventoryHasStableEnvelope(t *testing.T) {
+	got:=collectServicesInventory()
+	for _,key:=range []string{"schema_version","collection_status","manager","services"} {
+		if _,ok:=got[key];!ok { t.Fatalf("service inventory missing %q: %#v",key,got) }
+	}
+}
 func TestGPSCollectionDefaultsToDisabled(t *testing.T) {
 	var cfg Config
 	if cfg.Privacy.GPSCollectionEnabled {
