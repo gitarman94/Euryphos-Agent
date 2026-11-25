@@ -56,6 +56,13 @@ func TestParseSystemdDHCPLeaseDoesNotInventServer(t *testing.T) {
 	}
 }
 
+func TestParseSysfsBoolPreservesUnknownValues(t *testing.T) {
+	if parseSysfsBool("1") != true { t.Fatal("sysfs 1 must be true") }
+	if parseSysfsBool("0") != false { t.Fatal("sysfs 0 must be false") }
+	if parseSysfsBool("") != nil { t.Fatal("missing sysfs value must remain unknown") }
+	if parseSysfsBool("unknown") != nil { t.Fatal("unexpected sysfs value must remain unknown") }
+}
+
 func TestParsePositiveIntAndMountEscapes(t *testing.T) {
 	if got := parsePositiveInt("4096"); got != int64(4096) {
 		t.Fatalf("parsed integer = %#v, want 4096", got)
