@@ -7,13 +7,16 @@ import (
 
 func TestNetworkInventoryIncludesStableContract(t *testing.T) {
 	got := networkInventory()
-	for _, key := range []string{"schema_version", "observed_at", "collection_status", "interfaces", "dns_servers"} {
+	for _, key := range []string{"schema_version", "collection_status", "interfaces", "dns_servers"} {
 		if _, ok := got[key]; !ok {
 			t.Fatalf("network inventory is missing %q", key)
 		}
 	}
 	if got["schema_version"] != 1 {
 		t.Fatalf("unexpected network inventory schema version: %#v", got["schema_version"])
+	}
+	if _, ok := got["observed_at"]; ok {
+		t.Fatal("volatile observation timestamps belong in the upload envelope, not the network payload")
 	}
 }
 
