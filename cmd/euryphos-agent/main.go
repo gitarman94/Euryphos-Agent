@@ -82,7 +82,7 @@ func (c *Client) enrollUntilSuccess(path string) {
 		if err := c.enroll(path); err == nil {
 			return
 		} else {
-			fmt.Fprintf(os.Stderr, "Euryphos agent: initial enrollment failed: %v; retrying in %s\\n", err, delay)
+			fmt.Fprintf(os.Stderr, "Euryphos agent: initial enrollment failed: %v; retrying in %s\n", err, delay)
 		}
 		time.Sleep(delay)
 		delay = nextEnrollmentRetryDelay(delay)
