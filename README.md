@@ -23,7 +23,7 @@ The current Go agent provides an initial foundation for:
 - Reading server URL and enrollment credentials from environment variables or a JSON configuration file.
 - Requesting enrollment and persisting the issued device ID and token in a restricted config file.
 - Sending heartbeats after administrator approval.
-- Collecting Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem, battery data, interfaces/IP/MAC/DNS/gateway, OS distribution/kernel, and SSSD/realmd directory domain/OU data where configured; Windows CIM provides hardware/BIOS/CPU/memory/root-volume/OS build and AD domain/OU data where available. Software inventory is collected from DPKG, RPM, pacman, and the Windows uninstall registry.
+- Collecting Linux DMI identity, CPU/RAM, uptime/last boot, physical block devices, mounted volumes, root filesystem, battery data, interfaces/IP/MAC/DNS/gateway, systemd-networkd DHCP leases where available, OS distribution/kernel, and SSSD/realmd directory domain/OU data where configured; Windows CIM/Storage PowerShell providers collect hardware/BIOS/CPU/memory, physical disks, logical volumes, network DHCP/DNS, OS build, and AD domain/OU data where available. Software inventory is collected from DPKG, RPM, pacman, and the Windows uninstall registry.
 - Uploading categorized inventory to the Euryphos API.
 - Polling for an available job and reporting a result.
 
@@ -91,7 +91,7 @@ go run ./cmd/euryphos-agent --enroll --config ./agent.json
 
 The server issues a device ID and per-device bearer token. The agent saves those values to the configuration file and clears the enrollment token from the saved configuration. The default config path is `/etc/euryphos/agent.json` on Linux/macOS and `%ProgramData%\Euryphos\agent.json` on Windows; writing the default path may require elevated permissions. Use an explicit path for development.
 
-After enrollment, an administrator must approve the device. The agent sends a lightweight heartbeat and polls for jobs every 30 seconds by default. Full system, network, and software inventory uploads occur every 15 minutes by default, and an `inventory.refresh` job triggers an immediate upload. The server keeps the latest payload but appends history for relevant fact changes rather than every poll; volatile uptime, free-space, available-memory, and battery-charge readings refresh current values without producing full history snapshots. Set `inventory_interval_seconds` in the config file to change the full-inventory interval (minimum accepted value: 60 seconds). Keep the config file secret: it contains the endpoint credential.
+After enrollment, an administrator must approve the device. The agent sends a lightweight heartbeat and polls for jobs every 30 seconds by default. Full system, network, storage, and software inventory uploads occur every 15 minutes by default, and an `inventory.refresh` job triggers an immediate upload. The server keeps the latest payload but appends history for relevant fact changes rather than every poll; volatile uptime, free-space, available-memory, and battery-charge readings refresh current values without producing full history snapshots. Set `inventory_interval_seconds` in the config file to change the full-inventory interval (minimum accepted value: 60 seconds). Keep the config file secret: it contains the endpoint credential.
 
 ## API compatibility
 
