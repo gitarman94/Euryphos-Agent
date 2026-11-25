@@ -14,6 +14,105 @@ import (
 	"time"
 )
 
+func decodeMountField(value string) string {
+	replacer := strings.NewReplacer(
+		"\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\",
+	)
+	return replacer.Replace(value)
+}
+
+func isPseudoFilesystem(name string) bool {
+	switch name {
+	case "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "securityfs", "cgroup",
+		"cgroup2", "efivarfs", "debugfs", "tracefs", "configfs", "pstore",
+		"autofs", "mqueue", "hugetlbfs", "fusectl":
+		return true
+	default:
+		return false
+	}
+}
+
+func collectLinuxStorageInventory() map[string]any {
+	disks := make([]map[string]any, 0)
+	volumes := make([]map[string]any, 0)
+
+	entries, err := os.ReadDir("/sys/block")
+	if err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "ram") ||
+				strings.HasPrefix(name, "zram") || strings.HasPrefix(name, "dm-") ||
+				strings.HasPrefix(name, "md") || strings.HasPrefix(name, "fd") {
+				continue
+			}
+			base := filepath.Join("/sys/block", name)
+			sectors, sectorErr := strconv.ParseUint(strings.TrimSpace(readFile(filepath.Join(base, "size"))), 10, 64)
+			if sectorErr != nil || sectors == 0 || sectors > ^uint64(0)/512 {
+				continue
+			}
+			readText := func(path string) string {
+				return strings.TrimSpace(readFile(path))
+			}
+			removable := readText(filepath.Join(base, "removable")) == "1"
+			rotational := readText(filepath.Join(base, "queue/rotational")) == "1"
+			model := readText(filepath.Join(base, "device/model"))
+			vendor := readText(filepath.Join(base, "device/vendor"))
+			serial := readText(filepath.Join(base, "device/serial"))
+			if serial == "" {
+				serial = readText(filepath.Join(base, "device/wwid"))
+			}
+			disks = append(disks, map[string]any{
+				"key": name, "name": name, "model": model, "manufacturer": vendor,
+				"serial_number": serial, "interface_type": readText(filepath.Join(base, "device/subsystem")),
+				"capacity_bytes": sectors * 512, "logical_block_size": parsePositiveInt(readText(filepath.Join(base, "queue/logical_block_size"))),
+				"is_removable": removable, "is_rotational": rotational,
+				"status": "present",
+			})
+		}
+	}
+
+	mounts, err := os.Open("/proc/self/mounts")
+	if err == nil {
+		defer mounts.Close()
+		scanner := bufio.NewScanner(mounts)
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) < 4 || isPseudoFilesystem(fields[2]) {
+				continue
+			}
+			device, mountPoint := decodeMountField(fields[0]), decodeMountField(fields[1])
+			filesystem, options := fields[2], fields[3]
+			var stats syscall.Statfs_t
+			if err := syscall.Statfs(mountPoint, &stats); err != nil || stats.Bsize <= 0 {
+				continue
+			}
+			blockSize := uint64(stats.Bsize)
+			total, free, available := stats.Blocks*blockSize, stats.Bfree*blockSize, stats.Bavail*blockSize
+			used := uint64(0)
+			if total >= free { used = total - free }
+			volumes = append(volumes, map[string]any{
+				"key": device + "@" + mountPoint, "name": filepath.Base(mountPoint),
+				"device": device, "filesystem": filesystem, "mount_point": mountPoint,
+				"capacity_bytes": total, "free_bytes": free, "available_bytes": available,
+				"used_bytes": used, "block_size": blockSize,
+				"is_read_only": strings.Contains(","+options+",", ",ro,"),
+				"status": "mounted",
+			})
+		}
+	}
+	return map[string]any{
+		"schema_version": 1, "collection_status": "collected",
+		"disks": disks, "volumes": volumes,
+	}
+}
+
+func parsePositiveInt(value string) any {
+	number, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil || number <= 0 { return nil }
+	return number
+}
+
 func collectPlatformFacts() map[string]any {
 	out := map[string]any{}
 	hardware := map[string]any{}
