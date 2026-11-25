@@ -7,7 +7,7 @@
 - Standalone Go command under `cmd/euryphos-agent`.
 - Reads server URL and enrollment token from environment variables or a JSON configuration file.
 - Performs enrollment through `POST /api/v1/enrollment` and stores the returned device ID and device bearer token.
-- Sends lightweight heartbeats and polls jobs every 30 seconds by default; performs full system/network/software inventory uploads every 15 minutes by default, configurable with `inventory_interval_seconds` (minimum 60 seconds). An `inventory.refresh` job triggers an immediate upload.
+- Sends lightweight heartbeats and polls jobs every 30 seconds by default; performs full system/network/storage/services/software inventory uploads every 15 minutes by default, configurable with `inventory_interval_seconds` (minimum 60 seconds). An `inventory.refresh` job triggers an immediate upload.
 - Linux: DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data, network interfaces/IP/MAC/DNS/gateway, systemd-networkd DHCP server and lease lifetime where available, OS distribution/kernel, FQDN, DPKG/RPM/pacman software, and SSSD/realmd directory domain/OU metadata where configured. Linux systemd-networkd lease expiry is estimated from the lease file timestamp and is explicitly marked estimated. Windows: native CIM hardware/BIOS/CPU/memory/root C: volume/OS build/install date, AD domain/OU discovery where joined, DNS servers, DHCP enabled/server/lease expiry, gateway, and uninstall-registry software.
 - Polls for a queued job and reports job results; `inventory.refresh` is acknowledged only after a full inventory upload succeeds.
 - Uses only Go standard library packages.
