@@ -37,3 +37,25 @@ The current `execute` implementation reports most recognized operations as `exec
 ## Complete endpoint telemetry contract
 
 The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. Current code does not yet collect most of the requested hardware, directory, network, connection, boot, battery, certificate, storage, or session data. GPS collection must remain unimplemented and disabled until the client-local opt-in setting and its no-remote-override guarantees are implemented and tested. Do not claim that the complete device inventory is already collected.
+
+
+## Initial endpoint inventory implementation
+
+The current Go agent source now collects these additional facts on Linux where the platform exposes them:
+
+- DMI manufacturer, model, system serial, SMBIOS UUID, chassis type, BIOS version, and BIOS release date.
+- CPU model/vendor, physical core count where the kernel exposes socket/core IDs, and logical processor count.
+- Total and available RAM from `/proc/meminfo`.
+- Uptime and derived last-boot timestamp from `/proc/uptime`.
+- Root filesystem total, free, available, and used bytes.
+- Battery presence/status/capacity/cycle count and a health ratio where sysfs supplies the required design/full-capacity fields.
+- Hostname/FQDN where `hostname -f` succeeds, system timezone, network interfaces, local IP addresses, MAC addresses, interface state/type, DNS nameservers, and default IPv4 gateway.
+- Installed package metadata from DPKG, RPM, and pacman-based hosts.
+
+The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp.
+
+Privacy: `privacy.gps_collection_enabled` is present in local configuration and its zero value is disabled. No GPS lookup or coordinate upload is implemented. This field is not yet a complete user-facing opt-in workflow and must not be treated as one.
+
+Platform scope: the additional DMI, procfs, sysfs, root filesystem, battery, and default-route providers are Linux-only. Windows still uses the pre-existing basic operating-system and uninstall-registry software collection in this milestone. macOS remains future work.
+
+Tests were added for network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, and CPU parsing. They have not been executed in a build environment.
