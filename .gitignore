@@ -1,0 +1,30 @@
+# Go build outputs
+/bin/
+/build/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+coverage.html
+*.prof
+
+# Local agent configuration and credentials
+agent.json
+agent.local.json
+*.device-token
+*.pem
+*.key
+*.crt
+
+# Logs
+*.log
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
