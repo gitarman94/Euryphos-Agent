@@ -8,7 +8,7 @@
 - Reads server URL and enrollment token from environment variables or a JSON configuration file.
 - Performs enrollment through `POST /api/v1/enrollment` and stores the returned device ID and device bearer token.
 - Sends lightweight heartbeats and polls jobs every 30 seconds by default; performs full system/network/software inventory uploads every 15 minutes by default, configurable with `inventory_interval_seconds` (minimum 60 seconds). An `inventory.refresh` job triggers an immediate upload.
-- Collects Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data where exposed, network interfaces/local IPs/MACs, DNS/default gateway, timezone, FQDN when available, and DPKG/RPM/pacman software; Windows retains basic OS and uninstall-registry software collection.
+- Linux: DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data, network interfaces/IP/MAC/DNS/gateway, OS distribution/kernel, FQDN, DPKG/RPM/pacman software, and SSSD/realmd directory domain/OU metadata where configured. Windows: native CIM hardware/BIOS/CPU/memory/root C: volume/OS build/install date, AD domain/OU discovery where joined, gateway, and uninstall-registry software.
 - Polls for a queued job and reports job results; `inventory.refresh` is acknowledged only after a full inventory upload succeeds.
 - Uses only Go standard library packages.
 
@@ -36,7 +36,7 @@ The current `execute` implementation reports most recognized operations as `exec
 
 ## Complete endpoint telemetry contract
 
-The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, and root-filesystem facts, but the complete catalog is not implemented. Important outstanding fields include directory domain/OU, all physical disks and volumes, DHCP lease details, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and reliable OS installation date. Windows still has only basic OS and installed-software collection in this milestone; macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
+The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. The current Linux provider collects an initial subset of hardware, network, boot, battery, memory, root-filesystem, distribution/kernel, and SSSD/realmd directory facts. The Windows provider collects an initial CIM-based hardware/BIOS/CPU/memory/root-volume/OS-build set and AD domain/OU where available. The complete catalog is not implemented. Important outstanding fields include all physical disks and volumes, DHCP lease details, wireless metadata, network traffic/latency history, certificate identity/expiry, interactive sessions, services, security posture, and complete Windows/Linux distribution-specific validation. macOS providers are future work. GPS coordinates remain unimplemented; the local config field defaults to false and no remote override path exists.
 
 
 ## Initial endpoint inventory implementation
@@ -64,3 +64,10 @@ Tests were added for network schema/classification, disabled-by-default GPS conf
 ## Automated validation
 
 GitHub Actions run [45598751354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45598751354), against commit `5c6615f5b6ef060914200404b25a45ad17ea666a`, has passed its test, vet, Linux build, Windows amd64 cross-build, and macOS arm64 cross-build steps. The workflow is still completing its final runner cleanup at the time this status was recorded. The run includes the HTTP-level `inventory.refresh` test.
+
+
+## Current directory-provider coverage
+
+- Linux reads SSSD domain provider/domain/LDAP search-base information and falls back to `realm list` where available. AD/LDAP type, domain, and OU components are mapped into the shared system inventory fields.
+- Windows uses native CIM/PowerShell for system identity and directory membership. When domain joined, it attempts to resolve the computer object's distinguished name and flatten the OU path into the same `organizational_unit` field.
+- Collection is best-effort; missing or inaccessible directory services return absent values rather than fabricated attributes. Per-distro and per-domain testing remains required.
