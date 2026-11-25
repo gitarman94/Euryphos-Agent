@@ -58,8 +58,8 @@ func collectLinuxStorageInventory() map[string]any {
 			readText := func(path string) string {
 				return strings.TrimSpace(readFile(path))
 			}
-			removable := readText(filepath.Join(base, "removable")) == "1"
-			rotational := readText(filepath.Join(base, "queue/rotational")) == "1"
+			removable := parseSysfsBool(readText(filepath.Join(base, "removable")))
+			rotational := parseSysfsBool(readText(filepath.Join(base, "queue/rotational")))
 			model := readText(filepath.Join(base, "device/model"))
 			vendor := readText(filepath.Join(base, "device/vendor"))
 			serial := readText(filepath.Join(base, "device/serial"))
@@ -68,7 +68,7 @@ func collectLinuxStorageInventory() map[string]any {
 			}
 			disks = append(disks, map[string]any{
 				"key": name, "name": name, "model": model, "manufacturer": vendor,
-				"serial_number": serial, "interface_type": readText(filepath.Join(base, "device/subsystem")),
+				"serial_number": serial, "interface_type": readSysfsLinkBase(filepath.Join(base, "device/subsystem")),
 				"capacity_bytes": sectors * 512, "logical_block_size": parsePositiveInt(readText(filepath.Join(base, "queue/logical_block_size"))),
 				"is_removable": removable, "is_rotational": rotational,
 				"status": "present",
@@ -110,6 +110,25 @@ func collectLinuxStorageInventory() map[string]any {
 		"schema_version": 1, "collection_status": "collected",
 		"disks": disks, "volumes": volumes,
 	}
+}
+
+func parseSysfsBool(value string) any {
+	switch strings.TrimSpace(value) {
+	case "0":
+		return false
+	case "1":
+		return true
+	default:
+		return nil
+	}
+}
+
+func readSysfsLinkBase(path string) string {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(target)
 }
 
 func parsePositiveInt(value string) any {
