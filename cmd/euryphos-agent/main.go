@@ -205,11 +205,18 @@ func softwareInventory() []map[string]any {
 					out = append(out, map[string]any{"name": p[0], "version": p[1], "package_manager": "dpkg"})
 				}
 			}
-		} else if b, e := exec.Command("rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\n").Output(); e == nil {
+		} else if b, e := exec.Command("rpm", "-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n").Output(); e == nil {
 			for _, line := range strings.Split(string(b), "\n") {
 				p := strings.SplitN(line, "\t", 2)
 				if len(p) == 2 && p[0] != "" {
 					out = append(out, map[string]any{"name": p[0], "version": p[1], "package_manager": "rpm"})
+				}
+			}
+		} else if b, e := exec.Command("pacman", "-Q").Output(); e == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				p := strings.Fields(line)
+				if len(p) >= 2 {
+					out = append(out, map[string]any{"name": p[0], "version": p[1], "package_manager": "pacman"})
 				}
 			}
 		}
