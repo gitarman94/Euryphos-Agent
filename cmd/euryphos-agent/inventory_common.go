@@ -47,7 +47,6 @@ func networkInventory() map[string]any {
 	}
 	out := map[string]any{
 		"schema_version": 1,
-		"observed_at": time.Now().UTC(),
 		"collection_status": "collected",
 		"interfaces": interfaces,
 		"dns_servers": dnsServers,
