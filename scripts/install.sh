@@ -62,7 +62,7 @@ detect_prebuilt_binary() {
   if [[ -n "${EURYPHOS_AGENT_BINARY:-}" ]]; then
     [[ -x "$EURYPHOS_AGENT_BINARY" ]] || die "EURYPHOS_AGENT_BINARY is not an executable file."
     PREBUILT_BINARY="$EURYPHOS_AGENT_BINARY"
-  elif [[ -x "${REPO_ROOT}/bin/euryphos-agent" ]]; then
+  elif [[ ! -f "${REPO_ROOT}/go.mod" && -x "${REPO_ROOT}/bin/euryphos-agent" ]]; then
     PREBUILT_BINARY="${REPO_ROOT}/bin/euryphos-agent"
   fi
 }
