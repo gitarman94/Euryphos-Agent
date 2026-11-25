@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+func collectStorageInventory() map[string]any {
+	return collectWindowsStorageInventory()
+}
+
 func collectWindowsStorageInventory() map[string]any {
 	script := `
 $ErrorActionPreference = 'SilentlyContinue'
