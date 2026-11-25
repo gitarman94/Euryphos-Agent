@@ -10,6 +10,7 @@ VERSIONS_DIR="${INSTALL_ROOT}/versions"
 CURRENT_LINK="${INSTALL_ROOT}/current"
 UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}"
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+PREBUILT_BINARY=""
 
 ui() { printf '\n== %s ==\n' "$1"; }
 ok() { printf '  [OK]   %s\n' "$1"; }
@@ -57,46 +58,67 @@ read_os_release() {
   OS_ID="${ID,,}"
 }
 
+detect_prebuilt_binary() {
+  if [[ -n "${EURYPHOS_AGENT_BINARY:-}" ]]; then
+    [[ -x "$EURYPHOS_AGENT_BINARY" ]] || die "EURYPHOS_AGENT_BINARY is not an executable file."
+    PREBUILT_BINARY="$EURYPHOS_AGENT_BINARY"
+  elif [[ -x "${REPO_ROOT}/bin/euryphos-agent" ]]; then
+    PREBUILT_BINARY="${REPO_ROOT}/bin/euryphos-agent"
+  fi
+}
+
 install_build_dependencies() {
   local missing_go=0 missing_jq=0
-  command -v go >/dev/null 2>&1 || missing_go=1
+  [[ -n "$PREBUILT_BINARY" ]] || { command -v go >/dev/null 2>&1 || missing_go=1; }
   command -v jq >/dev/null 2>&1 || missing_jq=1
   [[ "$missing_go" -eq 0 && "$missing_jq" -eq 0 ]] && return 0
 
   if [[ "$OS_ID" == "bazzite" ]]; then
-    die "Bazzite is image-based. This source-build installer will not layer packages onto the host. Provide Go 1.23+ and jq yourself, or use a future prebuilt/image-aware installer."
+    die "Bazzite is image-based. This installer will not layer packages onto the host. Provide Go 1.23+ for a source build or jq for a prebuilt package yourself."
   fi
 
   ui "Installing build prerequisites"
   if command -v apt-get >/dev/null 2>&1; then
     apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go jq
+    local packages=(jq)
+    [[ "$missing_go" -eq 0 ]] || packages+=(golang-go)
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}"
   elif command -v pacman >/dev/null 2>&1; then
-    pacman -Sy --needed --noconfirm go jq
+    local packages=(jq)
+    [[ "$missing_go" -eq 0 ]] || packages+=(go)
+    pacman -Sy --needed --noconfirm "${packages[@]}"
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y golang jq
+    local packages=(jq)
+    [[ "$missing_go" -eq 0 ]] || packages+=(golang)
+    dnf install -y "${packages[@]}"
   else
-    die "Go 1.23+ and jq are required. Install them with this distribution's package manager, then rerun."
+    die "jq and, for source builds, Go 1.23+ are required. Install them with this distribution's package manager, then rerun."
   fi
 
-  command -v go >/dev/null 2>&1 || die "Go installation did not provide the go command."
   command -v jq >/dev/null 2>&1 || die "jq installation did not provide jq."
+  if [[ "$missing_go" -eq 1 ]]; then
+    command -v go >/dev/null 2>&1 || die "Go installation did not provide the go command."
+  fi
 }
 
 check_source_and_toolchain() {
-  [[ -f "${REPO_ROOT}/go.mod" && -d "${REPO_ROOT}/cmd/euryphos-agent" ]] ||
-    die "Run this script from a complete Euryphos-Agent source checkout."
   [[ -f "${REPO_ROOT}/deploy/euryphos-agent.service" ]] ||
-    die "The systemd unit file is missing from this checkout."
+    die "The systemd unit file is missing from this checkout/package."
+  if [[ -n "$PREBUILT_BINARY" ]]; then
+    "$PREBUILT_BINARY" --help >/dev/null 2>&1 || die "Prebuilt agent binary failed its startup check."
+    ok "Prebuilt agent binary validated"
+    return 0
+  fi
+  [[ -f "${REPO_ROOT}/go.mod" && -d "${REPO_ROOT}/cmd/euryphos-agent" ]] ||
+    die "Run this script from a complete Euryphos-Agent source checkout or supply a prebuilt binary."
   local version minor
   version="$(cd "$REPO_ROOT" && GOTOOLCHAIN=auto go version 2>&1)" ||
     die "Go could not select a usable toolchain. Install Go 1.23 or newer."
-  minor="$(sed -E 's/^go version go1\.([0-9]+).*/\1/' <<<"$version")"
+  minor="$(sed -E 's/^go version go1\\.([0-9]+).*/\\1/' <<<"$version")"
   [[ "$minor" =~ ^[0-9]+$ ]] && (( minor >= 23 )) ||
     die "The source requires Go 1.23 or newer; detected: ${version}."
   ok "Source checkout and Go toolchain: ${version}"
 }
-
 validate_server_url() {
   local url="$1" authority
   [[ "$url" == https://* || "$url" == http://* ]] ||
@@ -173,7 +195,9 @@ build_agent() {
   stage_dir="$(mktemp -d "${VERSIONS_DIR}/.staging.XXXXXX")"
   release_dir="${VERSIONS_DIR}/${build_id}"
   mkdir -p "${stage_dir}/bin"
-  if ! (cd "$REPO_ROOT" && GOTOOLCHAIN=auto go build -trimpath \
+  if [[ -n "$PREBUILT_BINARY" ]]; then
+    install -o root -g root -m 0755 "$PREBUILT_BINARY" "${stage_dir}/bin/euryphos-agent"
+  elif ! (cd "$REPO_ROOT" && GOTOOLCHAIN=auto go build -trimpath \
       -ldflags "-s -w -X main.agentVersion=${source_id}" \
       -o "${stage_dir}/bin/euryphos-agent" ./cmd/euryphos-agent); then
     rm -rf "$stage_dir"
@@ -248,6 +272,7 @@ uninstall_agent() {
 
 run_install_or_upgrade() {
   local mode="$1" previous_target="" was_active=0 release_dir=""
+  detect_prebuilt_binary
   install_build_dependencies
   if [[ "$mode" == "install" ]]; then
     [[ ! -e "$CURRENT_LINK" ]] || die "Agent is already installed. Use 'upgrade' or 'repair'."
