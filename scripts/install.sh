@@ -113,7 +113,7 @@ configure_first_enrollment() {
   local allow_http="\${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
-    jq -e '.server_url and (.device_id or .enrollment_token)' "$CONFIG_FILE" >/dev/null ||
+    jq -e '(.server_url | type == "string" and length > 0) and ((.device_id | type == "string" and length > 0) or (.enrollment_token | type == "string" and length > 0))' "$CONFIG_FILE" >/dev/null ||
       die "Existing agent configuration is invalid or incomplete; refusing to overwrite it."
     chmod 0600 "$CONFIG_FILE"
     chown root:root "$CONFIG_FILE"
@@ -248,6 +248,7 @@ uninstall_agent() {
 
 run_install_or_upgrade() {
   local mode="$1" previous_target="" was_active=0 release_dir=""
+  install_build_dependencies
   if [[ "$mode" == "install" ]]; then
     [[ ! -e "$CURRENT_LINK" ]] || die "Agent is already installed. Use 'upgrade' or 'repair'."
     configure_first_enrollment
@@ -256,7 +257,6 @@ run_install_or_upgrade() {
     [[ -e "$CURRENT_LINK" ]] || die "No installed agent binary exists. Use 'install' to create a new installation."
   fi
 
-  install_build_dependencies
   check_source_and_toolchain
   previous_target="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
   systemctl is-active --quiet "$SERVICE_NAME" && was_active=1 || true
