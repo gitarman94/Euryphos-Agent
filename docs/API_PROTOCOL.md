@@ -134,3 +134,8 @@ The server also exposes the following administrator-authenticated endpoints:
 - History pagination uses `before_id=<snapshot-id>`; responses include `has_more` and `next_before_id`.
 
 The server retains latest category values separately from append-only history snapshots. These endpoints return no device token or token hash. Both routes require the administrator bearer token; they are not device-token endpoints.
+
+
+## Agent collection cadence
+
+The current agent defaults to a 30-second lightweight heartbeat/job-poll interval and a 900-second full inventory interval. The full interval is configurable through the agent's local `inventory_interval_seconds` setting (values below 60 seconds are reset to the 900-second default). An `inventory.refresh` job performs and uploads the full `system`, `network`, and `software` categories before the agent reports that job as successful. GPS coordinates are not collected.
