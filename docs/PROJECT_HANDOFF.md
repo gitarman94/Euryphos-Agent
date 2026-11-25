@@ -200,15 +200,27 @@ The server may allow action names to be queued. That server allowlist is not evi
 
 The agent currently polls roughly every 30 seconds. The server atomically claims one queued target as `received` and returns a unique `claim_id` plus an incrementing per-target `attempt`. The agent carries that claim ID into the job result request. The 10-minute receive lease requeues an expired unacknowledged target, clears the old claim ID, and audit logs recovery; a later delivery receives a new claim ID and incremented attempt. A queued target can still be delivered when another target in the fleet job is already running.
 
-The server rejects result requests from a prior claim with HTTP 409. A duplicate terminal result with the same claim ID and same outcome is acknowledged as `already_recorded`; conflicting terminal outcomes are rejected. This prevents stale result overwrites and duplicate terminal audit entries, but it does **not** make the action itself exactly-once. The agent does not yet persist an execution journal locally, so an action may be repeated if it completed but the result was lost before server acknowledgment and the delivery is eventually reclaimed.
+The server rejects result requests from a prior claim with HTTP 409. A duplicate terminal result with the same claim ID and same outcome is acknowledged as `already_recorded`; conflicting terminal outcomes are rejected. This prevents stale result overwrites and duplicate terminal audit entries, but it does **not** make the action itself exactly-once.
+
+### Local in-flight job journal
+
+The agent persists its current job in the existing protected agent configuration JSON; it does not create a separate database or journal file. The `pending_job` object records job ID, claim ID, action, delivery attempt, phase, and (once available) final status/result/error. The execution phases are:
+
+1. `received`: saved immediately after a job is claimed and before any action begins.
+2. `executing`: saved before inventory collection or a typed action is invoked.
+3. `reporting`: saved with the final outcome before the result request is sent.
+4. Cleared only after the server acknowledges the result.
+
+On restart, a persisted `reporting` job resends the same claim ID and same result; a failed response leaves it in place for the next cycle. A persisted `received` or `executing` job is treated conservatively as an unknown outcome: the agent reports `agent_interrupted_outcome_unknown` and does not execute it again. The local config is written through a same-directory temporary file, synced, and renamed into place; Unix mode is 0600. This avoids silently replaying an operation that may already have taken effect.
+
+The current journal intentionally does not persist the entire action payload or attempt to infer whether a partly executed operation actually took effect. It favors a visible failed/unknown outcome over an automatic retry. It does not protect against loss or deletion of the config file itself, nor does it provide Windows ACL hardening. A stale-claim HTTP 409 currently remains pending for manual recovery rather than silently discarding the local uncertainty.
 
 Still not implemented:
-- lease renewal/progress for long-running work;
-- persistent local job receipt/execution/result journal across agent process restart;
+- server acknowledgement of `started` before the agent begins long-running work, plus running-lease renewal/progress;
 - job expiry/deadlines, cancellation and pause;
 - bounded retry/backoff/jitter and dead-letter/manual review;
 - per-action idempotency keys and policy for repeating non-idempotent service/patch/software actions;
-- robust handling of server restart or network partition during execution;
+- robust server-restart/network-partition reconciliation and administrator resolution of stale local claims;
 - persistent push/low-latency dispatch for connected endpoints.
 
 The intended semantics remain at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
@@ -338,16 +350,16 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-GitHub Actions run **[45626748042](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45626748042)** on agent commit `14b2b6372b57b174f61c9b7c235685126cc68904` completed successfully on 2026-11-25. It passed:
+GitHub Actions run **[45628111290](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45628111290)** on agent commit `485652bbe3f819b41729301b27293baf5c9c8214` completed successfully on 2026-11-25. It passed:
 - `go test ./...`
 - `go vet ./...`
 - Linux agent build
 - Windows amd64 cross-build
 - macOS arm64 cross-build
 
-This run includes the updated job result protocol: the agent reads the server's `claim_id` and includes it in result submissions. The service-control failure-report test and full inventory-refresh cycle test verify the claim ID is carried through. The immediately following documentation-only commit is `54ac7e6f680df39e79461e306ce5ef1022547f0f`; check its CI and the current main HEAD when resuming.
+This run covers claim-ID propagation, persistence of a claimed job before execution, interrupted-job recovery without replay, retry of a persisted result after a failed response, and clearing the journal after server acknowledgment. The run is source validation only; it does not prove runtime behavior on installed Linux/Windows hosts or a complete server/agent deployment.
 
-**Interpretation:** agent tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the claim-aware source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
+**Interpretation:** tests, vet, Linux build, Windows cross-build, and macOS cross-build pass on the journal-enabled agent source. These are not proof of real Windows/macOS runtime compatibility, safe service execution on production hosts, or end-to-end server/agent operation.
 
 ### What has not been demonstrated
 
@@ -474,7 +486,11 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-**Implement durable local job execution state before enabling more non-idempotent actions.** The server now issues a unique `claim_id` and incrementing `attempt` for each delivery; the agent returns that claim ID with results. The server rejects stale claims and idempotently acknowledges duplicate matching terminal results. This prevents stale server updates, but the agent does not yet persist an in-flight job across restarts. Next, persist the active job and execution phase before invoking an action, report uncertain interrupted execution conservatively, and prevent automatic re-execution when the outcome is unknown. Add restart/lost-response tests, then run the real enrollment/inventory/job result vertical test on disposable Linux and Windows VMs before read-only patch discovery.
+1. Add an explicit `started` acknowledgement before beginning a long-running action. Make duplicate `started` reports idempotent on the server; then add a running-lease/heartbeat policy for work that can exceed the 10-minute receive lease.
+2. Add a controlled administrator-visible resolution path for a locally persisted job that receives HTTP 409 `stale_job_claim`. Never silently clear uncertainty or automatically repeat a non-idempotent action.
+3. Run a real server + agent end-to-end test on disposable Linux and Windows VMs: enrollment, approval, all five inventory categories, safe service action, lost result response, agent restart, disconnect/reconnect, and stale-claim behavior.
+4. Add bounded retry/backoff/jitter and per-action retry safety rules before patch or software operations.
+5. Keep patch installation disabled until the real execution and recovery behavior has been verified on each target platform.
 
 ---
 
