@@ -333,6 +333,18 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending == nil {
 		return nil
 	}
+	if pending.Phase == "received" {
+		// A received claim has not passed the start acknowledgement. If its
+		// receive lease was reclaimed while this agent was offline, the server
+		// can authorize retiring this unstarted local entry.
+		retired, err := c.retirePendingJobAfterServerResolution(ctx, pending)
+		if err != nil {
+			return fmt.Errorf("reconcile unstarted job claim: %w", err)
+		}
+		if retired {
+			return nil
+		}
+	}
 	if pending.Phase == "reporting" {
 		return c.reportPendingJob(ctx)
 	}
@@ -436,7 +448,7 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 		authorized = true
 	}
 	if !authorized {
-		return false, errors.New("server has not authorized retirement of this uncertain job journal; it remains pending")
+		return false, nil
 	}
 	c.cfg.PendingJob = nil
 	if err := c.persistConfig(); err != nil {
