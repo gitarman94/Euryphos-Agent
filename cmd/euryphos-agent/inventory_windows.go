@@ -100,7 +100,7 @@ foreach ($adapter in $adapters) {
   $lease = ''
   if ($adapter.DHCPLeaseExpires) {
     try {
-      $lease = [Management.ManagementDateTimeConverter]::ToDateTime([string]$adapter.DHCPLeaseExpires).ToUniversalTime().ToString('o')
+      $lease = [System.Management.ManagementDateTimeConverter]::ToDateTime([string]$adapter.DHCPLeaseExpires).ToUniversalTime().ToString('o')
     } catch {
       $lease = [string]$adapter.DHCPLeaseExpires
     }
