@@ -26,7 +26,7 @@ The current Go agent provides:
 - Job-result reporting for supported/unsupported actions.
 - An initial typed `service.control` executor for Linux/systemd and Windows services: start, stop, restart, enable and disable, with strict service-name/operation validation and bounded execution.
 
-Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. Service control still needs a confirmed passing CI run and actual Linux/Windows runtime tests. No distribution or Windows release is certified for production.
+Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. The current agent main commit passed CI tests, vet, Linux build, and Windows/macOS cross-builds; actual Linux/Windows service-control runtime tests remain outstanding. No distribution or Windows release is certified for production.
 
 ## Build from source
 
