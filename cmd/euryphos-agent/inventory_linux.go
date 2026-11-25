@@ -1,0 +1,253 @@
+//go:build linux
+
+package main
+
+import (
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func collectPlatformFacts() map[string]any {
+	out := map[string]any{}
+	hardware := map[string]any{}
+	readDMI := func(name string) string {
+		value, err := os.ReadFile(filepath.Join("/sys/class/dmi/id", name))
+		if err != nil {
+			return ""
+		}
+		text := strings.TrimSpace(string(value))
+		switch strings.ToLower(text) {
+		case "", "to be filled by o.e.m.", "default string", "not specified", "none", "unknown":
+			return ""
+		default:
+			return text
+		}
+	}
+	for field, source := range map[string]string{
+		"manufacturer": "sys_vendor",
+		"model": "product_name",
+		"serial_number": "product_serial",
+		"smbios_uuid": "product_uuid",
+		"chassis_type": "chassis_type",
+		"bios_version": "bios_version",
+		"bios_release_date": "bios_date",
+	} {
+		if value := readDMI(source); value != "" {
+			hardware[field] = value
+		}
+	}
+	cpu := parseCPUInfo(readFile("/proc/cpuinfo"))
+	for key, value := range cpu {
+		hardware[key] = value
+	}
+	if runtimeCPUCount := cpuCount(); runtimeCPUCount > 0 {
+		hardware["logical_processors"] = runtimeCPUCount
+	}
+	if fqdn, err := exec.Command("hostname", "-f").Output(); err == nil {
+		if value := strings.TrimSpace(string(fqdn)); value != "" {
+			out["fqdn"] = value
+		}
+	}
+	if len(hardware) > 0 {
+		out["hardware"] = hardware
+	}
+	if memory := parseMemInfo(readFile("/proc/meminfo")); len(memory) > 0 {
+		out["memory"] = memory
+	}
+	if uptime, err := strconv.ParseFloat(strings.Fields(readFile("/proc/uptime"))[0], 64); err == nil && uptime >= 0 {
+		now := time.Now().UTC()
+		out["uptime_seconds"] = uptime
+		out["last_boot"] = now.Add(-time.Duration(uptime * float64(time.Second))).Format(time.RFC3339Nano)
+	}
+	var filesystem syscall.Statfs_t
+	if err := syscall.Statfs("/", &filesystem); err == nil {
+		blockSize := uint64(filesystem.Bsize)
+		total := filesystem.Blocks * blockSize
+		free := filesystem.Bfree * blockSize
+		available := filesystem.Bavail * blockSize
+		out["root_filesystem"] = map[string]any{
+			"mount_point": "/",
+			"total_bytes": total,
+			"free_bytes": free,
+			"available_bytes": available,
+			"used_bytes": total - free,
+			"collection_status": "collected",
+		}
+	}
+	batteries, batteryState := collectBatteries()
+	out["batteries"] = batteries
+	out["battery_collection_status"] = batteryState
+	return out
+}
+
+func readFile(path string) string {
+	value, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(value)
+}
+
+func cpuCount() int {
+	return net.InterfaceAddrsCountPlaceholder()
+}
+
+func parseCPUInfo(content string) map[string]any {
+	result := map[string]any{}
+	physicalCores := map[string]bool{}
+	for _, line := range strings.Split(content, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		switch key {
+		case "model name", "Hardware":
+			if _, exists := result["model"]; !exists && value != "" {
+				result["model"] = value
+			}
+		case "vendor_id", "CPU implementer":
+			if _, exists := result["vendor"]; !exists && value != "" {
+				result["vendor"] = value
+			}
+		case "physical id":
+			physicalCores["socket:"+value] = true
+		case "core id":
+			// Pairing is performed below using a second pass where possible.
+		}
+	}
+	// Count unique socket/core pairs on systems exposing both fields.
+	socket, core := "", ""
+	for _, line := range strings.Split(content, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			if socket != "" && core != "" {
+				physicalCores[socket+"/"+core] = true
+			}
+			socket, core = "", ""
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "physical id":
+			socket = strings.TrimSpace(value)
+		case "core id":
+			core = strings.TrimSpace(value)
+		}
+	}
+	if socket != "" && core != "" {
+		physicalCores[socket+"/"+core] = true
+	}
+	// Ignore socket-only fallback keys. They do not represent individual cores.
+	deletePrefix := "socket:"
+	coreCount := 0
+	for key := range physicalCores {
+		if !strings.HasPrefix(key, deletePrefix) {
+			coreCount++
+		}
+	}
+	if coreCount > 0 {
+		result["physical_cores"] = coreCount
+	}
+	return result
+}
+
+func parseMemInfo(content string) map[string]any {
+	result := map[string]any{}
+	for _, line := range strings.Split(content, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		value, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		if len(fields) >= 3 && fields[2] == "kB" {
+			value *= 1024
+		}
+		switch strings.TrimSuffix(fields[0], ":") {
+		case "MemTotal":
+			result["total_bytes"] = value
+		case "MemAvailable":
+			result["available_bytes"] = value
+		}
+	}
+	if total, ok := result["total_bytes"].(uint64); ok {
+		if available, ok := result["available_bytes"].(uint64); ok && total >= available {
+			result["used_bytes"] = total - available
+		}
+	}
+	return result
+}
+
+func collectBatteries() ([]map[string]any, string) {
+	root := "/sys/class/power_supply"
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []map[string]any{}, "unsupported"
+	}
+	out := []map[string]any{}
+	for _, entry := range entries {
+		base := filepath.Join(root, entry.Name())
+		if strings.ToLower(strings.TrimSpace(readFile(filepath.Join(base, "type")))) != "battery" {
+			continue
+		}
+		item := map[string]any{"name": entry.Name()}
+		for field, source := range map[string]string{
+			"status": "status",
+			"capacity_percent": "capacity",
+			"cycle_count": "cycle_count",
+		} {
+			if value := strings.TrimSpace(readFile(filepath.Join(base, source))); value != "" {
+				if field == "capacity_percent" || field == "cycle_count" {
+					if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
+						item[field] = parsed
+					}
+				} else {
+					item[field] = value
+				}
+			}
+		}
+		full, fullErr := strconv.ParseFloat(strings.TrimSpace(readFile(filepath.Join(base, "energy_full"))), 64)
+		if fullErr != nil {
+			full, fullErr = strconv.ParseFloat(strings.TrimSpace(readFile(filepath.Join(base, "charge_full"))), 64)
+		}
+		design, designErr := strconv.ParseFloat(strings.TrimSpace(readFile(filepath.Join(base, "energy_full_design"))), 64)
+		if designErr != nil {
+			design, designErr = strconv.ParseFloat(strings.TrimSpace(readFile(filepath.Join(base, "charge_full_design"))), 64)
+		}
+		if fullErr == nil && designErr == nil && design > 0 {
+			item["health_percent"] = full / design * 100
+		}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return out, "not_present"
+	}
+	return out, "collected"
+}
+
+func defaultGateway() string {
+	content := readFile("/proc/net/route")
+	lines := strings.Split(content, "\n")
+	for _, line := range lines[1:] {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != "00000000" {
+			continue
+		}
+		raw, err := strconv.ParseUint(fields[2], 16, 32)
+		if err != nil {
+			continue
+		}
+		bytes := []byte{byte(raw), byte(raw >> 8), byte(raw >> 16), byte(raw >> 24)}
+		return net.IP(bytes).String()
+	}
+	return ""
+}
