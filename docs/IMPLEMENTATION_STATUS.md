@@ -32,3 +32,8 @@ The current `execute` implementation reports most recognized operations as `exec
 - Test enrollment, administrator approval, heartbeat, inventory, job polling, result reporting, revocation, retry, server restart, network interruption, and reconnect against the actual server with SQLite.
 - VM install/upgrade/repair/uninstall/rollback matrix for each declared OS.
 - Security review for secrets, TLS, filesystem permissions, service identity, updater integrity, and privileged operations.
+
+
+## Complete endpoint telemetry contract
+
+The field catalog and provider requirements are defined in `docs/TELEMETRY_COLLECTION_SPEC.md`. Current code does not yet collect most of the requested hardware, directory, network, connection, boot, battery, certificate, storage, or session data. GPS collection must remain unimplemented and disabled until the client-local opt-in setting and its no-remote-override guarantees are implemented and tested. Do not claim that the complete device inventory is already collected.
