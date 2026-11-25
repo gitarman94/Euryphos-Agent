@@ -56,6 +56,34 @@ func TestParseSystemdDHCPLeaseDoesNotInventServer(t *testing.T) {
 	}
 }
 
+func TestParsePositiveIntAndMountEscapes(t *testing.T) {
+	if got := parsePositiveInt("4096"); got != int64(4096) {
+		t.Fatalf("parsed integer = %#v, want 4096", got)
+	}
+	if got := parsePositiveInt("0"); got != nil {
+		t.Fatalf("zero block size should be unknown: %#v", got)
+	}
+	if got := parsePositiveInt("not-a-number"); got != nil {
+		t.Fatalf("invalid block size should be unknown: %#v", got)
+	}
+	if got := decodeMountField("/media/My\\040Drive"); got != "/media/My Drive" {
+		t.Fatalf("mount path escape decode = %q", got)
+	}
+}
+
+func TestLinuxStorageInventoryHasStableShape(t *testing.T) {
+	got := collectStorageInventory()
+	if got["schema_version"] != 1 || got["collection_status"] != "collected" {
+		t.Fatalf("unexpected storage inventory envelope: %#v", got)
+	}
+	if _, ok := got["disks"].([]map[string]any); !ok {
+		t.Fatalf("disks should be a typed array: %#v", got["disks"])
+	}
+	if _, ok := got["volumes"].([]map[string]any); !ok {
+		t.Fatalf("volumes should be a typed array: %#v", got["volumes"])
+	}
+}
+
 func TestParseCPUInfo(t *testing.T) {
 	fixture := "processor : 0\nmodel name : Example CPU\nvendor_id : ExampleVendor\nphysical id : 0\ncore id : 0\n\n" +
 		"processor : 1\nmodel name : Example CPU\nvendor_id : ExampleVendor\nphysical id : 0\ncore id : 0\n\n" +
