@@ -490,7 +490,7 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Extend the server's read-only `heartbeat_state=overdue` into an operator notification and explicit `stalled/indeterminate` presentation without changing the underlying execution state or automatically requeueing work.
+1. Extend the server's current read-only overdue count and per-target warning into an operator notification/queue. Preserve the underlying `running` status; do not automatically requeue work or claim that the endpoint stopped.
 2. Add an explicit administrator resolution path for a stale local journal/claim (HTTP 409), with audit evidence and retry restrictions for non-idempotent actions.
 3. Test heartbeat loss, job deadline, agent crash/restart during execution, server restart, duplicate start acknowledgement, lost final result response, and operator resolution against the server protocol.
 4. Run real installed server + agent tests on disposable Linux and Windows VMs, including enrollment, approval, five inventory categories, safe service control and reconnect.
