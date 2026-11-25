@@ -109,6 +109,7 @@ foreach ($adapter in $adapters) {
   $dns += $servers
   $interfaces += [ordered]@{
     name = $alias
+    interface_index = [int]$adapter.InterfaceIndex
     dhcp_enabled = [bool]$adapter.DHCPEnabled
     dhcp_server = [string]$adapter.DHCPServer
     dhcp_lease_expires = $lease
