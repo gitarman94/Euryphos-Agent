@@ -49,6 +49,7 @@ func networkInventory() map[string]any {
 		"collection_status": "collected",
 		"interfaces": interfaces,
 		"dns_servers": dnsServers,
+		"dhcp_interfaces": []map[string]any{},
 	}
 	// Platform-specific providers add facts not exposed consistently by net.Interface,
 	// such as Windows DHCP server and lease data.
