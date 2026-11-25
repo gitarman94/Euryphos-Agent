@@ -52,7 +52,7 @@ The current Go agent source now collects these additional facts on Linux where t
 - Hostname/FQDN where `hostname -f` succeeds, system timezone, network interfaces, local IP addresses, MAC addresses, interface state/type, DNS nameservers, and default IPv4 gateway.
 - Installed package metadata from DPKG, RPM, and pacman-based hosts.
 
-The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp. To keep append-only server history from growing on every heartbeat, heartbeat/job polling is separated from full inventory collection: 30-second default heartbeat cadence, 15-minute default inventory cadence, and immediate collection when an `inventory.refresh` job is received.
+The agent now uploads `system`, `network`, and `software` inventory categories. Inventory payloads carry a schema version and observation timestamp. To limit write amplification, heartbeat/job polling is separated from full inventory collection: 30-second default heartbeat cadence, 15-minute default inventory cadence, and immediate collection when an `inventory.refresh` job is received. The server refreshes the current payload on each upload but writes a history snapshot only when the category payload changes.
 
 Privacy: `privacy.gps_collection_enabled` is present in local configuration and its zero value is disabled. No GPS lookup or coordinate upload is implemented. This field is not yet a complete user-facing opt-in workflow and must not be treated as one.
 
