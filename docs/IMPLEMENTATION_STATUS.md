@@ -59,3 +59,8 @@ Privacy: `privacy.gps_collection_enabled` is present in local configuration and 
 Platform scope: the additional DMI, procfs, sysfs, root filesystem, battery, and default-route providers are Linux-only. Windows still uses the pre-existing basic operating-system and uninstall-registry software collection in this milestone. macOS remains future work.
 
 Tests were added for network schema/classification, disabled-by-default GPS configuration, Linux memory parsing, and CPU parsing. They have not been executed in a build environment.
+
+
+## Automated validation
+
+GitHub Actions run [45598751354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45598751354), against commit `5c6615f5b6ef060914200404b25a45ad17ea666a`, has passed its test, vet, Linux build, Windows amd64 cross-build, and macOS arm64 cross-build steps. The workflow is still completing its final runner cleanup at the time this status was recorded. The run includes the HTTP-level `inventory.refresh` test.
