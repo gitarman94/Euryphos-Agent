@@ -139,6 +139,7 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 	}{
 		{"system", system},
 		{"network", networkInventory()},
+		{"storage", collectStorageInventory()},
 		{"software", softwareInventory()},
 	}
 	for _, item := range items {
