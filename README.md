@@ -112,6 +112,7 @@ Client installers are intended to live in this repository, but the current archi
 - [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) — what is implemented and what is not.
 - [`docs/SUPPORT_MATRIX.md`](docs/SUPPORT_MATRIX.md) — planned platform targets and acceptance status.
 - [`docs/INSTALLER_ROADMAP.md`](docs/INSTALLER_ROADMAP.md) — client installer and service requirements.
+- [`docs/LICENSING_AUDIT.md`](docs/LICENSING_AUDIT.md) — personal/corporate license scope and historical source-provenance requirements.
 
 ## License and commercial use
 
