@@ -346,6 +346,50 @@ func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
 	if retired || client.cfg.PendingJob == nil { t.Fatal("uncertain journal was retired without server authorization") }
 }
 
+func TestReportPendingJobUsesServerResolutionAfterHTTP409(t *testing.T) {
+	pending := &PendingJob{ID:"job-retry", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"reporting", Status:"failed"}
+	cfg := Config{DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending}
+	var resultPosts, resolutionReads int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		if r.Method==http.MethodPost && strings.HasSuffix(r.URL.Path,"/result") {
+			atomic.AddInt32(&resultPosts,1); http.Error(w,"stale claim",http.StatusConflict); return
+		}
+		if r.Method==http.MethodGet && strings.HasSuffix(r.URL.Path,"/claims/"+pending.ClaimID) {
+			atomic.AddInt32(&resolutionReads,1); w.Header().Set("Content-Type","application/json")
+			_,_=w.Write([]byte(`{"journal_action":"retire","resolution":"retry"}`)); return
+		}
+		http.NotFound(w,r)
+	}))
+	defer server.Close()
+	cfg.ServerURL=server.URL
+	client:=&Client{cfg:cfg,http:server.Client()}
+	err:=client.reportPendingJob(context.Background())
+	if err!=nil {t.Fatalf("report should reconcile the authorized stale claim: %v",err)}
+	if atomic.LoadInt32(&resultPosts)!=1 || atomic.LoadInt32(&resolutionReads)!=1 {
+		t.Fatalf("expected one result and one resolution request: result=%d resolution=%d",resultPosts,resolutionReads)
+	}
+	if client.cfg.PendingJob!=nil {t.Fatalf("authorized retry did not retire old journal: %#v",client.cfg.PendingJob)}
+}
+
+func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
+	for _,phase:=range []string{"received","starting","executing","reporting"} {
+		t.Run(phase,func(t *testing.T){
+			pending:=&PendingJob{ID:"job-lease",ClaimID:"12345678-1234-4234-8234-123456789abc",Phase:phase}
+			client:=&Client{cfg:Config{ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending}}
+			server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+				w.Header().Set("Content-Type","application/json")
+				_,_=w.Write([]byte(`{"journal_action":"retire_if_not_started"}`))
+			}))
+			defer server.Close()
+			client.cfg.ServerURL=server.URL;client.http=server.Client()
+			retired,err:=client.retirePendingJobAfterServerResolution(context.Background(),pending)
+			if err!=nil {t.Fatal(err)}
+			want:=phase=="received" || phase=="starting"
+			if retired!=want {t.Fatalf("retired=%v want %v for phase %s",retired,want,phase)}
+		})
+	}
+}
+
 func TestServiceControlFailureIsReportedToServer(t *testing.T) {
 	var result map[string]any
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
