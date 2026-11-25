@@ -112,6 +112,8 @@ func parseOSRelease(content string) map[string]string {
 	return result
 }
 
+func platformNetworkFacts() map[string]any { return map[string]any{} }
+
 func collectLinuxDirectoryFacts() map[string]any {
 	out := map[string]any{}
 	content := readFile("/etc/sssd/sssd.conf")
