@@ -1,0 +1,483 @@
+# Euryphos-Agent — Project Context and Continuation Handoff
+
+**Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
+**Snapshot date:** 2026-11-25
+**Repository:** `gitarman94/Euryphos-Agent`
+**Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
+**Project status:** Early development. Not production-ready.
+
+The agent is a separate Go endpoint project. The matching server handoff is [Euryphos Server — Project Context and Continuation Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md). Keep only this detailed handoff in `docs/`; do not recreate separate API, telemetry, status, installer, licensing-audit, or support-matrix Markdown files.
+
+---
+
+## 1. Purpose and project direction
+
+Euryphos-Agent is the independently installed endpoint client for the Euryphos enterprise systems-management platform. It runs on managed Windows and Linux computers, collects detailed inventory, initiates authenticated outbound communication to the central Euryphos Server, receives typed management jobs, executes only supported/authorized operations, and reports outcomes.
+
+This repository owns endpoint code only. It must not contain the server, operator UI, SQLite server database, database migrations, or server deployment runtime.
+
+The target product outcomes are:
+- accurate, timestamped hardware, operating system, installed software, service, storage, and network inventory;
+- reliable enrollment, approval, heartbeat, inventory delivery, job receipt, execution, result reporting, reconnect and upgrade;
+- platform-native package/update, software, configuration, service and device actions;
+- safe offline operation and recovery;
+- signed installers and updates with rollback;
+- a native macOS client in a later roadmap phase.
+
+The agent is not a general remote shell. All remote operations must be typed, narrowly allowlisted, validated, authorized by the server, bounded by time and output limits, and auditable. No unrestricted arbitrary shell execution.
+
+## 2. Non-negotiable project decisions
+
+- **Go only.** Do not introduce Python or Rust dependencies, helper daemons, build tools, or installer runtimes.
+- **No SQLite dependency in the agent.** SQLite belongs only to the central server repository.
+- **Separate repository.** Agent source, endpoint service integration and client installers belong here; server/UI/database/deployment do not.
+- **Keep source and docs compact.** Avoid unnecessary files, duplicate plans, generic frameworks and unrelated refactors. Common code should stay common; platform-specific code belongs behind build constraints/native provider boundaries.
+- **Performance and safety:** bounded collection, process timeouts, payload sizes, result output, retries, and memory. Avoid full inventory every heartbeat; inventory is separately scheduled.
+- **No fabricated inventory:** report unsupported, unavailable, permission-denied, failed, stale, or empty/collected distinctly. Missing values are not zeroes.
+- **Credentials:** protect device token storage and preserve credentials on upgrade/repair unless explicitly reset. Never log bearer tokens or private key material.
+- **GPS:** disabled by default and locally controlled. When disabled, do not call location APIs, retain coordinates, or upload them. A remote server policy may never override local disablement. Timezone is separate.
+- **Licensing:** EPUL is intended for authorized personal-use material; corporate use needs a separate written commercial license for material the rights holder controls. Any prior GPL-3.0 grants and third-party licenses remain effective until a file-level audit shows which material is eligible for other terms.
+
+## 3. Source layout and ownership
+
+Current command/source files:
+
+- `cmd/euryphos-agent/main.go` — configuration, enrollment, heartbeat, polling, inventory upload, job execution, HTTP requests, service-control executor, software inventory and process lifecycle.
+- `cmd/euryphos-agent/inventory_common.go` — shared inventory types/helpers.
+- `cmd/euryphos-agent/inventory_linux.go` — Linux system facts and providers.
+- `cmd/euryphos-agent/inventory_windows.go` — Windows CIM/PowerShell providers.
+- `cmd/euryphos-agent/inventory_other.go` — unsupported-platform provider behavior.
+- `cmd/euryphos-agent/*_test.go` — provider, parser, job-cycle and regression tests.
+- `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
+- `Makefile` — local test/build targets; inspect it before changing release commands.
+- `README.md` — concise repository landing page.
+- `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
+
+Do not maintain duplicate copies of agent code in the server repository. Server and agent communicate through the shared HTTP/JSON API documented in Section 8. Keep both repository handoffs synchronized when a contract changes.
+
+## 4. Runtime lifecycle and configuration
+
+### Enrollment
+
+- The server URL and enrollment token can be provided through `EURYPHOS_SERVER_URL` and `EURYPHOS_ENROLLMENT_TOKEN` or agent JSON configuration.
+- Enrollment uses `POST /api/v1/enrollment` with the enrollment bearer token and a minimal hostname/OS identity payload.
+- The server issues a device UUID and per-device bearer token and creates a pending device record.
+- The agent saves device identity/token to its config file and clears the enrollment token from the saved config.
+- Server administrator approval is required before normal device-authenticated requests succeed.
+
+### Configuration and defaults
+
+Configuration is represented by the Go `Config` struct in `main.go`. Current defaults:
+- heartbeat/job poll interval: **30 seconds** (values below 5 seconds reset to default);
+- full inventory interval: **900 seconds / 15 minutes** (values below 60 seconds reset to default);
+- HTTP client timeout: **20 seconds**;
+- each main poll cycle context: **45 seconds**;
+- service-control command timeout: **35 seconds**.
+
+Default config locations:
+- Linux: `/etc/euryphos/agent.json`;
+- Windows: `%ProgramData%\Euryphos\agent.json`;
+- macOS currently falls through to the non-Windows path; this is not a native macOS service/config implementation and must be replaced in a future macOS phase.
+
+The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
+
+Configuration contains server URL, device ID, device bearer token, optional enrollment token, heartbeat/poll interval, inventory interval, and privacy settings. Treat config as a secret because it contains the device credential.
+
+### Main cycle
+
+The current lifecycle is:
+1. Send a lightweight heartbeat with cached host/OS metadata.
+2. Poll `GET /api/v1/devices/{id}/jobs/next`.
+3. When `inventory.refresh` is returned, upload all five inventory categories before reporting success.
+4. Otherwise, upload scheduled full inventory when the configured inventory interval elapsed.
+5. Execute the received typed job and report its result.
+
+The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). It does not yet implement durable local job storage, robust retry/backoff/jitter, custom CA/proxy configuration, persistent push connection, protocol version negotiation, device certificate identity, or request replay protection.
+
+## 5. Current implemented inventory
+
+The agent currently uploads the categories below in this order:
+1. `system`
+2. `network`
+3. `storage`
+4. `services`
+5. `software`
+
+Each category uses a versioned payload/envelope with collection status; the upload envelope contains observation time. The server stores latest category payloads and change history, and materializes some frequently queried facts into normalized tables. The server handoff explains its schema and persistence behavior.
+
+### System and identity facts
+
+Initial Linux provider coverage includes:
+- hostname/FQDN and OS identity from `/etc/os-release` and platform facts;
+- DMI manufacturer/model/system serial/SMBIOS UUID/chassis and BIOS version/date when exposed;
+- CPU model/vendor/architecture/core/thread counts where kernel metadata exists;
+- total/available memory from procfs;
+- uptime and derived last boot;
+- root filesystem capacity/free/available/used;
+- batteries and health/cycle data where sysfs exposes the required values;
+- timezone and directory/realm context from SSSD/realmd where configured;
+- OS distribution/kernel and architecture.
+
+Windows provider uses native CIM/PowerShell to collect initial computer identity, manufacturer/model/serial/BIOS, CPU/memory, OS name/version/build/install date, domain/OU context where permitted, and root volume facts. Windows results are best-effort and not a certified support claim.
+
+### Network
+
+The initial Linux collector reports interface name/type/state, local addresses and MAC, DNS nameservers, default IPv4 gateway and systemd-networkd DHCP lease facts where available. DHCP expiry derived from a systemd-networkd lease file is explicitly an estimate based on file timestamp and must remain marked estimated.
+
+The initial Windows collector uses native PowerShell/CIM for interfaces, addresses, DNS, DHCP enabled/server/lease expiry, gateway, and directory context where available.
+
+Not complete: comprehensive NetworkManager/dhclient/other DHCP providers; Wi-Fi SSID/radio details; multi-gateway/search-domain edge cases across all distributions; bytes/throughput/latency time series; robust network transitions/reconnect diagnostics. Connecting IP is server-derived from the remote socket/trusted proxy; never trust an agent-submitted value as authoritative.
+
+### Storage
+
+Linux initial provider:
+- reads physical devices from `/sys/block`;
+- reads mounts from `/proc/self/mounts` and filesystem capacity from `statfs`;
+- resolves partition-to-parent disk when sysfs allows it;
+- skips pseudo block devices/filesystems;
+- captures disk model/vendor/serial/bus/capacity/block characteristics where exposed;
+- captures mounted volume device/filesystem/mount/capacity/free/available/used/read-only facts.
+
+Unknown optional sysfs values remain unknown; absence of rotational metadata must not be interpreted as SSD.
+
+Windows initial provider uses `Get-Disk` and `Get-Volume` through PowerShell to collect disks, manufacturer/model/serial/bus/capacity/removable/health and volume information with parent relationships where available.
+
+Not complete: SMART/NVMe health metrics, RAID/controller metadata, device-mapper/LVM/Storage Spaces relationships, encryption state, detailed failure/predictive health, and validated edge cases for each OS family.
+
+### Services
+
+Linux uses `systemctl list-unit-files --type=service` and `systemctl list-units --type=service --all` with an eight-second provider timeout and a cap of 10,000 services. It parses loaded/running/stopped state and unit-file enablement, including stopped/disabled units.
+
+Windows uses `Get-CimInstance Win32_Service` for service name/display name, state, start mode, account, executable path, PID and description.
+
+Unsupported/unavailable providers must report their status rather than pretending an empty service set was successfully collected. The server limits accepted services to 20,000 and normalizes each by a stable service key.
+
+### Installed software
+
+Linux providers currently try DPKG, RPM, then pacman package inventory. The implementation is initial:
+- DPKG uses `dpkg-query`;
+- RPM uses `rpm -qa`;
+- pacman uses `pacman -Q`.
+
+Windows uses the machine uninstall registry through PowerShell and captures display name/version/publisher. This does not yet cover every per-user application registration, MSIX/AppX, portable software, language packages, manually installed bundles or complete installer metadata.
+
+Not complete: distribution-aware update discovery, package source/repository provenance, install scope, package architecture, application product codes, lifecycle/EOL/security classifications, and software deployment catalog.
+
+## 6. Current job executors
+
+### Implemented: inventory refresh
+
+`inventory.refresh` triggers a full upload of the five categories. The agent reports success only after the inventory upload completes. If upload fails, it returns an error and does not report a successful refresh.
+
+### Initial typed service control
+
+`service.control` is now implemented as an initial constrained action:
+- `service_name` length must be 1–256 characters;
+- first character must be alphanumeric;
+- remaining characters are limited to alphanumeric and `._@:-`;
+- exact reserved command name `systemctl` is rejected case-insensitively;
+- operations are restricted to `start`, `stop`, `restart`, `enable`, `disable`;
+- Linux uses `exec.CommandContext` to invoke `systemctl` with separate arguments, never a shell command string;
+- Windows uses constrained PowerShell service cmdlets with the service name quoted/escaped as a variable, not inserted as command syntax;
+- execution timeout is 35 seconds;
+- failure output is trimmed and capped at 512 characters before it is returned;
+- typed result is sent to the server with `service_control_failed` on rejection or execution failure.
+
+This initial executor needs further security/runtime review. Real privilege behavior, services that require additional permissions, Windows PowerShell versions, start/stop dependencies, recovery policies, and actual Linux/Windows machine tests remain outstanding. The server console uses confirmation for disruptive Stop/Disable operations; agent-side validation does not replace administrator authorization/audit on the server.
+
+### Not implemented
+
+- `patch.scan` — no Linux or Windows patch/update discovery executor.
+- `patch.install` — no update installation executor.
+- `software.install`, `software.uninstall` — no approved software install/remove executor.
+- `configuration.apply` — no desired-state enforcement executor.
+- `device.reboot`, `device.shutdown` — no executor.
+- `agent.update` — no signed self-update, artifact verification, staged replacement or rollback.
+
+The server may allow action names to be queued. That server allowlist is not evidence that this agent executes the action. Unsupported actions currently report `executor_not_implemented`.
+
+## 7. Job delivery and reliability contract
+
+The agent currently polls roughly every 30 seconds. The server atomically claims one queued target as `received`. Current server code adds a 10-minute receive lease; when the same endpoint polls again, expired `received` targets are requeued and audit logged. A queued target can still be delivered when another target in the fleet job is already running.
+
+This is a minimal recovery mechanism only. It is not a full lease/attempt model and does not cover:
+- lease renewal/progress for long-running work;
+- persistent local job receipt across agent process restart;
+- job expiry/deadlines, cancellation and pause;
+- bounded retry/backoff/jitter and dead-letter/manual review;
+- delivery attempt IDs, idempotency keys, duplicate result suppression;
+- policy for repeating non-idempotent service/patch/software actions;
+- robust handling of server restart or network partition during execution;
+- persistent push/low-latency dispatch for connected endpoints.
+
+The intended semantics should be at-least-once delivery with explicit idempotency/deduplication. Do not claim exactly-once execution. Do not automatically repeat non-idempotent work unless the action's retry safety is proven. The server handoff owns the main job schema/recovery work; update both repositories' docs if the protocol evolves.
+
+## 8. Current HTTP API contract
+
+All bodies are JSON. Enrollment and device requests use `Authorization: Bearer <token>`. The current contract is early and not yet versioned/stable.
+
+### Agent-to-server
+
+- `POST /api/v1/enrollment` — enrollment bearer; sends hostname, OS family and OS version; receives `device_id`, `device_token`, and pending approval state.
+- `POST /api/v1/devices/{id}/heartbeat` — device bearer; sends lightweight host/OS metadata. Server presence timestamps are server-derived.
+- `POST /api/v1/devices/{id}/inventory` — device bearer; sends `category`, JSON `payload`, and `observed_at`; server records its own receipt time.
+- `GET /api/v1/devices/{id}/jobs/next` — device bearer; atomically claims at most one queued job target or returns `{"job":null}`.
+- `POST /api/v1/devices/{id}/jobs/{job}/result` — device bearer; sends status `started`, `succeeded`, `failed`, or `cancelled`, result JSON and optional error code.
+
+### Administrator-to-server
+
+- `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
+- `GET /api/v1/devices`, `GET /api/v1/devices/{id}`, `GET /api/v1/devices/{id}/inventory/history`.
+- `GET /api/v1/jobs`, `POST /api/v1/jobs`, `GET /api/v1/jobs/{id}`.
+- `GET /api/v1/groups`, `POST /api/v1/groups`, `PUT /api/v1/groups/{id}`, `DELETE /api/v1/groups/{id}`, membership routes.
+- `GET /api/v1/audit`.
+- Browser authentication/session routes are server-only.
+
+For the exact current response shapes, inspect the server handlers in `cmd/euryphos-server/main.go`. Do not change one side alone. Add shared contract tests or a versioned OpenAPI/JSON Schema contract before stable release.
+
+### Current protocol limitations
+
+No stable protocol-version negotiation, common structured error schema, signed payload, request replay protection, device certificate lifecycle, robust retry/idempotency semantics, or custom CA/proxy contract exists yet. The server and agent have not passed a complete integration test using installed/built binaries.
+
+## 9. Security and privacy requirements
+
+- Validate server URL and use HTTPS for remote deployment; never disable normal TLS verification to “fix” certificate errors.
+- Support enterprise custom CAs and proxies before production release.
+- Protect device bearer token with OS-appropriate file/secret permissions. Windows requires explicit restrictive ACL and ideally DPAPI-backed secret storage; macOS future work requires Keychain.
+- Never log tokens, private keys, or secret enrollment values.
+- Use least-privilege service identities for normal inventory. Add narrowly scoped privileged helpers for actions only where necessary; do not run the whole agent permanently as root/LocalSystem without an explicit threat-model justification.
+- Separate inventory collection from privileged actions where practical.
+- Bound child-process execution, output, payload size and collection time. Never interpolate untrusted values into a shell.
+- Verify signed update/package artifacts and checksums before install. Self-update must support atomic replacement and rollback.
+- Treat host serial/SMBIOS IDs, MAC/IP, Wi-Fi, users/sessions, process/command-line data, certificates and GPS as sensitive data with server-side access/export audit and retention controls.
+- GPS stays locally disabled by default, not remotely overridable, and no location APIs are called while disabled. Timezone is separate.
+- Device certificate identity is future work. Current bearer tokens are not certificates; do not label them as such.
+
+## 10. Platform target matrix
+
+All entries are roadmap targets, not certified support. A Go cross-build alone is not platform qualification.
+
+| Family | Candidate platforms | Native provider direction | Current state |
+|---|---|---|---|
+| Arch | Arch Linux, CachyOS; later EndeavourOS/Manjaro | pacman, distro/repo-aware behavior | Initial pacman inventory only; no updater/installer certification |
+| Debian | Debian 13/stable | dpkg/apt | Initial DPKG inventory; no updater/installer certification |
+| Ubuntu | Current and previous supported LTS | dpkg/apt | Initial DPKG inventory; no updater/installer certification |
+| Mint | Ubuntu-based Mint and LMDE (separate validation) | dpkg/apt; identify LMDE as Debian family | Initial DPKG inventory only |
+| Fedora | Fedora Workstation/Server | RPM + dnf/dnf5 | Initial RPM inventory only |
+| Fedora derivative | Nobara | RPM + dnf/dnf5, derivative-specific behavior | Initial RPM inventory only |
+| Atomic | Bazzite, later Silverblue/Kinoite | rpm-ostree/image model, reboot and rollback | Not implemented |
+| Windows | Workstations and Server (supported version floor TBD) | CIM/WMI, registry, Windows Update, native service, signed installer | Initial inventory and service executor; no supported installer/updater |
+| macOS later | Intel and Apple Silicon | launchd, Keychain, Apple inventory/update APIs, signed/notarized PKG | Cross-compilation was previously tested; no native provider or support |
+
+### Certification gates for each OS/release/architecture
+
+Prove install, silent install, re-install, service lifecycle, boot/reboot persistence, upgrade, repair, uninstall, rollback, permissions, enrollment, approval, TLS/CA/proxy, heartbeat, inventory, job delivery/result, disconnect/reconnect, update behavior, failure/recovery, signatures, resource usage, and clean VM acceptance. Do not infer derivative support from shared package manager.
+
+## 11. Installers and releases still required
+
+### Linux
+
+- Signed and reproducible/versioned binaries with SHA-256 manifest and cryptographic signatures.
+- Debian/Ubuntu/Mint/LMDE installer and systemd unit; dedicated restricted service user.
+- Arch/CachyOS pacman branch and explicit testing.
+- Fedora/Nobara dnf/dnf5/RPM branch.
+- Bazzite/rpm-ostree image-aware approach; do not modify immutable hosts using ordinary Fedora assumptions.
+- Idempotent install, upgrade, repair, uninstall, credential/config preservation, and rollback.
+
+### Windows
+
+- Decide MSI or signed bootstrapper + MSI.
+- Authenticode-sign binaries and installer; verify before install/upgrade.
+- Native Windows service lifecycle, recovery actions, account scope and ACLs.
+- DPAPI or similarly protected credential storage.
+- Repair, upgrade, interrupted upgrade recovery, uninstall and rollback; test UAC, GPO, proxy/CA, EDR/AV and reboot-required operations.
+
+### macOS — later phase
+
+- Intel and Apple Silicon native provider.
+- LaunchDaemon, Keychain, signed/notarized PKG, MDM install/update/remove, Apple-native inventory and update.
+- Apply TCC/privacy/Gatekeeper/SIP/FileVault constraints. Do not claim current support.
+
+### Release policy
+
+- Publish immutable versioned artifacts, signatures and checksums.
+- Do not pipe unverified remote shell content to a privileged shell.
+- Maintain release notes, provenance/SBOM, supported matrix and rollback guidance.
+- Do not provide production install commands until artifacts and clean-machine tests exist.
+
+## 12. Licensing and source provenance
+
+Repository intent: free individual personal use and separate written corporate license for source the rights holder has authority to license. This is a custom source-available license, not OSI-approved open source.
+
+The historical `CommandPilot-Agent` project previously advertised GPL-3.0. A prior GPL grant is not revoked by adding EPUL. Files copied/derived from or previously distributed under GPL-3.0 may remain usable under that earlier license, including commercial use subject to GPL conditions. Third-party dependencies/assets retain their own terms.
+
+Before stating that all agent code requires EPUL/commercial licensing:
+1. obtain complete historical repository, branches, tags, releases, and distributed artifacts;
+2. compare file-level source and commit history;
+3. preserve copyright and third-party notices;
+4. identify original authors/contributors and confirm licensing authority;
+5. identify files still covered by GPL-3.0 or other grants;
+6. audit Go module/dependency licenses;
+7. obtain qualified legal review of EPUL and the proposed commercial model.
+
+Do not try to override uncertain source provenance with documentation wording.
+
+## 13. Validation state — do not overstate it
+
+### Previous passing baseline
+
+GitHub Actions run **45610280091** on commit `efe2b69ac50fa2d03071eefa4bdc34b3bc0941a8` passed:
+- `go test ./...`
+- `go vet ./...`
+- Linux build
+- Windows amd64 cross-build
+- macOS arm64 cross-build
+
+That run included system/network/storage/service/software inventory work but **predates service-control implementation**. It is not evidence that the current HEAD passes.
+
+### Latest known failure and attempted correction
+
+Agent CI run **45614617941** on commit `fb7696d087a8e46672bcbae1cbf33ea44b2fd814` failed during `go test ./...`:
+
+`TestValidateServiceControlAllowsOnlyTypedOperations: unsafe service name "systemctl" was accepted`.
+
+Correction:
+- commit `305ad77ccf12ff9c7ce8e8aadbd3a155befbba58` rejects `systemctl` case-insensitively in `validateServiceControl`;
+- commit `7c9ed69b65a2239a79be161de468e94e443788c9` adds uppercase/mixed-case regression cases;
+- documentation commits include `870e22a2b35fa0990d8395e6a7f86ccd877e62f1`.
+
+No passing follow-up CI run has been confirmed in the current session. The GitHub connector did not expose a subsequent run for the corrected HEAD. Recheck current Actions before further implementation.
+
+### What has not been demonstrated
+
+- No full real server + agent executable end-to-end test.
+- No real Linux or Windows service start/stop/enable/disable operation.
+- No production agent install/service lifecycle on any distro or Windows version.
+- No signed release, installer, self-update, rollback, custom CA or proxy test.
+- No actual macOS provider/runtime support. Cross-build does not certify it.
+- No fleet-scale load or performance evidence.
+- No patch scan or patch install on any platform.
+
+Always distinguish source existence, unit tests, CI pass, cross-build, named-OS runtime test, end-to-end test, and production release qualification.
+
+## 14. Prioritized remaining work
+
+Work in this order unless fresh CI evidence reveals another blocker. Do not expand inventory/UI endlessly while job delivery and protocol reliability are weak.
+
+### P0 — Verify latest commits
+
+1. Check current main HEAD and Actions for this repository and the server.
+2. Verify the case-insensitive reserved-name fix passes the agent test suite.
+3. Verify server job receive-lease and dispatch regression changes pass server CI.
+4. Fix demonstrated failures only; run gofmt, `go test ./...`, `go vet ./...`, Linux build and Windows/macOS cross-build.
+5. Update this handoff with exact current commits/run IDs/results.
+
+### P1 — Prove real agent/server vertical slice
+
+In a disposable Linux VM and Windows VM, prove:
+1. enroll using server enrollment token;
+2. approve endpoint;
+3. heartbeat;
+4. upload all five inventory categories;
+5. query the server SQLite database and device detail API to verify normalized identity, disks, volumes, services, software and timestamps;
+6. queue a harmless typed test job, receive it and report success/failure;
+7. disconnect/restart during receipt/execution and confirm correct recovery;
+8. revoke and prove old device token fails;
+9. test duplicate merge and old-token continuity.
+
+Add shared protocol/schema validation. Keep test-only fake service/provider injection away from production paths where practical. Real operation tests should use controlled, disposable test services and safe targets.
+
+### P2 — Finish job reliability/security
+
+- Delivery attempts, claim IDs, expiry, lease renewal/progress and persistent receipt state.
+- At-least-once delivery with explicit idempotency keys and duplicate suppression.
+- bounded retry/backoff/jitter and per-action retry policy;
+- timeout, cancel, expire, stale job and manual-review/dead-letter behavior;
+- recovery for endpoint and server restart/network partition;
+- no duplicate unsafe action execution;
+- structured error contract and protocol version negotiation.
+- certificate-backed device identity, token rotation, request replay resistance, signed commands/packages, custom CA/proxy support.
+- privilege-separated helper or narrow privileged execution model.
+- server RBAC/MFA/SSO and audited high-impact approvals (server-owned, but agent behavior must honor the protocol).
+
+### P3 — Patch discovery (read-only first)
+
+Implement only read-only update discovery and persist truthful per-device results before enabling installation.
+
+- Debian/Ubuntu/Mint/LMDE: apt/dpkg metadata and package applicability.
+- Arch/CachyOS: pacman metadata with rolling-release, mirror, keyring, package conflict and partial-upgrade safeguards.
+- Fedora/Nobara: RPM + dnf/dnf5.
+- Bazzite/Atomic: rpm-ostree/image deployment state, pending deployment, reboot and rollback; do not invoke conventional host DNF update on immutable images.
+- Windows: native Windows Update APIs/providers; report applicable update identity/title, KB/CVE, classification/severity when sourced, prerequisites, reboot and failure state.
+
+Record provider, observed time, package/update identity, applicable/current state, version, severity/source where available, reboot requirement, and collection errors. Test offline, unsupported, permission-denied, stale metadata and provider failure.
+
+### P4 — Patch and software deployment
+
+Only after discovery and job lifecycle are reliable:
+- selected-update install;
+- Windows Update and each Linux provider's install/transaction handling;
+- preconditions/dependencies, maintenance window, reboot policy, concurrency/rate limits;
+- post-action verification and reboot-required state;
+- failure classification, bounded retry and rollback/compensating action where platform supports it;
+- approved software install/uninstall/catalog with signed artifact and hash/provenance validation;
+- prevent arbitrary package URLs or unsigned arbitrary binaries from running without approved policy.
+
+### P5 — Configuration and device actions
+
+- Versioned desired-state config resources and policy assignment.
+- Detect drift, remediate and verify; conflict/precedence/exception handling.
+- Reboot/shutdown with authorization, confirmation, deadlines and safe result semantics.
+- Diagnostic bundles with data minimization.
+- Agent self-update using signed versioned artifacts, atomic swap, health check and rollback.
+- Service-control improvements and real OS tests; the initial executor is not yet production-ready.
+
+### P6 — Inventory completeness
+
+Prioritize high-value fleet searches and reliable data:
+- SMART/NVMe/RAID/controller/device-mapper health and topology;
+- GPU/DPU and drivers/firmware; memory modules; TPM/Secure Boot/boot mode;
+- NetworkManager/dhclient, wireless and interface metrics;
+- certificate public metadata and expiry;
+- logged-in/interactive sessions and local users under permissions;
+- scheduled tasks, cron and systemd timers;
+- firewall, encryption, AV/EDR and other posture facts;
+- software scope/source/architecture, AppX/MSIX and additional app ecosystems;
+- metrics sampling and collection freshness/errors;
+- macOS native providers in the later phase.
+
+### P7 — Installers and operational release
+
+- Linux distro-specific installers/service lifecycle for every declared target.
+- Signed Windows MSI/service installer, ACLs/DPAPI and rollback.
+- macOS launchd/Keychain/PKG only in the later phase.
+- server/agent version compatibility and immutable release artifacts.
+- upgrade/repair/uninstall/rollback testing in disposable VMs.
+- documented resource usage/overhead and fleet-size limits.
+- threat model, penetration test, dependency/license audit, SBOM/provenance and runbooks.
+
+## 15. AI continuation and change-control instructions
+
+When continuing after loss of chat history:
+
+1. Read this file first; then inspect both repositories' current main heads and Actions. Handoff data may lag.
+2. Inspect only relevant source/tests. Do not load the whole repository.
+3. Treat source and executable tests as truth; correct this file when it is stale.
+4. Work on the highest-priority open task in Section 14. Use small end-to-end vertical slices.
+5. Preserve Go-only, no SQLite in agent, separate repository ownership, compact source/docs, performance and privacy constraints.
+6. Do not claim a capability complete because server route/action allowlist exists. Verify corresponding agent executor.
+7. Never claim CI/runtime success without exact evidence. Cross-compilation is not runtime certification.
+8. Update both this file and the server handoff when shared API or job lifecycle changes.
+9. Keep README as a public overview, not a second project plan. Do not create new status/roadmap/API/telemetry/support/installer Markdown documents.
+10. Avoid unrelated refactoring and broad speculative abstraction. Preserve existing tokens/config and user data.
+11. If blocked, record the exact failing job/test/log and next smallest action; do not obscure it with optimistic status language.
+
+### Immediate next task
+
+**Verify the current agent CI and current server CI on the actual latest main heads.** The last known agent workflow failed because `systemctl` was not rejected; the source and tests were subsequently corrected case-insensitively, but a green rerun is unconfirmed. The last green agent CI predates service control. Once CI is green, perform the real enrollment/inventory/job-result vertical test with one Linux and one Windows VM. Then finish delivery lease/attempt/idempotency/recovery before building read-only patch discovery.
+
+---
+
+## 16. Product completion definition
+
+The agent is releasable only when it can be safely installed and upgraded on every declared supported OS, securely enroll and communicate with the real Euryphos Server, collect trustworthy inventory with freshness/error metadata, receive authorized typed jobs, survive offline/restart conditions, execute supported operations under least privilege, verify and report outcomes, protect credentials/privacy, and recover safely from update or execution failure. Each platform must pass recorded install, service, inventory, communication, update, rollback and security tests before being marked supported.
