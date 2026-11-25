@@ -68,17 +68,18 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          VERSION: ${GITHUB_REF_NAME#v}
         run: |
-          mkdir -p dist/package
-          output="dist/package/euryphos-agent"
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/package/bin dist/package/deploy dist/package/scripts
+          output="dist/package/bin/euryphos-agent"
           if [[ "$GOOS" == "windows" ]]; then
             output="${output}.exe"
           fi
           go build -trimpath -ldflags "-s -w -X main.agentVersion=${VERSION}" -o "$output" ./cmd/euryphos-agent
           cp README.md LICENSE dist/package/
           if [[ "$GOOS" == "linux" ]]; then
-            cp deploy/euryphos-agent.service scripts/install.sh dist/package/
+            cp deploy/euryphos-agent.service dist/package/deploy/
+            cp scripts/install.sh dist/package/scripts/
             tar -czf "dist/euryphos-agent-${VERSION}-${GOOS}-${GOARCH}.tar.gz" -C dist/package .
           else
             (cd dist/package && zip -q -r "../euryphos-agent-${VERSION}-${GOOS}-${GOARCH}.zip" .)
@@ -87,7 +88,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: agent-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/euryphos-agent-${{ matrix.extension }}
+          path: dist/euryphos-agent-*
           if-no-files-found: error
           retention-days: 7
 
