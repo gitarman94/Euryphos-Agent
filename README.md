@@ -23,11 +23,11 @@ The current Go agent provides an initial foundation for:
 - Reading server URL and enrollment credentials from environment variables or a JSON configuration file.
 - Requesting enrollment and persisting the issued device ID and token in a restricted config file.
 - Sending heartbeats after administrator approval.
-- Collecting basic hostname, OS/runtime information, and installed software inventory using basic DPKG, RPM, or Windows uninstall-registry queries.
+- Collecting hostname, OS family/version, architecture, timezone, Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery details where exposed, network interfaces/local IPs/MACs, DNS/default gateway, and installed software through DPKG, RPM, pacman, or the Windows uninstall registry.
 - Uploading categorized inventory to the Euryphos API.
 - Polling for an available job and reporting a result.
 
-Most job executors are **not implemented**. `inventory.refresh` is currently acknowledged as a basic success response; patch, software, configuration, service, reboot/shutdown, and self-update jobs are reported as unsupported. Inventory is incomplete and no distribution is currently certified.
+Most job executors are **not implemented**. `inventory.refresh` is currently acknowledged as a basic success response; patch, software, configuration, service, reboot/shutdown, and self-update jobs are reported as unsupported. Inventory remains incomplete, the new hardware/network provider slice is Linux-specific, and no distribution is currently certified.
 
 ## Requirements
 
