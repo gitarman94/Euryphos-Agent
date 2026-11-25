@@ -8,7 +8,7 @@
 - Reads server URL and enrollment token from environment variables or a JSON configuration file.
 - Performs enrollment through `POST /api/v1/enrollment` and stores the returned device ID and device bearer token.
 - Sends heartbeat and categorized inventory requests after device approval.
-- Collects basic hostname, runtime OS/architecture, Linux `/etc/os-release` PRETTY_NAME, basic DPKG/RPM installed software, and Windows uninstall-registry software metadata.
+- Collects Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery data where exposed, network interfaces/local IPs/MACs, DNS/default gateway, timezone, FQDN when available, and DPKG/RPM/pacman software; Windows retains basic OS and uninstall-registry software collection.
 - Polls for a queued job and reports job results.
 - Uses only Go standard library packages.
 
