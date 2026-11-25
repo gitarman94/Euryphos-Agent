@@ -2,7 +2,10 @@
 
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestParseMemInfo(t *testing.T) {
 	got := parseMemInfo("MemTotal:       16384000 kB\nMemAvailable:    8192000 kB\n")
@@ -28,6 +31,28 @@ func TestCollectLinuxDirectoryFacts(t *testing.T) {
 	got := collectLinuxDirectoryFacts()
 	if got == nil {
 		t.Fatal("directory facts must return a map even when the host is not domain joined")
+	}
+}
+
+func TestParseSystemdDHCPLeaseEstimatesExpiryFromFileTime(t *testing.T) {
+	acquired := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+	got := parseSystemdDHCPLease(7, "enp2s0", "ADDRESS=192.168.1.20\nSERVER_ADDRESS=192.168.1.1\nLIFETIME=86400\n", acquired)
+	if got == nil {
+		t.Fatal("expected DHCP lease data")
+	}
+	if got["dhcp_enabled"] != true || got["dhcp_server"] != "192.168.1.1" ||
+		got["interface_index"] != 7 || got["name"] != "enp2s0" {
+		t.Fatalf("unexpected DHCP lease fields: %#v", got)
+	}
+	if got["dhcp_lease_expires"] != "2026-11-26T10:00:00Z" || got["dhcp_lease_expiry_estimated"] != true {
+		t.Fatalf("lease expiry estimate was not marked correctly: %#v", got)
+	}
+}
+
+func TestParseSystemdDHCPLeaseDoesNotInventServer(t *testing.T) {
+	got := parseSystemdDHCPLease(2, "eth0", "ADDRESS=192.168.1.20\nLIFETIME=3600\n", time.Now().UTC())
+	if got != nil {
+		t.Fatalf("lease without a server identifier should be ignored: %#v", got)
 	}
 }
 
