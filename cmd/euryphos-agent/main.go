@@ -155,18 +155,100 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 func (c *Client) execute(ctx context.Context, id, action string, payload map[string]any) error {
 	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
 	state := "failed"
+	failureCode := "executor_not_implemented"
 	switch action {
 	case "inventory.refresh":
 		result = map[string]any{"message": "Inventory refreshed"}
 		state = "succeeded"
-	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "service.control", "device.reboot", "device.shutdown", "agent.update":
+	case "service.control":
+		controlResult, err := controlService(ctx, payload)
+		if err != nil {
+			result = map[string]any{"message": err.Error()}
+			failureCode = "service_control_failed"
+		} else {
+			result = controlResult
+			state = "succeeded"
+		}
+	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "device.reboot", "device.shutdown", "agent.update":
 		result["error"] = "executor_not_implemented"
 	}
 	body := map[string]any{"status": state, "result": result}
 	if state == "failed" {
-		body["error"] = "executor_not_implemented"
+		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
+}
+
+func validateServiceControl(serviceName, operation string) error {
+	if len(serviceName) < 1 || len(serviceName) > 256 {
+		return errors.New("service_name must contain 1 to 256 characters")
+	}
+	for _, char := range serviceName {
+		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
+			char >= '0' && char <= '9' || strings.ContainsRune("._@:-", char)) {
+			return errors.New("service_name contains unsupported characters")
+		}
+	}
+	switch operation {
+	case "start", "stop", "restart", "enable", "disable":
+		return nil
+	default:
+		return errors.New("unsupported service operation")
+	}
+}
+
+func controlService(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	serviceName := strings.TrimSpace(fmt.Sprint(payload["service_name"]))
+	operation := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
+	if err := validateServiceControl(serviceName, operation); err != nil {
+		return nil, err
+	}
+	commandContext, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+
+	var command *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		if _, err := exec.LookPath("systemctl"); err != nil {
+			return nil, errors.New("systemctl is unavailable on this endpoint")
+		}
+		command = exec.CommandContext(commandContext, "systemctl", operation, serviceName)
+	case "windows":
+		scriptName := strings.ReplaceAll(serviceName, "'", "''")
+		script := "$ErrorActionPreference='Stop'; $serviceName='" + scriptName + "'; " 
+		switch operation {
+		case "start":
+			script += "Start-Service -Name $serviceName -ErrorAction Stop"
+		case "stop":
+			script += "Stop-Service -Name $serviceName -ErrorAction Stop"
+		case "restart":
+			script += "Restart-Service -Name $serviceName -ErrorAction Stop"
+		case "enable":
+			script += "Set-Service -Name $serviceName -StartupType Automatic -ErrorAction Stop"
+		case "disable":
+			script += "Set-Service -Name $serviceName -StartupType Disabled -ErrorAction Stop"
+		}
+		command = exec.CommandContext(commandContext, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	default:
+		return nil, errors.New("service control is unsupported on this platform")
+	}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(output))
+		if detail != "" && len(detail) > 512 {
+			detail = detail[:512]
+		}
+		if detail != "" {
+			return nil, fmt.Errorf("service %s %s failed: %s", serviceName, operation, detail)
+		}
+		return nil, fmt.Errorf("service %s %s failed: %w", serviceName, operation, err)
+	}
+	return map[string]any{
+		"service_name": serviceName,
+		"operation": operation,
+		"platform": runtime.GOOS,
+		"status": "succeeded",
+	}, nil
 }
 func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
 	var data []byte
