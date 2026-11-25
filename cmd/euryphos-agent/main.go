@@ -22,6 +22,7 @@ type Config struct {
 	DeviceToken     string `json:"device_token"`
 	EnrollmentToken string `json:"enrollment_token,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
+	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
 	Privacy         PrivacyConfig `json:"privacy"`
 }
 
@@ -31,15 +32,16 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
-	cfg  Config
+	cfg Config
 	http *http.Client
+	lastInventoryAt time.Time
 }
 
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enroll := flag.Bool("enroll", false, "enroll this endpoint")
 	flag.Parse()
-	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"), IntervalSeconds: 30}
+	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"), IntervalSeconds: 30, InventoryIntervalSeconds: 900}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
@@ -55,6 +57,9 @@ func main() {
 	}
 	if cfg.IntervalSeconds < 5 {
 		cfg.IntervalSeconds = 30
+	}
+	if cfg.InventoryIntervalSeconds < 60 {
+		cfg.InventoryIntervalSeconds = 900
 	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
@@ -90,30 +95,57 @@ func (c *Client) enroll(path string) error {
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
-	sys := systemInfo()
-	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", sys, nil, c.cfg.DeviceToken); err != nil {
+	heartbeat := systemInfo()
+	heartbeatPayload := map[string]any{"hostname": heartbeat["hostname"], "os_family": heartbeat["os_family"], "os_version": heartbeat["os_version"]}
+	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeatPayload, nil, c.cfg.DeviceToken); err != nil {
 		return err
-	}
-	for _, item := range []struct {
-		name string
-		data any
-	}{{"system", sys}, {"network", networkInventory()}, {"software", softwareInventory()}} {
-		if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/inventory", map[string]any{"category": item.name, "payload": item.data, "observed_at": time.Now().UTC()}, nil, c.cfg.DeviceToken); err != nil {
-			return err
-		}
 	}
 	var next struct {
 		Job *struct {
-			ID      string         `json:"id"`
-			Action  string         `json:"action"`
+			ID string `json:"id"`
+			Action string `json:"action"`
 			Payload map[string]any `json:"payload"`
 		} `json:"job"`
 	}
 	if err := c.request(ctx, "GET", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/next", nil, &next, c.cfg.DeviceToken); err != nil {
 		return err
 	}
+	if next.Job != nil && next.Job.Action == "inventory.refresh" {
+		if err := c.uploadInventory(ctx); err != nil {
+			return err
+		}
+		c.lastInventoryAt = time.Now()
+		return c.execute(ctx, next.Job.ID, next.Job.Action, next.Job.Payload)
+	}
+	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
+	if c.lastInventoryAt.IsZero() || time.Since(c.lastInventoryAt) >= interval {
+		if err := c.uploadInventory(ctx); err != nil {
+			return err
+		}
+		c.lastInventoryAt = time.Now()
+	}
 	if next.Job != nil {
 		return c.execute(ctx, next.Job.ID, next.Job.Action, next.Job.Payload)
+	}
+	return nil
+}
+
+func (c *Client) uploadInventory(ctx context.Context) error {
+	system := systemInfo()
+	items := []struct {
+		name string
+		data any
+	}{
+		{"system", system},
+		{"network", networkInventory()},
+		{"software", softwareInventory()},
+	}
+	for _, item := range items {
+		if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/inventory", map[string]any{
+			"category": item.name, "payload": item.data, "observed_at": time.Now().UTC(),
+		}, nil, c.cfg.DeviceToken); err != nil {
+			return err
+		}
 	}
 	return nil
 }
