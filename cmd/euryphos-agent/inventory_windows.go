@@ -11,7 +11,21 @@ import (
 func collectServicesInventory() map[string]any {
 	script := `
 $ErrorActionPreference = 'Stop'
-$services = @(Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,StartName,PathName,ProcessId,ServiceType,Description)
+$services = @(Get-CimInstance Win32_Service | ForEach-Object {
+  [ordered]@{
+    key = [string]$_.Name
+    name = [string]$_.Name
+    display_name = [string]$_.DisplayName
+    manager = 'windows-service-control'
+    active_state = [string]$_.State
+    start_type = [string]$_.StartMode
+    account_name = [string]$_.StartName
+    executable_path = [string]$_.PathName
+    process_id = [int]$_.ProcessId
+    description = [string]$_.Description
+    status = [string]$_.State
+  }
+})
 $out = [ordered]@{
   schema_version = 1
   collection_status = 'collected'
