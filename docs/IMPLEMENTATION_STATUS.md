@@ -61,7 +61,7 @@ Privacy: `privacy.gps_collection_enabled` is present in local configuration and 
 
 Platform scope: the DMI, procfs, sysfs, root filesystem, battery, and systemd-networkd lease-file providers are Linux-only. Windows uses native CIM/PowerShell for system identity, directory membership, DNS, and DHCP facts. macOS remains future work.
 
-Tests cover network/storage/services schemas, disabled-by-default GPS configuration, Linux memory and CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, Linux storage field/path parsing, systemd service parsing (including stopped/disabled units), and inventory-refresh upload ordering for all five categories. They pass in the current GitHub Actions run.
+Tests cover network/storage/services schemas, disabled-by-default GPS configuration, Linux memory and CPU parsing, systemd-networkd lease parsing/estimated expiry semantics, Linux storage field/path parsing, systemd service parsing (including stopped/disabled units), inventory-refresh upload ordering for all five categories, and typed service-control validation/result reporting. The previously successful workflow run listed below predates the service-control implementation. The subsequent run 45614617941 failed because the new validator accepted the reserved name `systemctl`; that check was added in commit `305ad77ccf12ff9c7ce8e8aadbd3a155befbba58`. The GitHub connector did not expose a follow-up run for the corrected HEAD, so current agent CI status remains unverified.
 
 
 ## Automated validation
