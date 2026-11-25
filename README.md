@@ -23,11 +23,11 @@ The current Go agent provides an initial foundation for:
 - Reading server URL and enrollment credentials from environment variables or a JSON configuration file.
 - Requesting enrollment and persisting the issued device ID and token in a restricted config file.
 - Sending heartbeats after administrator approval.
-- Collecting hostname, OS family/version, architecture, timezone, Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem capacity, battery details where exposed, network interfaces/local IPs/MACs, DNS/default gateway, and installed software through DPKG, RPM, pacman, or the Windows uninstall registry.
+- Collecting Linux DMI identity, CPU/RAM, uptime/last boot, root filesystem, battery data, interfaces/IP/MAC/DNS/gateway, OS distribution/kernel, and SSSD/realmd directory domain/OU data where configured; Windows CIM provides hardware/BIOS/CPU/memory/root-volume/OS build and AD domain/OU data where available. Software inventory is collected from DPKG, RPM, pacman, and the Windows uninstall registry.
 - Uploading categorized inventory to the Euryphos API.
 - Polling for an available job and reporting a result.
 
-Most job executors are **not implemented**. `inventory.refresh` now triggers a full inventory upload before the agent reports success; patch, software, configuration, service, reboot/shutdown, and self-update jobs remain unsupported. Inventory remains incomplete, the new hardware/network provider slice is Linux-specific, and no distribution is currently certified.
+Most job executors are **not implemented**. `inventory.refresh` now triggers a full inventory upload before the agent reports success; patch, software, configuration, service, reboot/shutdown, and self-update jobs remain unsupported. Inventory remains incomplete and no distribution is currently certified. Linux directory discovery uses SSSD/realmd configuration; Windows uses native CIM/PowerShell and directory APIs. These providers are initial collectors, not full platform certification.
 
 ## Requirements
 
@@ -134,3 +134,8 @@ Client installers are intended to live in this repository, but the current archi
 Euryphos-Agent is source-available under the **Euryphos Personal Use License (EPUL) 1.0** for material the applicable rights holder is authorized to license. Individuals may use and modify it free of charge for their own personal devices, home labs, hobbies, and self-directed learning. Use by or on behalf of a company, corporation, or other business—including managing its endpoints—requires a separate written commercial license. Other institutional situations are addressed in [`LICENSE`](LICENSE).
 
 This is **not an OSI-approved open-source license**. Read [`LICENSE`](LICENSE) and [`COMMERCIAL-LICENSING.md`](COMMERCIAL-LICENSING.md). The historical `CommandPilot-Agent` project previously indicated GPL-3.0. Any code covered by a prior GPL-3.0 grant remains subject to that license; this policy does not revoke or narrow those rights. File-level provenance must be audited before treating the entire agent source tree as subject only to EPUL.
+
+
+## Directory and device identity facts
+
+The current server stores the common directory contract in typed fields: `directory_type`, `directory_domain`, `organizational_unit`, and `directory_site`. The Linux provider reports AD/LDAP context from SSSD and realmd where configured. The Windows provider uses native computer/OS/BIOS/CPU CIM data and attempts computer-object OU discovery when the endpoint is AD joined and the directory API is available. These values are included in the system inventory payload and can drive dynamic machine groups. The collection remains best-effort and must be validated on each supported domain configuration before compatibility is claimed.
