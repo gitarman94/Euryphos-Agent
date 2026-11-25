@@ -311,30 +311,46 @@ All entries are roadmap targets, not certified support. A Go cross-build alone i
 
 | Family | Candidate platforms | Native provider direction | Current state |
 |---|---|---|---|
-| Arch | Arch Linux, CachyOS; later EndeavourOS/Manjaro | pacman, distro/repo-aware behavior | Initial pacman inventory only; no updater/installer certification |
-| Debian | Debian 13/stable | dpkg/apt | Initial DPKG inventory; no updater/installer certification |
-| Ubuntu | Current and previous supported LTS | dpkg/apt | Initial DPKG inventory; no updater/installer certification |
-| Mint | Ubuntu-based Mint and LMDE (separate validation) | dpkg/apt; identify LMDE as Debian family | Initial DPKG inventory only |
-| Fedora | Fedora Workstation/Server | RPM + dnf/dnf5 | Initial RPM inventory only |
-| Fedora derivative | Nobara | RPM + dnf/dnf5, derivative-specific behavior | Initial RPM inventory only |
-| Atomic | Bazzite, later Silverblue/Kinoite | rpm-ostree/image model, reboot and rollback | Not implemented |
-| Windows | Workstations and Server (supported version floor TBD) | CIM/WMI, registry, Windows Update, native service, signed installer | Initial inventory and service executor; no supported installer/updater |
+| Arch | Arch Linux, CachyOS; later EndeavourOS/Manjaro | pacman, distro/repo-aware behavior | Initial pacman inventory; initial generic source-build installer path, not runtime-tested |
+| Debian | Debian 13/stable | dpkg/apt | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
+| Ubuntu | Current and previous supported LTS | dpkg/apt | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
+| Mint | Ubuntu-based Mint and LMDE (separate validation) | dpkg/apt; identify LMDE as Debian family | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
+| Fedora | Fedora Workstation/Server | RPM + dnf/dnf5 | Initial RPM inventory; initial generic source-build installer path, not runtime-tested |
+| Fedora derivative | Nobara | RPM + dnf/dnf5, derivative-specific behavior | Initial RPM inventory; initial generic source-build installer path, not runtime-tested |
+| Atomic | Bazzite, later Silverblue/Kinoite | rpm-ostree/image model, reboot and rollback | Generic installer can use a local prebuilt binary when Go/jq requirements are met; no image-specific integration or runtime test |
+| Windows | Workstations and Server (supported version floor TBD) | CIM/WMI, registry, Windows Update, native service, signed installer | Initial inventory and service executor; no Windows installer/updater |
 | macOS later | Intel and Apple Silicon | launchd, Keychain, Apple inventory/update APIs, signed/notarized PKG | Cross-compilation was previously tested; no native provider or support |
 
 ### Certification gates for each OS/release/architecture
 
 Prove install, silent install, re-install, service lifecycle, boot/reboot persistence, upgrade, repair, uninstall, rollback, permissions, enrollment, approval, TLS/CA/proxy, heartbeat, inventory, job delivery/result, disconnect/reconnect, update behavior, failure/recovery, signatures, resource usage, and clean VM acceptance. Do not infer derivative support from shared package manager.
 
-## 11. Installers and releases still required
+## 11. Installers and releases
 
-### Linux
+### Linux — initial implementation exists; runtime qualification remains open
 
-- Signed and reproducible/versioned binaries with SHA-256 manifest and cryptographic signatures.
-- Debian/Ubuntu/Mint/LMDE installer and systemd unit; dedicated restricted service user.
-- Arch/CachyOS pacman branch and explicit testing.
-- Fedora/Nobara dnf/dnf5/RPM branch.
-- Bazzite/rpm-ostree image-aware approach; do not modify immutable hosts using ordinary Fedora assumptions.
-- Idempotent install, upgrade, repair, uninstall, credential/config preservation, and rollback.
+The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`. The installer supports a source checkout (builds locally with Go 1.23+) or a packaged Linux binary at `bin/euryphos-agent` (also configurable through `EURYPHOS_AGENT_BINARY`). It requires systemd and jq.
+
+- Debian/Ubuntu/Mint/LMDE use apt to install Go/jq as needed.
+- Arch/CachyOS-family use pacman to install Go/jq as needed. The installer does not force a partial system upgrade; update the rolling system normally before installing.
+- Fedora/Nobara-family use dnf to install Go/jq as needed.
+- Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
+- First install prompts for a server URL and hidden enrollment token; HTTP requires an explicit warning confirmation and is only appropriate for isolated-LAN testing. The agent config is written root-only.
+- The service currently runs as root. This is not the final least-privilege design.
+- A pending device is created at enrollment and still requires server administrator approval.
+- `upgrade` preserves the config/device credential and the prior service active/enabled state. It installs into a new version directory and restores the old symlink if the new service cannot start. `repair` ensures the service is enabled/running. `uninstall` keeps the config; `uninstall --purge` deletes it after an exact typed confirmation.
+
+### Releases
+
+A tag-triggered `.github/workflows/release.yml` now validates and packages Linux amd64/arm64 and Windows amd64 archives, and publishes SHA-256 checksums. The repository is still private and no versioned tag/release has been published. The archives are not cryptographically signed, and the release workflow has not yet been exercised by a real tag.
+
+### Still required
+
+- Run the installer on disposable Debian 13/Ubuntu, Arch/CachyOS, and Fedora/Nobara VMs and verify service startup, enrollment, permissions, data collection, upgrade, rollback, repair, uninstall, and reboot.
+- Design a least-privilege execution model instead of leaving the long-running agent as root.
+- Add image-aware Bazzite behavior and validate it on an Atomic host.
+- Signed/reproducible artifacts, provenance/SBOM, version compatibility policy, and release rollback.
+- Windows MSI/service installer, ACL/DPAPI credential protection, repair/upgrade/uninstall/rollback and runtime tests.
 
 ### Windows
 
@@ -405,8 +421,8 @@ This current run includes the claim-resolution handshake and regression tests fo
 
 - No full real server + agent executable end-to-end test.
 - No real Linux or Windows service start/stop/enable/disable operation.
-- No production agent install/service lifecycle on any distro or Windows version.
-- No signed release, installer, self-update, rollback, custom CA or proxy test.
+- No real endpoint has yet been installed/enrolled using the new Linux installer; installer behavior, systemd lifecycle, rollback and credential preservation are not runtime-tested.
+- No Windows installer/service integration, signed release, self-update, custom CA or proxy test.
 - No actual macOS provider/runtime support. Cross-build does not certify it.
 - No fleet-scale load or performance evidence.
 - No patch scan or patch install on any platform.
@@ -496,8 +512,8 @@ Prioritize high-value fleet searches and reliable data:
 
 ### P7 — Installers and operational release
 
-- Linux distro-specific installers/service lifecycle for every declared target.
-- Signed Windows MSI/service installer, ACLs/DPAPI and rollback.
+- Runtime-qualify the new generic Linux installer and add any distro-specific corrections for each declared target.
+- Add a signed Windows MSI/service installer, ACLs/DPAPI and rollback.
 - macOS launchd/Keychain/PKG only in the later phase.
 - server/agent version compatibility and immutable release artifacts.
 - upgrade/repair/uninstall/rollback testing in disposable VMs.
@@ -522,10 +538,11 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. Run this private agent on one disposable Linux endpoint against the operator's Debian 13 test server: enroll, approve in the console, verify heartbeat and all five inventory uploads, confirm normalized inventory and timestamps in the server, then exercise `inventory.refresh` and one safe service-control action.
-2. Repeat the same end-to-end workflow on a disposable Windows VM and record exact OS edition/version, permissions, logs, and commit evidence. Fix runtime failures before declaring support.
-3. Add the separate performance-sampling pipeline only after the initial inventory vertical slice is proven. Coordinate sample schema, API, SQLite storage, and the Performance UI with the server project handoff.
-4. Continue job restart/network-loss/reconciliation tests and add bounded retry/backoff/jitter only after per-action idempotency is proven; keep patch/software execution disabled until then.
+1. On a disposable Debian 13 or Ubuntu Linux endpoint, clone this private repository with the authorized GitHub account and run `sudo ./scripts/install.sh install`. Point it at the operator's test server, confirm enrollment creates a pending device, approve it in the server console, and verify heartbeat plus all five inventory uploads and timestamps.
+2. Verify normalized device detail on the server, then run `inventory.refresh` and one safe service-control operation. Record endpoint OS/version, server and agent commits, journal logs, inventory category/status, and audit evidence.
+3. Test Linux agent restart, service boot/reboot persistence, upgrade with unchanged device ID/token, failed-upgrade rollback, repair, preserving uninstall, and purge only on a disposable VM.
+4. Repeat the server-agent vertical slice on a disposable Windows VM. The Windows installer/service lifecycle is not implemented; use a controlled development launch only and do not claim Windows support from cross-compilation.
+5. Fix runtime failures demonstrated by those tests. Then add the performance-sampling pipeline and coordinate its sample/API/retention design with the server project. Keep patch/software execution disabled until the real Linux/Windows job lifecycle is verified.
 ---
 
 ## 16. Product completion definition
