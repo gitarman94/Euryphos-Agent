@@ -209,6 +209,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	categories := []string{}
 	reportedStatus := ""
 	reportedBeforeUpload := false
+	configPath := filepath.Join(t.TempDir(), "agent.json")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer device-test-token" {
@@ -276,7 +277,6 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	}))
 	defer server.Close()
 
-	configPath := filepath.Join(t.TempDir(), "agent.json")
 	client := &Client{
 		cfg: Config{
 			ServerURL: server.URL,
