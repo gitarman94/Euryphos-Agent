@@ -560,6 +560,8 @@ The agent is releasable only when it can be safely installed and upgraded on eve
 
 ## 14. Local protected state, telemetry rollups and persistent connection scope
 
+The agent connects only to the configured logical Euryphos connection service and does not connect directly to the database. Endpoint configuration must not contain a database address or database credentials. The customer may colocate Master, NATS and the database on one host or separate them across several hosts without changing the agent's data contract; only the logical NATS connection endpoint and its trust/identity configuration are visible to the endpoint.
+
 ### Configuration file
 
 Keep client operating settings in the local JSON file; do not introduce a local settings database. The configuration directory and file must be root/Administrator-only. The config should include the API/connector address, trust anchors or pinned server CA/certificate identity, reconnect minimum/maximum intervals and backoff policy, local data-retention days, data directory, sample cadence/rollup settings, agent service options and local privacy controls. Device identity/credential material must remain protected and must never be logged. Server policy cannot weaken local privacy/security restrictions.
