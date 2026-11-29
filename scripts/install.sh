@@ -230,6 +230,8 @@ configure_first_enrollment() {
 
   ENROLLMENT_USERNAME="$enrollment_username"
   ENROLLMENT_PASSWORD="$enrollment_password"
+  # Drop any exported input credentials from the installer environment immediately.
+  unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
