@@ -29,6 +29,8 @@ Local file encryption protects data from ordinary unprivileged users and offline
 
 For low-latency control, the agent will maintain a persistent outbound NATS connection to the Euryphos connection service, using TLS or secure WebSocket (WSS) on TCP 443 according to customer network requirements. NATS Server holds the device subscription and routes messages from the Euryphos master. The same connection carries commands, acknowledgements, results and policy notifications. NATS can start on the master host and later scale into a cluster; a custom socket-gateway tier is not required initially. The old heartbeat-and-poll loop becomes reconnect synchronization and a fallback, not the primary command path. Durable jobs and policies remain stored by Euryphos so missed broker notifications are recovered after reconnect. The 300,000-endpoint target requires representative load and failover tests.
 
+The agent connects to the configured logical Euryphos connection service. It does not connect directly to the database and does not need to know whether the customer runs Master, NATS and the database on one machine or on separate infrastructure.
+
 ## Current implementation
 
 The current Go agent provides:
