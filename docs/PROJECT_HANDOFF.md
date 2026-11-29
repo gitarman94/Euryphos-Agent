@@ -99,7 +99,7 @@ The current lifecycle is:
 4. Otherwise, upload scheduled full inventory when the configured inventory interval elapsed.
 5. Execute the received typed job and report its result.
 
-The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). Apart from the initial-enrollment retry loop, it does not yet implement general request retry/backoff/jitter, custom CA/proxy configuration, persistent push connection, protocol version negotiation, device certificate identity, or request replay protection. The pending-job journal is persisted in the existing config file.
+The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). Enrollment is a one-shot installer operation and fails fast if the server is unreachable; it does not retain a password for unattended retries. The runtime client does not yet implement general request retry/backoff/jitter, custom CA/proxy configuration, a persistent push connection, protocol version negotiation, device certificate identity, or request replay protection. The pending-job journal is persisted in the existing config file.
 
 ## 5. Current implemented inventory
 
