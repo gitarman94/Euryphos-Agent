@@ -9,7 +9,36 @@ INSTALL_ROOT="/opt/euryphos-agent"
 VERSIONS_DIR="${INSTALL_ROOT}/versions"
 CURRENT_LINK="${INSTALL_ROOT}/current"
 UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}"
-REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# A raw GitHub invocation is supported: bootstrap a temporary source checkout
+# when this script was piped to Bash or downloaded on its own. Release bundles
+# already contain bin/euryphos-agent and deploy/, so they do not need this path.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
+if [[ ! -f "${REPO_ROOT}/go.mod" && ! -x "${REPO_ROOT}/bin/euryphos-agent" && -z "${EURYPHOS_AGENT_BINARY:-}" ]]; then
+  command -v curl >/dev/null 2>&1 || {
+    printf '[Euryphos-Agent] curl is required for a command-line install. On Debian/Ubuntu, run: apt-get update && apt-get install -y ca-certificates curl\n' >&2
+    exit 1
+  }
+  command -v tar >/dev/null 2>&1 || {
+    printf '[Euryphos-Agent] tar is required to unpack the source archive.\n' >&2
+    exit 1
+  }
+  bootstrap_dir="$(mktemp -d)"
+  trap 'rm -rf "${bootstrap_dir}"' EXIT
+  printf '[Euryphos-Agent] Downloading the public source archive (no Git required)...\n'
+  curl -fsSL --retry 3 --retry-delay 2 \
+    https://codeload.github.com/gitarman94/Euryphos-Agent/tar.gz/refs/heads/main \
+    -o "${bootstrap_dir}/source.tar.gz"
+  mkdir "${bootstrap_dir}/source"
+  tar --no-same-owner --no-same-permissions -xzf "${bootstrap_dir}/source.tar.gz" \
+    --strip-components=1 -C "${bootstrap_dir}/source"
+  [[ -f "${bootstrap_dir}/source/go.mod" && -f "${bootstrap_dir}/source/deploy/euryphos-agent.service" ]] || {
+    printf '[Euryphos-Agent] Downloaded source archive is incomplete.\n' >&2
+    exit 1
+  }
+  bash "${bootstrap_dir}/source/scripts/install.sh" "$@"
+  exit $?
+fi
 PREBUILT_BINARY=""
 
 ui() { printf '\n== %s ==\n' "$1"; }
