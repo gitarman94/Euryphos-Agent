@@ -64,30 +64,6 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
-func nextEnrollmentRetryDelay(current time.Duration) time.Duration {
-	const maximum = 5 * time.Minute
-	if current <= 0 {
-		return 5 * time.Second
-	}
-	if current >= maximum/2 {
-		return maximum
-	}
-	return current * 2
-}
-
-func (c *Client) enrollUntilSuccess(path string) {
-	delay := 5 * time.Second
-	for {
-		if err := c.enroll(path); err == nil {
-			return
-		} else {
-			fmt.Fprintf(os.Stderr, "Euryphos agent: initial enrollment failed: %v; retrying in %s\n", err, delay)
-		}
-		time.Sleep(delay)
-		delay = nextEnrollmentRetryDelay(delay)
-	}
-}
-
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
 	if value < 60 || value > 24*60*60 {
