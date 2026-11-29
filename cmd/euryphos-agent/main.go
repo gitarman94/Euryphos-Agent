@@ -41,7 +41,6 @@ type Config struct {
 	ServerURL       string `json:"server_url"`
 	DeviceID        string `json:"device_id"`
 	DeviceToken     string `json:"device_token"`
-	EnrollmentToken string `json:"enrollment_token,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
 	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
 	JobTimeoutSeconds int `json:"job_timeout_seconds"`
@@ -99,9 +98,9 @@ func normalizeJobTimeoutSeconds(value int) int {
 
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
-	enroll := flag.Bool("enroll", false, "enroll this endpoint")
+	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
 	flag.Parse()
-	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), EnrollmentToken: os.Getenv("EURYPHOS_ENROLLMENT_TOKEN"),
+	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
@@ -118,11 +117,17 @@ func main() {
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
 	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
-	if *enroll || cfg.DeviceID == "" {
-		// Keep the service alive through temporary network/server outages during
-		// first enrollment. systemd can then manage one stable agent process
-		// instead of exhausting its restart limit before the server is reachable.
-		c.enrollUntilSuccess(*configPath)
+	if *enrollOnce {
+		if cfg.DeviceID != "" {
+			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
+		}
+		if err := c.enroll(*configPath); err != nil {
+			fatal("Initial enrollment failed: " + err.Error())
+		}
+		return
+	}
+	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
+		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
 	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
@@ -136,21 +141,25 @@ func main() {
 	}
 }
 func (c *Client) enroll(path string) error {
-	if c.cfg.EnrollmentToken == "" {
-		return errors.New("enrollment token is required")
+	username := strings.TrimSpace(os.Getenv("EURYPHOS_ENROLLMENT_USERNAME"))
+	password := os.Getenv("EURYPHOS_ENROLLMENT_PASSWORD")
+	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_PASSWORD")
+	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_USERNAME")
+	if username == "" || password == "" {
+		return errors.New("enrollment username and password must be provided temporarily by the installer")
 	}
 	sys := systemInfo()
-	body := map[string]any{"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
+	body := map[string]any{"username": username, "password": password,
+		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
 	var out struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
 	}
-	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, c.cfg.EnrollmentToken); err != nil {
+	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, ""); err != nil {
 		return err
 	}
 	c.cfg.DeviceID = out.DeviceID
 	c.cfg.DeviceToken = out.DeviceToken
-	c.cfg.EnrollmentToken = ""
 	if err := saveConfig(path, c.cfg); err != nil {
 		return err
 	}
@@ -588,7 +597,9 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
