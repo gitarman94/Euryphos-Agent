@@ -329,12 +329,13 @@ Prove install, silent install, re-install, service lifecycle, boot/reboot persis
 
 ### Linux — initial implementation exists; runtime qualification remains open
 
-The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`. The installer supports a source checkout (builds locally with Go 1.23+) or a packaged Linux binary at `bin/euryphos-agent` (also configurable through `EURYPHOS_AGENT_BINARY`). It requires systemd and jq.
+The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`. The installer supports a source checkout (builds locally with Go 1.23+), a packaged Linux binary at `bin/euryphos-agent` (also configurable through `EURYPHOS_AGENT_BINARY`), or direct execution from a raw GitHub URL. In the direct path it downloads and extracts a temporary source archive with curl/tar; Git is not required. It requires systemd, curl, tar, and jq.
 
 - Debian/Ubuntu/Mint/LMDE use apt to install Go/jq as needed.
 - Arch/CachyOS-family use pacman to install Go/jq as needed. The installer does not force a partial system upgrade; update the rolling system normally before installing.
 - Fedora/Nobara-family use dnf to install Go/jq as needed.
 - Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
+- Direct Debian/Ubuntu/Mint install command (run as root; no `sudo` or Git required): `apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install`. The bootstrap downloads the public `main` source archive and re-enters the full installer. Other supported Linux families must install curl/CA certificates with their package manager first.
 - First install prompts for a server URL and hidden enrollment token; HTTP requires an explicit warning confirmation and is only appropriate for isolated-LAN testing. The agent config is written root-only.
 - The service currently runs as root. This is not the final least-privilege design.
 - A pending device is created at enrollment and still requires server administrator approval.
@@ -342,7 +343,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 
 ### Releases
 
-A tag-triggered `.github/workflows/release.yml` now validates and packages Linux amd64/arm64 and Windows amd64 archives, and publishes SHA-256 checksums. The repository is still private and no versioned tag/release has been published. The archives are not cryptographically signed, and the release workflow has not yet been exercised by a real tag.
+A tag-triggered `.github/workflows/release.yml` now validates and packages Linux amd64/arm64 and Windows amd64 archives, and publishes SHA-256 checksums. The repository is public; no versioned tag/release has been published yet. The archives are not cryptographically signed, and the release workflow has not yet been exercised by a real tag.
 
 ### Still required
 
