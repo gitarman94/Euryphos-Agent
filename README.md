@@ -54,13 +54,13 @@ A cross-build only proves that Go can produce a target binary. It does not estab
 
 The repository includes an initial source-build installer for systemd-based Linux endpoints. The installer supports Debian/Ubuntu/Mint-family hosts using apt, Arch-family hosts using pacman, and Fedora/Nobara-family hosts using dnf when Go 1.23+ and jq can be installed by those package managers. On Arch/CachyOS, update the rolling system normally before installing; the script does not force a partial `pacman -Sy` upgrade. It builds from the checked-out source, installs a versioned binary under `/opt/euryphos-agent`, and creates `euryphos-agent.service`.
 
-The agent repository is currently private, so clone it using an account that has access:
+The repository is public, so Linux endpoints do not need GitHub credentials or Git. On Debian/Ubuntu/Mint, log in as root (or prefix the package commands with `sudo` if you are not root), then run:
 
 ```bash
-git clone https://github.com/gitarman94/Euryphos-Agent.git
-cd Euryphos-Agent
-sudo ./scripts/install.sh install
+apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install
 ```
+
+The one-line installer bootstraps a temporary source archive directly from GitHub, then installs any remaining prerequisites (including Go 1.23+ and jq), builds the agent, and configures systemd. It does not require Git. On Fedora/Nobara or Arch/CachyOS, install `curl` and `ca-certificates` with the distribution package manager first, then run the same `curl | bash` command as root.
 
 The installer prompts for the Euryphos server base URL and enrollment token; token input is hidden. For the current isolated-LAN test server, the URL is `http://192.168.0.202:8080`. The installer requires an explicit `YES` confirmation for unencrypted HTTP. Use HTTPS for normal operation and never expose the HTTP listener to an untrusted network.
 
