@@ -554,3 +554,51 @@ When continuing after loss of chat history:
 ## 16. Product completion definition
 
 The agent is releasable only when it can be safely installed and upgraded on every declared supported OS, securely enroll and communicate with the real Euryphos Server, collect trustworthy inventory with freshness/error metadata, receive authorized typed jobs, survive offline/restart conditions, execute supported operations under least privilege, verify and report outcomes, protect credentials/privacy, and recover safely from update or execution failure. Each platform must pass recorded install, service, inventory, communication, update, rollback and security tests before being marked supported.
+
+
+---
+
+## 14. Local protected state, telemetry rollups and persistent connection scope
+
+### Configuration file
+
+Keep client operating settings in the local JSON file; do not introduce a local settings database. The configuration directory and file must be root/Administrator-only. The config should include the API/connector address, trust anchors or pinned server CA/certificate identity, reconnect minimum/maximum intervals and backoff policy, local data-retention days, data directory, sample cadence/rollup settings, agent service options and local privacy controls. Device identity/credential material must remain protected and must never be logged. Server policy cannot weaken local privacy/security restrictions.
+
+The current config contains `server_url`, device bearer credential, heartbeat/inventory intervals, job timeout, privacy settings and the pending-job journal. The pending-job payload is planned to move out of JSON config into the encrypted local store. Migration must copy and verify an existing pending job before clearing the old config field.
+
+### Encrypted flat-file store
+
+Do not add a separate database engine to the endpoint agent. Use bounded encrypted files/segments for offline policies and commands, pending work/results, boot records and performance history. Use atomic writes, versioned headers, authenticated encryption, unique per-segment data keys and integrity verification. Store keys separately from data and enforce restrictive OS ACLs. Linux's current root service and 0600/0700 controls are an interim arrangement; Windows requires an explicit protected DACL implementation.
+
+Each encrypted segment should have its data key wrapped twice: once to a local agent key for offline aggregation/read access, and once to a dedicated server public data-encryption certificate. The matching server private key stays exclusively on the server/managed key service. A certificate used for data-key wrapping is distinct from the TLS server certificate unless an explicit PKI profile supports both usages. Track key/certificate versions for rotation and rewrapping. Until enrollment/configuration provisions the trusted encryption certificate, server-readable envelope encryption is not complete.
+
+Encryption and ACLs protect against ordinary local users and offline media theft; no design can guarantee secrecy from a fully privileged local root/Administrator who can inspect a running service or extract process-accessible keys.
+
+### Telemetry model
+
+Collect bounded system-performance data (CPU, memory pressure/utilization, disk I/O, network rates, process/service facts where enabled) plus boot/shutdown and operational events. Roll up metrics through live/current, second, minute, hour, day and month tiers. Aggregates must preserve count/min/max/average/first/last, not just average. Use rates/deltas for monotonic counters. Boot and other discrete events remain event records. Samples and rollups have explicit local retention limits from config; stale segments are removed in bounded cleanup. The client uploads encrypted segments/aggregates in batches and resumes after interruption without duplicate application.
+
+### Offline policy and commands
+
+Policies delivered by the server are versioned, authenticated and signed. The client stores them in encrypted local files, validates signature/version/expiry, and applies only approved actions. Only explicitly designated offline-safe tasks may execute while disconnected; destructive or network-dependent actions must wait for live authorization or policy preconditions. Completed actions/results are journaled and uploaded later. Unrestricted shell execution remains prohibited by default.
+
+### Persistent outbound connections
+
+The future runtime keeps an outbound mutually authenticated TLS connection from each endpoint to a horizontally scaled connector tier. The agent validates server trust, presents a unique revocable device identity, receives command/policy notifications and returns acknowledgements/results. It must reconnect with bounded exponential backoff and jitter, resume subscriptions/state, and fall back to durable polling when the persistent channel is unavailable. No inbound agent listener is required. The connector tier and broker are server-side infrastructure; the endpoint should have one configured connector/service address and trust chain.
+
+The required scale target is up to 300,000 concurrent endpoint connections, but this is not a tested or guaranteed capacity today. Connector fan-out, per-connection memory, TLS handshakes, reconnect storms, load balancing and failover require measured load tests.
+
+### Service lifecycle and support
+
+Linux systemd service exists and currently runs as root. Reduce privileges where possible and isolate unavoidable privileged operations behind narrow validated mechanisms. Windows service install/update/recovery and secure ACL support are pending. macOS launchd service is future work. The agent must run continuously, start on boot, resume offline queues after restart and preserve local data across upgrades.
+
+## 15. Implementation status for new scope
+
+- Existing Linux systemd service: initial implementation.
+- Local settings JSON with restrictive Linux permissions: implemented; new retention/reconnect/trust settings still need to be added and normalized.
+- Encrypted local segment format and server-key wrapping: not implemented yet.
+- Migration of pending job journal out of config: not complete.
+- Telemetry providers, hierarchical rollups, upload protocol and local retention cleanup: not implemented.
+- Server data-encryption certificate provisioning, device mTLS identity issuance/rotation and revocation: not implemented.
+- Persistent connector protocol and broker integration: not implemented.
+- Windows service and macOS launchd: not implemented.
