@@ -584,9 +584,13 @@ Policies delivered by the server are versioned, authenticated and signed. The cl
 
 ### Persistent outbound connections
 
-The future runtime keeps an outbound mutually authenticated TLS connection from each endpoint to a horizontally scaled connector tier. The agent validates server trust, presents a unique revocable device identity, receives command/policy notifications and returns acknowledgements/results. It must reconnect with bounded exponential backoff and jitter, resume subscriptions/state, and fall back to durable polling when the persistent channel is unavailable. No inbound agent listener is required. The connector tier and broker are server-side infrastructure; the endpoint should have one configured connector/service address and trust chain.
+The primary live protocol is one outbound bidirectional gRPC stream per endpoint over HTTP/2/TLS on TCP 443 to one configured customer DNS name. The client does not listen for inbound connections. A layer-4 load balancer distributes new connections across connection-gateway instances; each established TCP/HTTP2 stream stays attached to its selected gateway and cannot be transparently moved to another gateway.
 
-The required scale target is up to 300,000 concurrent endpoint connections, but this is not a tested or guaranteed capacity today. Connector fan-out, per-connection memory, TLS handshakes, reconnect storms, load balancing and failover require measured load tests.
+The gateway authenticates the unique device mTLS identity, validates server trust on the client side, and sends/receives versioned messages on the open stream. Commands, policy updates, acknowledgements, result reports and telemetry uploads use this channel. Durable job/policy state remains server-side. If the stream or gateway fails, the client reconnects with bounded exponential backoff and jitter, reauthenticates, resumes synchronization and fetches outstanding durable work. Polling may remain as a compatibility/recovery fallback, not the primary low-latency delivery mechanism.
+
+Use conservative gRPC/HTTP2 keepalive and, where proxies terminate transport connections, application ping/pong to preserve network state and detect dead peers. These are liveness checks, not job polls. Do not make the server perform a database write for every keepalive. Idle timeout behavior in customer load balancers/proxies must be part of deployment requirements. The server data-encryption certificate remains distinct from TLS identities.
+
+Connection gateways are server-side services, distributed behind the load balancer. The current candidate internal broker is NATS (Apache-2.0), pending dependency and deployment review. The target is 300,000 concurrent endpoint connections distributed across multiple gateways/failure zones; this is not a tested capacity. Benchmark sustained connections, memory per connection, goroutine scheduling, TLS CPU, broker routing, send queues/backpressure, NAT/proxy idle timeout, reconnect storms and failover before publishing an endpoint-capacity claim.
 
 ### Service lifecycle and support
 
