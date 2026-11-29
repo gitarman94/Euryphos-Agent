@@ -400,7 +400,6 @@ run_install_or_upgrade() {
 main() {
   local mode=""
   local purge=0
-  local args=()
   [[ "$#" -gt 0 ]] || { usage; return 0; }
   mode="$1"
   shift
@@ -430,7 +429,7 @@ main() {
         return 0
         ;;
       --purge)
-        args+=("$1")
+        purge=1
         shift
         ;;
       *)
@@ -446,9 +445,6 @@ main() {
   case "$mode" in
     install|upgrade|repair) ;;
     uninstall)
-      if [[ "${2:-}" == "--purge" ]]; then purge=1
-      elif [[ -n "${2:-}" ]]; then usage; die "Unknown uninstall option."
-      fi
       uninstall_agent "$purge"
       return 0
       ;;
