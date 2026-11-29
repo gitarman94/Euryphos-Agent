@@ -1,7 +1,7 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-11-25
+**Snapshot date:** 2026-11-29
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -51,7 +51,7 @@ Current command/source files:
 - `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
 - `Makefile` — local test/build targets; inspect it before changing release commands.
 - `deploy/euryphos-agent.service` — initial native systemd unit for Linux endpoints; currently runs as root for system-wide inventory and the initial service executor.
-- `scripts/install.sh` — initial Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, and explicit credential-purge modes.
+- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized unattended first enrollment (`--server-url`, `--enrollment-token`, `--allow-http`, `--non-interactive`).
 - `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with a SHA-256 manifest; no versioned release has been published yet.
 - `README.md` — concise repository landing page.
 - `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
@@ -62,7 +62,7 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 ### Enrollment
 
-- The server URL and enrollment token can be provided through `EURYPHOS_SERVER_URL` and `EURYPHOS_ENROLLMENT_TOKEN` or agent JSON configuration.
+- The server URL and enrollment token can be provided through `EURYPHOS_SERVER_URL` and `EURYPHOS_ENROLLMENT_TOKEN` or agent JSON configuration. The Linux installer additionally accepts `--server-url URL`, `--enrollment-token TOKEN`, `--allow-http`, and `--non-interactive`; the token CLI argument is visible in process arguments and shell history, so prefer the environment variable. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`. The server URL is the API base URL, not a separate UI URL. Until the server implements its planned API/UI listener split, the currently deployed API listener remains port 8080; use port 80 only after that server change is installed.
 - Enrollment uses `POST /api/v1/enrollment` with the enrollment bearer token and a minimal hostname/OS identity payload.
 - The server issues a device UUID and per-device bearer token and creates a pending device record.
 - The agent saves device identity/token to its config file and clears the enrollment token from the saved config.
