@@ -19,14 +19,14 @@ Install the server once in a central environment. Install this client separately
 
 The current Go agent provides:
 
-- Enrollment using a server URL and enrollment token; stores the issued device ID and device bearer token in a restricted config file.
+- Enrollment using an individual server username/password once; stores only the issued device ID and unique device bearer credential in a restricted config file.
 - Lightweight heartbeat and job polling every 30 seconds by default.
 - Full system, network, storage, services and software inventory upload every 15 minutes by default; `inventory.refresh` requests an immediate upload.
 - Initial Linux and Windows system/hardware, network, storage, service and installed-software providers.
 - Job-result reporting for supported/unsupported actions.
 - An initial typed `service.control` executor for Linux/systemd and Windows services: start, stop, restart, enable and disable, with strict service-name/operation validation and bounded execution.
 
-Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. The Linux installer and initial enrollment retry behavior are new and still require a real endpoint test. Actual Linux/Windows service-control runtime tests remain outstanding. No distribution or Windows release is certified for production.
+Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. The Linux installer and one-shot user-based enrollment are new and still require a real endpoint test. If the server is unreachable during enrollment, the installer exits without starting the service; correct connectivity and rerun installation. Actual Linux/Windows service-control runtime tests remain outstanding. No distribution or Windows release is certified for production.
 
 ## Build from source
 
@@ -62,19 +62,23 @@ apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://
 
 The one-line installer bootstraps a temporary source archive directly from GitHub, then installs any remaining prerequisites (including Go 1.23+ and jq), builds the agent, and configures systemd. It does not require Git. On Fedora/Nobara or Arch/CachyOS, install `curl` and `ca-certificates` with the distribution package manager first, then run the same `curl | bash` command as root.
 
-By default, the installer prompts for the Euryphos API base URL and enrollment token; token input is hidden. It also supports unattended parameters. For example, once the server API is exposed on standard HTTP port 80, this installs without prompts (replace the token locally):
+By default, the installer prompts for the Euryphos API base URL, username, and hidden account password. Use an administrator or, preferably, an account with the `enroller` role created in the server console's **Access** section. Enrollment credentials are used for one request only and are never written into the agent configuration. The server issues a separate device-specific credential, which the agent stores root-only.
+
+For unattended installation, the installer also accepts environment variables. Example for an isolated test LAN where the API listener is on TCP 80:
 
 ```bash
-export EURYPHOS_ENROLLMENT_TOKEN='replace-with-the-enrollment-token'
+export EURYPHOS_ENROLLMENT_USERNAME='euryphos-enroller'
+read -r -s -p "Euryphos account password: " EURYPHOS_ENROLLMENT_PASSWORD; echo
+export EURYPHOS_ENROLLMENT_PASSWORD
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install --server-url http://192.168.0.202 --allow-http --non-interactive
-unset EURYPHOS_ENROLLMENT_TOKEN
+unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
 ```
 
-Supported options are `--server-url URL`, `--enrollment-token TOKEN`, `--allow-http`, and `--non-interactive`. The token flag is convenient but can expose the secret in process listings and shell history; the environment variable is preferred. `--non-interactive` fails immediately if the URL/token is missing or if HTTP has not been explicitly allowed. The server base URL must point to the API listener, not the Web UI listener. Until the server's planned port separation is deployed, use its currently configured API listener (`http://192.168.0.202:8080`) rather than port 80. Use HTTPS for normal operation and never expose unencrypted HTTP to an untrusted network.
+Supported options are `--server-url URL`, `--enrollment-username USER`, `--allow-http`, and `--non-interactive`. For unattended enrollment, provide `EURYPHOS_ENROLLMENT_USERNAME` and `EURYPHOS_ENROLLMENT_PASSWORD` in the environment; there is deliberately no password command-line argument. `--non-interactive` fails immediately if the URL or credentials are missing or if HTTP has not been explicitly allowed. The server base URL must point to the API listener, not the Web UI listener. For this server deployment, use `http://192.168.0.202` (TCP 80), not the browser UI port 8080. HTTP sends enrollment credentials and device credentials without transport encryption; restrict it to an isolated trusted LAN. Use HTTPS for normal operation and never expose unencrypted HTTP to an untrusted network.
 
 The agent service runs as root in this initial implementation because system-wide inventory and the current Linux service-control executor require elevated access. This is a deliberate early integration compromise, not the final least-privilege design. The configuration is stored at `/etc/euryphos/agent.json`, owned by root and mode 0600; it contains the device bearer credential and must not be shared.
 
-The server creates a **pending** device during enrollment. An administrator must approve it in the Euryphos console before normal heartbeat, inventory, and job operations are accepted. Initial enrollment now retries with bounded backoff when the server is temporarily unreachable; it does not print the enrollment or device token.
+The server creates a **pending** device during enrollment. An administrator must approve it in the Euryphos console before normal heartbeat, inventory, and job operations are accepted. The enrollment username/password are not persisted and are removed from the one-shot enrollment process environment before the request is made. If the server is unavailable or rejects the credentials, the installer reports the failure and exits; correct the issue and rerun it. Neither the account password nor the issued device token is printed.
 
 After pulling newer source, upgrade the installed agent without replacing its identity:
 
@@ -109,15 +113,18 @@ These are initial deployment scripts, not certified OS support. The actual insta
 
 ## Development enrollment
 
-Provide the server URL and enrollment secret:
+For a development run, provide the server URL and an account permitted to enroll. This runs enrollment once and exits after saving the unique device credential:
 
 ```bash
 export EURYPHOS_SERVER_URL="https://euryphos.example.com"
-export EURYPHOS_ENROLLMENT_TOKEN="replace-with-the-enrollment-secret"
-go run ./cmd/euryphos-agent --enroll --config ./agent.json
+export EURYPHOS_ENROLLMENT_USERNAME="euryphos-enroller"
+read -r -s -p "Euryphos account password: " EURYPHOS_ENROLLMENT_PASSWORD; echo
+export EURYPHOS_ENROLLMENT_PASSWORD
+go run ./cmd/euryphos-agent --enroll-once --config ./agent.json
+unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
 ```
 
-The server creates a pending device. An administrator must approve it before normal device-authenticated operations succeed. The agent stores the issued device token in the configuration file; protect that file as a credential.
+The server creates a pending device. An administrator must approve it before normal device-authenticated operations succeed. The agent stores the issued device token in the configuration file; protect that file as a credential. The enrollment account password is not included in the config.
 
 Default config paths are `/etc/euryphos/agent.json` on Linux and `%ProgramData%\Euryphos\agent.json` on Windows. An explicit writable development path is recommended when running from source.
 
