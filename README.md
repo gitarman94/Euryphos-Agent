@@ -15,6 +15,20 @@ Euryphos-Agent runs on managed Windows and Linux computers and communicates outb
 
 Install the server once in a central environment. Install this client separately on each endpoint. It does not require a local database or server process.
 
+## Planned endpoint state, telemetry and connection architecture
+
+The endpoint remains a native operating-system service. Linux currently has an initial systemd service/installer; Windows service installation and macOS launchd support are still roadmap work. The service must remain running, recover after restart, and operate when the server is temporarily unreachable.
+
+The local JSON configuration is the authoritative location for endpoint settings (not a client database). It is protected by administrator/root permissions and will hold the server/connector URL and trust configuration, reconnect/backoff settings, local data-retention days, sampling/collection settings, data directory, and privacy controls. Server policy may add desired state, but it must not override local security/privacy restrictions such as GPS being disabled locally.
+
+The client data store will use encrypted flat-file segments for queued policies/commands, offline results, boot events, and performance telemetry. Samples will be rolled up from live/second-level data into minute, hour, day and month buckets. Rollups should preserve count, minimum, maximum, average and first/last observations where applicable; averaging alone would hide short performance spikes. Discrete events such as boots, service changes and job results remain event records and are not averaged. Local retention is independently configurable in the protected client config.
+
+The planned file encryption uses authenticated encryption with per-segment data keys. Each data key will be protected for local agent access and wrapped to a dedicated server data-encryption certificate, allowing the server to decrypt uploaded segments. The server private key never belongs on endpoints. The transport certificate for TLS/mutual TLS is a separate trust function from the data-encryption certificate. The client uses server certificate/CA validation or pinning; device credentials/certificates are unique per endpoint and revocable.
+
+Local file encryption protects data from ordinary unprivileged users and offline disk access. It cannot make data on a machine inaccessible to that machine's fully privileged root/Administrator: such an administrator can inspect the agent process, take ownership of files, or access keys available to the service. TPM/OS key storage can raise the bar, but cannot promise absolute secrecy from a fully privileged host owner.
+
+For low-latency control, clients will initiate persistent outbound TLS connections to a horizontally scalable connector tier. Connectors authenticate device identities and deliver server-authorized messages; durable jobs/policies remain recoverable after disconnects. A broker/message bus may fan out messages across connectors. No inbound listener is required on endpoints. The exact protocol and connector technology remain to be selected and load-tested before a 300,000-endpoint capacity claim.
+
 ## Current implementation
 
 The current Go agent provides:
