@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-11-29.1"
+INSTALLER_REVISION="2026-11-29.2"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
@@ -51,7 +51,7 @@ usage() {
 Euryphos-Agent Linux installer
 
 Usage:
-  sudo ./scripts/install.sh install
+  sudo ./scripts/install.sh install --server-url https://euryphos.example.com
   sudo ./scripts/install.sh upgrade
   sudo ./scripts/install.sh repair
   sudo ./scripts/install.sh uninstall
@@ -65,9 +65,16 @@ Actions:
   uninstall --purge
                 Also delete /etc/euryphos/agent.json and its device credential.
 
-The install action prompts for the server URL and enrollment token unless these
-are already supplied as EURYPHOS_SERVER_URL and EURYPHOS_ENROLLMENT_TOKEN.
-The enrollment token is never printed.
+Install options:
+  --server-url URL          Server base URL (scheme, host, optional port; no path).
+  --enrollment-token TOKEN  Enrollment token (visible in process arguments; prefer env).
+  --allow-http              Explicitly permit unencrypted HTTP without a prompt.
+  --non-interactive         Fail instead of prompting when required values are missing.
+  -h, --help                Show this help.
+
+Alternatively supply EURYPHOS_SERVER_URL and EURYPHOS_ENROLLMENT_TOKEN in the
+environment. For unattended HTTP installs, also set --allow-http or
+EURYPHOS_ALLOW_INSECURE_HTTP=1. The enrollment token is never printed.
 EOF
 }
 
@@ -162,6 +169,7 @@ configure_first_enrollment() {
   local server_url="${EURYPHOS_SERVER_URL:-}"
   local enrollment_token="${EURYPHOS_ENROLLMENT_TOKEN:-}"
   local allow_http="${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
+  local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
     jq -e '(.server_url | type == "string" and length > 0) and ((.device_id | type == "string" and length > 0) or (.enrollment_token | type == "string" and length > 0))' "$CONFIG_FILE" >/dev/null ||
@@ -174,6 +182,8 @@ configure_first_enrollment() {
 
   ui "First-time enrollment configuration"
   if [[ -z "$server_url" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--server-url or EURYPHOS_SERVER_URL is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --server-url."
     read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
   fi
   server_url="${server_url%/}"
@@ -183,6 +193,7 @@ configure_first_enrollment() {
     warn "HTTP sends enrollment and device bearer credentials without transport encryption."
     warn "Use HTTP only on an isolated trusted LAN for initial testing; configure HTTPS for normal use."
     if [[ "$allow_http" != "1" ]]; then
+      [[ "$non_interactive" != "1" ]] || die "HTTP requires --allow-http or EURYPHOS_ALLOW_INSECURE_HTTP=1 in non-interactive mode."
       local confirmation
       read -r -p "Type YES to continue with unencrypted HTTP: " confirmation </dev/tty
       [[ "$confirmation" == "YES" ]] || die "HTTP enrollment was not confirmed."
@@ -190,6 +201,8 @@ configure_first_enrollment() {
   fi
 
   if [[ -z "$enrollment_token" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--enrollment-token or EURYPHOS_ENROLLMENT_TOKEN is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --enrollment-token or EURYPHOS_ENROLLMENT_TOKEN."
     read -r -s -p "Enrollment token (input hidden): " enrollment_token </dev/tty
     printf '\n'
   fi
@@ -385,12 +398,51 @@ run_install_or_upgrade() {
 }
 
 main() {
+  local mode=""
+  local purge=0
+  local args=()
+  [[ "$#" -gt 0 ]] || { usage; return 0; }
+  mode="$1"
+  shift
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --server-url)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--server-url requires a value."
+        export EURYPHOS_SERVER_URL="$2"
+        shift 2
+        ;;
+      --enrollment-token)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--enrollment-token requires a value."
+        export EURYPHOS_ENROLLMENT_TOKEN="$2"
+        warn "A token supplied as a command-line argument may be visible in process listings and shell history; prefer EURYPHOS_ENROLLMENT_TOKEN."
+        shift 2
+        ;;
+      --allow-http)
+        export EURYPHOS_ALLOW_INSECURE_HTTP=1
+        shift
+        ;;
+      --non-interactive|-y|--yes)
+        export EURYPHOS_NON_INTERACTIVE=1
+        shift
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      --purge)
+        args+=("$1")
+        shift
+        ;;
+      *)
+        die "Unknown option: $1"
+        ;;
+    esac
+  done
+
   require_root
   require_systemd
   read_os_release
 
-  local mode="${1:-}"
-  local purge=0
   case "$mode" in
     install|upgrade|repair) ;;
     uninstall)
