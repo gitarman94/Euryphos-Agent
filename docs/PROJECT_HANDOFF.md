@@ -584,13 +584,17 @@ Policies delivered by the server are versioned, authenticated and signed. The cl
 
 ### Persistent outbound connections
 
-The primary live protocol is one outbound bidirectional gRPC stream per endpoint over HTTP/2/TLS on TCP 443 to one configured customer DNS name. The client does not listen for inbound connections. A layer-4 load balancer distributes new connections across connection-gateway instances; each established TCP/HTTP2 stream stays attached to its selected gateway and cannot be transparently moved to another gateway.
+The selected leading transport is a persistent outbound NATS connection from each endpoint to the Euryphos connection service. Use TLS-native NATS or secure WebSocket (WSS) over TCP 443 depending on customer firewall/proxy requirements. The maintained Go NATS client supports WebSocket transport. No inbound agent listener is required.
 
-The gateway authenticates the unique device mTLS identity, validates server trust on the client side, and sends/receives versioned messages on the open stream. Commands, policy updates, acknowledgements, result reports and telemetry uploads use this channel. Durable job/policy state remains server-side. If the stream or gateway fails, the client reconnects with bounded exponential backoff and jitter, reauthenticates, resumes synchronization and fetches outstanding durable work. Polling may remain as a compatibility/recovery fallback, not the primary low-latency delivery mechanism.
+Each endpoint authenticates with a unique revocable device identity and has narrowly scoped permissions for its own command, policy, acknowledgement, result and telemetry subjects. The agent maintains subscriptions while connected and processes commands immediately from the live stream. It sends start/result acknowledgements and selected telemetry over the same connection.
 
-Use conservative gRPC/HTTP2 keepalive and, where proxies terminate transport connections, application ping/pong to preserve network state and detect dead peers. These are liveness checks, not job polls. Do not make the server perform a database write for every keepalive. Idle timeout behavior in customer load balancers/proxies must be part of deployment requirements. The server data-encryption certificate remains distinct from TLS identities.
+NATS Server runs initially alongside the Euryphos master as a separately managed service and can later scale into a cluster. NATS owns live connection state and routes notifications. The Euryphos database remains the durable source of truth for jobs/policies; after reconnect the agent synchronizes pending work so a missed Core NATS notification cannot lose a command. Retain polling only as a compatibility/recovery fallback during rollout.
 
-Connection gateways are server-side services, distributed behind the load balancer. The current candidate internal broker is NATS (Apache-2.0), pending dependency and deployment review. The target is 300,000 concurrent endpoint connections distributed across multiple gateways/failure zones; this is not a tested capacity. Benchmark sustained connections, memory per connection, goroutine scheduling, TLS CPU, broker routing, send queues/backpressure, NAT/proxy idle timeout, reconnect storms and failover before publishing an endpoint-capacity claim.
+Use low-frequency keepalives to detect dead peers and preserve network state. They are not job polls and should not require a database write each interval. Reconnect with bounded exponential backoff and jitter to avoid a reconnect storm after a gateway or network outage.
+
+A load balancer can distribute new connections but cannot migrate an established TCP/WebSocket session between NATS processes. If a node fails, the client reconnects to another advertised/known cluster node. This is a brief reconnection, not transparent live session migration. The 300,000 endpoint target is not a tested capacity; measure memory per connection, FDs, TLS CPU, network rate, command latency and failure recovery.
+
+The server data-encryption certificate remains distinct from NATS/TLS identities. The agent must validate the broker/server trust chain and its own device identity must be revocable.
 
 ### Service lifecycle and support
 
