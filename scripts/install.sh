@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-11-25.3"
+INSTALLER_REVISION="2026-11-29.1"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
@@ -174,7 +174,7 @@ configure_first_enrollment() {
 
   ui "First-time enrollment configuration"
   if [[ -z "$server_url" ]]; then
-    read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url
+    read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
   fi
   server_url="${server_url%/}"
   validate_server_url "$server_url"
@@ -184,13 +184,13 @@ configure_first_enrollment() {
     warn "Use HTTP only on an isolated trusted LAN for initial testing; configure HTTPS for normal use."
     if [[ "$allow_http" != "1" ]]; then
       local confirmation
-      read -r -p "Type YES to continue with unencrypted HTTP: " confirmation
+      read -r -p "Type YES to continue with unencrypted HTTP: " confirmation </dev/tty
       [[ "$confirmation" == "YES" ]] || die "HTTP enrollment was not confirmed."
     fi
   fi
 
   if [[ -z "$enrollment_token" ]]; then
-    read -r -s -p "Enrollment token (input hidden): " enrollment_token
+    read -r -s -p "Enrollment token (input hidden): " enrollment_token </dev/tty
     printf '\n'
   fi
   [[ -n "$enrollment_token" ]] || die "An enrollment token is required."
@@ -283,7 +283,7 @@ uninstall_agent() {
   if [[ "$purge" == "1" ]]; then
     local confirmation
     warn "Purge permanently deletes this endpoint's server URL, device ID, and device bearer token."
-    read -r -p "Type DELETE EURYPHOS AGENT DATA to continue: " confirmation
+    read -r -p "Type DELETE EURYPHOS AGENT DATA to continue: " confirmation </dev/tty
     [[ "$confirmation" == "DELETE EURYPHOS AGENT DATA" ]] || die "Purge confirmation did not match."
   fi
 
