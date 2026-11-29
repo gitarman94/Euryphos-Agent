@@ -62,7 +62,15 @@ apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://
 
 The one-line installer bootstraps a temporary source archive directly from GitHub, then installs any remaining prerequisites (including Go 1.23+ and jq), builds the agent, and configures systemd. It does not require Git. On Fedora/Nobara or Arch/CachyOS, install `curl` and `ca-certificates` with the distribution package manager first, then run the same `curl | bash` command as root.
 
-The installer prompts for the Euryphos server base URL and enrollment token; token input is hidden. For the current isolated-LAN test server, the URL is `http://192.168.0.202:8080`. The installer requires an explicit `YES` confirmation for unencrypted HTTP. Use HTTPS for normal operation and never expose the HTTP listener to an untrusted network.
+By default, the installer prompts for the Euryphos API base URL and enrollment token; token input is hidden. It also supports unattended parameters. For example, once the server API is exposed on standard HTTP port 80, this installs without prompts (replace the token locally):
+
+```bash
+export EURYPHOS_ENROLLMENT_TOKEN='replace-with-the-enrollment-token'
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install --server-url http://192.168.0.202 --allow-http --non-interactive
+unset EURYPHOS_ENROLLMENT_TOKEN
+```
+
+Supported options are `--server-url URL`, `--enrollment-token TOKEN`, `--allow-http`, and `--non-interactive`. The token flag is convenient but can expose the secret in process listings and shell history; the environment variable is preferred. `--non-interactive` fails immediately if the URL/token is missing or if HTTP has not been explicitly allowed. The server base URL must point to the API listener, not the Web UI listener. Until the server's planned port separation is deployed, use its currently configured API listener (`http://192.168.0.202:8080`) rather than port 80. Use HTTPS for normal operation and never expose unencrypted HTTP to an untrusted network.
 
 The agent service runs as root in this initial implementation because system-wide inventory and the current Linux service-control executor require elevated access. This is a deliberate early integration compromise, not the final least-privilege design. The configuration is stored at `/etc/euryphos/agent.json`, owned by root and mode 0600; it contains the device bearer credential and must not be shared.
 
