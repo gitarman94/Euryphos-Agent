@@ -51,7 +51,7 @@ Current command/source files:
 - `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
 - `Makefile` — local test/build targets; inspect it before changing release commands.
 - `deploy/euryphos-agent.service` — initial native systemd unit for Linux endpoints; currently runs as root for system-wide inventory and the initial service executor.
-- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized unattended first enrollment (`--server-url`, `--enrollment-token`, `--allow-http`, `--non-interactive`).
+- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized user-based enrollment (`--server-url`, `--enrollment-username`, `--allow-http`, `--non-interactive`). Enrollment password is requested through hidden terminal input or passed temporarily in `EURYPHOS_ENROLLMENT_PASSWORD`; it is never stored in the agent config.
 - `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with a SHA-256 manifest; no versioned release has been published yet.
 - `README.md` — concise repository landing page.
 - `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
@@ -62,11 +62,11 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 ### Enrollment
 
-- The server URL and enrollment token can be provided through `EURYPHOS_SERVER_URL` and `EURYPHOS_ENROLLMENT_TOKEN` or agent JSON configuration. The Linux installer additionally accepts `--server-url URL`, `--enrollment-token TOKEN`, `--allow-http`, and `--non-interactive`; the token CLI argument is visible in process arguments and shell history, so prefer the environment variable. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`. The server URL is the API base URL, not a separate UI URL. Until the server implements its planned API/UI listener split, the currently deployed API listener remains port 8080; use port 80 only after that server change is installed.
-- Enrollment uses `POST /api/v1/enrollment` with the enrollment bearer token and a minimal hostname/OS identity payload.
-- The server issues a device UUID and per-device bearer token and creates a pending device record.
-- The agent saves device identity/token to its config file and clears the enrollment token from the saved config.
-- On first enrollment only, connection/authentication failures are retried with bounded backoff starting at five seconds and capped at five minutes. This keeps the initial systemd process alive during temporary server/network outages; it does not yet provide general retry/backoff for all heartbeat, inventory, or result requests.
+- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. The deployed server uses TCP 80 for the API and TCP 8080 for the console UI. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`.
+- Enrollment is performed by the one-shot `--enroll-once` process. The installer collects an active server `admin` or `enroller` username/password and sends them in the JSON body of `POST /api/v1/enrollment`.
+- Enrollment accepts no shared server-wide bearer token. The server issues a device UUID and a unique per-device bearer credential and creates a pending device record.
+- Only `server_url`, device ID, and device bearer credential are persisted to the agent config. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
+- Enrollment is one-shot and fails fast on network or authentication errors. Correct the issue and rerun the installer; it does not persist enrollment credentials for background retries. General retry/backoff for heartbeat, inventory, and result requests remains incomplete.
 - Server administrator approval is required before normal device-authenticated requests succeed.
 
 ### Configuration and defaults
@@ -88,7 +88,7 @@ Default config locations:
 
 The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. The initial Linux systemd installer owns `/etc/euryphos` and `agent.json` as root and mode 0600. Its service currently runs as root because complete system inventory and the initial service-control executor need elevated access; this is an early integration compromise and must be replaced by a least-privilege design or a narrow privileged helper before production. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
 
-Configuration contains server URL, device ID, device bearer token, optional enrollment token, heartbeat/poll interval, inventory interval, bounded job timeout, pending job journal, and privacy settings. Treat config as a secret because it contains the device credential.
+Configuration contains server URL, device ID, device bearer token, heartbeat/poll interval, inventory interval, bounded job timeout, pending job journal, and privacy settings. It does not contain the enrolling account username/password. Treat config as a secret because it contains the device credential.
 
 ### Main cycle
 
@@ -264,11 +264,11 @@ The matching server endpoint and regression tests are on server commits `bffde59
 
 ## 8. Current HTTP API contract
 
-All bodies are JSON. Enrollment and device requests use `Authorization: Bearer <token>`. The current contract is early and not yet versioned/stable.
+All bodies are JSON. Enrollment uses an individual account's username/password in the request body. Device requests use `Authorization: Bearer <device-token>`. The current contract is early and not yet versioned/stable.
 
 ### Agent-to-server
 
-- `POST /api/v1/enrollment` — enrollment bearer; sends hostname, OS family and OS version; receives `device_id`, `device_token`, and pending approval state.
+- `POST /api/v1/enrollment` — account credentials plus hostname, OS family and OS version; accepts active `admin`/`enroller` users and receives `device_id`, unique `device_token`, and pending approval state.
 - `POST /api/v1/devices/{id}/heartbeat` — device bearer; sends lightweight host/OS metadata. Server presence timestamps are server-derived.
 - `POST /api/v1/devices/{id}/inventory` — device bearer; sends `category`, JSON `payload`, and `observed_at`; server records its own receipt time.
 - `GET /api/v1/devices/{id}/jobs/next` — device bearer; atomically claims at most one queued job target or returns `{"job":null}`. A delivered job contains `claim_id` and incrementing `attempt`.
@@ -336,7 +336,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 - Fedora/Nobara-family use dnf to install Go/jq as needed.
 - Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
 - Direct Debian/Ubuntu/Mint install command (run as root; no `sudo` or Git required): `apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install`. The bootstrap downloads the public `main` source archive and re-enters the full installer. Other supported Linux families must install curl/CA certificates with their package manager first.
-- First install prompts for a server URL and hidden enrollment token; HTTP requires an explicit warning confirmation and is only appropriate for isolated-LAN testing. The agent config is written root-only.
+- First install prompts for the server URL, enrollment username, and hidden password; HTTP requires an explicit warning confirmation and is only appropriate for isolated-LAN testing. The password is used for one request and never written to disk. The agent config is written root-only and contains only the per-device credential.
 - The service currently runs as root. This is not the final least-privilege design.
 - A pending device is created at enrollment and still requires server administrator approval.
 - `upgrade` preserves the config/device credential and the prior service active/enabled state. It installs into a new version directory and restores the old symlink if the new service cannot start. `repair` ensures the service is enabled/running. `uninstall` keeps the config; `uninstall --purge` deletes it after an exact typed confirmation.
@@ -427,7 +427,7 @@ The tag-triggered release workflow is present but has not been exercised by publ
 
 - No full real server + agent executable end-to-end test.
 - No real Linux or Windows service start/stop/enable/disable operation.
-- No real endpoint has yet been installed/enrolled using the new Linux installer; installer behavior, systemd lifecycle, rollback and credential preservation are not runtime-tested.
+- No real endpoint has yet been installed/enrolled using the current username/password Linux installer; installer behavior, systemd lifecycle, rollback and device-credential preservation are not runtime-tested.
 - No Windows installer/service integration, signed release, self-update, custom CA or proxy test.
 - No actual macOS provider/runtime support. Cross-build does not certify it.
 - No fleet-scale load or performance evidence.
@@ -446,7 +446,7 @@ The current server main head has passing CI for tests, vet, build, and installer
 ### P1 — Prove real agent/server vertical slice on Linux and Windows
 
 In disposable Linux and Windows VMs, prove:
-1. enroll using server enrollment token and approve endpoint;
+1. enroll using an authorized named account (`admin` or `enroller`) and approve the endpoint;
 2. heartbeat and upload all five inventory categories; verify normalized records and timestamps in the server;
 3. queue a harmless typed action, receive it, execute it and report the actual result;
 4. exercise same-claim heartbeat, heartbeat loss, lost result response and result retry;
@@ -544,7 +544,7 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, clone this private repository with the authorized GitHub account and run `sudo ./scripts/install.sh install`. Point it at the operator's test server, confirm enrollment creates a pending device, approve it in the server console, and verify heartbeat plus all five inventory uploads and timestamps.
+1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public GitHub bootstrap command as root (no Git or GitHub account is required), point it at the test server, provide an active `admin` or `enroller` account when prompted, confirm enrollment creates a pending device, approve it in the server console, and verify heartbeat plus all five inventory uploads and timestamps.
 2. Verify normalized device detail on the server, then run `inventory.refresh` and one safe service-control operation. Record endpoint OS/version, server and agent commits, journal logs, inventory category/status, and audit evidence.
 3. Test Linux agent restart, service boot/reboot persistence, upgrade with unchanged device ID/token, failed-upgrade rollback, repair, preserving uninstall, and purge only on a disposable VM.
 4. Repeat the server-agent vertical slice on a disposable Windows VM. The Windows installer/service lifecycle is not implemented; use a controlled development launch only and do not claim Windows support from cross-compilation.
