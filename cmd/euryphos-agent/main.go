@@ -115,6 +115,9 @@ func loadServerCAPool(path string) (*x509.CertPool, error) {
 	if linkInfo.Size() <= 0 || linkInfo.Size() > maxServerCABundleBytes {
 		return nil, fmt.Errorf("server CA bundle size must be between 1 byte and %d bytes", maxServerCABundleBytes)
 	}
+	if runtime.GOOS != "windows" && linkInfo.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("server CA bundle must not be group-writable or world-writable")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open server CA bundle: %w", err)
@@ -147,6 +150,9 @@ func loadServerCAPool(path string) (*x509.CertPool, error) {
 		remaining = bytes.TrimSpace(remaining)
 		if len(remaining) == 0 {
 			break
+		}
+		if !bytes.HasPrefix(remaining, []byte("-----BEGIN ")) {
+			return nil, errors.New("server CA bundle contains invalid or trailing non-PEM data")
 		}
 		block, rest := pem.Decode(remaining)
 		if block == nil {
