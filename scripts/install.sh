@@ -523,7 +523,7 @@ main() {
     esac
   done
 
-  if [[ -n "${EURYPHOS_SERVER_CA_FILE:-}" && "$mode" != "install" ]]; then
+  if [[ -n "${EURYPHOS_SERVER_CA_FILE:-}" && ( "$mode" == "upgrade" || "$mode" == "repair" ) ]]; then
     die "--server-ca-file is for first enrollment only. For an existing agent, update server_ca_file in $CONFIG_FILE and restart the service."
   fi
 
