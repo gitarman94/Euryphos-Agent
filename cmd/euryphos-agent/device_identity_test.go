@@ -190,7 +190,7 @@ func TestEnsureEndpointDeviceIdentityRejectsSymlinkAndPathOverride(t *testing.T)
 	if runtime.GOOS != "linux" {
 		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
 	}
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
 	keyPath, _, err := endpointDeviceIdentityPaths(configPath)
 	if err != nil {
 		t.Fatal(err)
