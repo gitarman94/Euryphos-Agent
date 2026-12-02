@@ -89,6 +89,10 @@ func generateEndpointDeviceCSR(deviceID string) ([]byte, []byte, error) {
 }
 
 func parseEndpointPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
+	data = []byte(strings.TrimSpace(string(data)))
+	if !strings.HasPrefix(string(data), "-----BEGIN ") {
+		return nil, errors.New("endpoint private key PEM is malformed")
+	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "PRIVATE KEY" || len(block.Headers) != 0 || len(strings.TrimSpace(string(rest))) != 0 {
 		return nil, errors.New("endpoint private key PEM is malformed")
@@ -98,13 +102,17 @@ func parseEndpointPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("endpoint private key is not valid PKCS#8")
 	}
 	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || key.Curve != elliptic.P256() || key.X == nil || key.Y == nil || key.D == nil {
+	if !ok || key.Curve.Params().Name != elliptic.P256().Params().Name || key.X == nil || key.Y == nil || key.D == nil {
 		return nil, errors.New("endpoint private key must be ECDSA P-256")
 	}
 	return key, nil
 }
 
 func parseEndpointCSR(data []byte) (*x509.CertificateRequest, error) {
+	data = []byte(strings.TrimSpace(string(data)))
+	if !strings.HasPrefix(string(data), "-----BEGIN ") {
+		return nil, errors.New("endpoint CSR PEM is malformed")
+	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(block.Headers) != 0 || len(strings.TrimSpace(string(rest))) != 0 {
 		return nil, errors.New("endpoint CSR PEM is malformed")
@@ -259,6 +267,11 @@ func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int)
 // or validates the existing pair. It never silently replaces a partial,
 // mismatched or changed identity. The CSR is local only in this milestone.
 func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
+	// Windows and macOS require native DPAPI/Keychain-backed private-key
+	// storage before local device identity files are enabled there.
+	if runtime.GOOS != "linux" {
+		return nil
+	}
 	if cfg == nil || cfg.DeviceID == "" || cfg.DeviceToken == "" {
 		return errors.New("enrolled device credentials are required before creating a device identity")
 	}
