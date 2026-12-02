@@ -96,7 +96,7 @@ The HTTP command below is a test-LAN-only example, not the recommended deploymen
 export EURYPHOS_ENROLLMENT_USERNAME='euryphos-enroller'
 read -r -s -p "Euryphos account password: " EURYPHOS_ENROLLMENT_PASSWORD; echo
 export EURYPHOS_ENROLLMENT_PASSWORD
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install --server-url http://192.0.0.202 --allow-http --non-interactive
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install --server-url http://192.168.0.202 --allow-http --non-interactive
 unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
 ```
 
