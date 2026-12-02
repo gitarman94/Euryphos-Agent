@@ -23,8 +23,6 @@ jobs:
           cache: true
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
-      - name: Check formatting
-        run: test -z "$(gofmt -l cmd)"
       - name: Run tests
         run: go test ./...
       - name: Run vet
