@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -155,6 +156,35 @@ func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) er
 	return nil
 }
 
+func validatePrivateIdentityDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect endpoint identity directory: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("endpoint identity directory must be a real directory, not a symlink")
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		return errors.New("endpoint identity directory must not be accessible by group or other users")
+	}
+	return nil
+}
+
+func syncIdentityDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	directory, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open endpoint identity directory for sync: %w", err)
+	}
+	defer directory.Close()
+	if err := directory.Sync(); err != nil {
+		return fmt.Errorf("sync endpoint identity directory: %w", err)
+	}
+	return nil
+}
+
 func inspectProtectedIdentityFile(path string, maxBytes int64) ([]byte, bool, error) {
 	linkInfo, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -184,15 +214,14 @@ func inspectProtectedIdentityFile(path string, maxBytes int64) ([]byte, bool, er
 	if !os.SameFile(linkInfo, openedInfo) {
 		return nil, false, errors.New("endpoint identity file changed while it was being opened")
 	}
-	data := make([]byte, maxBytes+1)
-	n, readErr := file.Read(data)
-	if readErr != nil && n == 0 {
+	data, readErr := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if readErr != nil {
 		return nil, false, fmt.Errorf("read endpoint identity file: %w", readErr)
 	}
-	if int64(n) > maxBytes {
+	if int64(len(data)) > maxBytes {
 		return nil, false, errors.New("endpoint identity file exceeds the allowed size")
 	}
-	return data[:n], true, nil
+	return data, true, nil
 }
 
 func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int) error {
@@ -231,7 +260,7 @@ func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int)
 // mismatched or changed identity. The CSR is local only in this milestone.
 func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	if cfg == nil || cfg.DeviceID == "" || cfg.DeviceToken == "" {
-		return errors.New("approved device credentials are required before creating a device identity")
+		return errors.New("enrolled device credentials are required before creating a device identity")
 	}
 	if !validEndpointDeviceID(cfg.DeviceID) {
 		return errors.New("enrolled device ID cannot be used as an endpoint certificate identity")
@@ -248,6 +277,9 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(keyPath), 0700); err != nil {
 		return fmt.Errorf("create endpoint identity directory: %w", err)
+	}
+	if err := validatePrivateIdentityDirectory(filepath.Dir(keyPath)); err != nil {
+		return err
 	}
 
 	privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(keyPath, maxDevicePrivateKeyBytes)
@@ -280,6 +312,9 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	}
 	if err := validateEndpointDeviceCSR(cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
 		return fmt.Errorf("generated endpoint identity failed validation: %w", err)
+	}
+	if err := syncIdentityDirectory(filepath.Dir(keyPath)); err != nil {
+		return err
 	}
 	cfg.DevicePrivateKeyFile = keyPath
 	cfg.DeviceCSRFile = csrPath
