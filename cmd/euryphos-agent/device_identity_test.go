@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -215,6 +216,50 @@ func TestEnsureEndpointDeviceIdentityRejectsSymlinkAndPathOverride(t *testing.T)
 	}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err == nil {
 		t.Fatal("config override of the protected private-key path was accepted")
+	}
+}
+
+func TestEnsureEndpointDeviceIdentityRejectsSymlinkedParentDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only")
+	}
+	parent := t.TempDir()
+	realDir := filepath.Join(parent, "real")
+	if err := os.Mkdir(realDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(parent, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	cfg := Config{DeviceID: "device_abc123", DeviceToken: "bearer-token"}
+	if err := ensureEndpointDeviceIdentity(filepath.Join(linkDir, "agent.json"), &cfg); err == nil {
+		t.Fatal("identity preparation traversed a symlinked parent directory")
+	}
+}
+
+func TestEnsureEndpointDeviceIdentityPersistsOnlyPathsInConfig(t *testing.T) {
+	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
+	cfg := Config{DeviceID: "device_abc123", DeviceToken: "bearer-token"}
+	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveConfig(configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "PRIVATE KEY") || strings.Contains(string(data), "CERTIFICATE REQUEST") {
+		t.Fatal("private key or CSR contents must never be stored in the JSON configuration")
+	}
+	var stored Config
+	if err := json.Unmarshal(data, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.DevicePrivateKeyFile != cfg.DevicePrivateKeyFile || stored.DeviceCSRFile != cfg.DeviceCSRFile {
+		t.Fatal("JSON configuration did not persist the device identity file paths")
 	}
 }
 
