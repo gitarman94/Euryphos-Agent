@@ -22,7 +22,7 @@ The Agent is not a second server. It does not need a local database or browser. 
 
 The current code still contains a persisted HTTP testing exception. This is an implementation gap against the approved requirement; do not use HTTP for deployment or production testing. The exception must be removed from production builds and server-side plaintext listeners must be removed.
 
-For a server using a private or self-signed certificate, install the appropriate trusted CA certificate on the endpoint and configure the Agent to use it. The Agent must continue validating the certificate chain and server name. Do not disable verification or accept certificate warnings as a workaround.
+For a server using a private or self-signed certificate, provision the trust material produced by Setup through an administrator-controlled channel. The exact self-signed trust-distribution format and workflow are still being designed. The Agent must continue validating the server identity and hostname. Do not disable verification or accept certificate warnings as a workaround.
 
 The current Agent mTLS transport exists but is optional and depends on matching server configuration. Whether mTLS becomes mandatory for normal device traffic remains an owner decision. HTTPS is mandatory regardless of that decision.
 
