@@ -684,10 +684,14 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 - **P5.1.3c2 — Agent client merged:** PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; dedicated URL routing, client-certificate presentation, no bearer header on device routes and fail-closed behavior are implemented. Agent CI #46899659093 and Go validation #46899659223 passed.
 - **P5.1.3c3 — qualification harness merged:** PR #10 at `eccb391b522f113f23d393b476156eea73bb6c0f`. CI #46900877581 and #46900879304 passed. Actual disposable Debian 13 CT execution remains outstanding.
 - **P5.1.3d1 — server renewal staging merged:** Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. An approved device with a currently valid mTLS identity may submit a replacement CSR within 30 days of certificate expiry. The server stores one staged replacement, returns exact retries idempotently, and leaves the active certificate unchanged. Server PR/push validation #46951070650/#46951053165 passed on head `f077df5f725418267abc5edbf965362cba0d72d5`.
-- **P5.1.3d1a — Agent-side renewal staging: next.** Generate a second protected key/CSR, submit it over the current mTLS connection, validate the staged certificate against the new private key, and persist the rotation ID and staged files without changing the active identity.
+- **P5.1.3d1a — Agent-side renewal staging: implemented in open PR #11, current CI passed.** Current head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`; push #46953380527 and PR #46953396745/#46953396824 passed tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. It generates a second protected key/CSR, submits over current mTLS, validates the staged certificate against the new private key and persists rotation ID/staged files without changing the active identity. Not merged yet.
 - **P5.1.3d2 — Proof-of-possession activation:** use the staged identity to prove control of the new private key and activate it through a server-side atomic cutover. Preserve recovery metadata for the prior certificate.
 - **P5.1.3d3 — Revocation and CRL lifecycle:** revoke the old certificate only after successful activation, publish/update the CRL through the protected PKI workflow, verify rejection, and test interrupted-rotation recovery.
 - Persistent NATS/WSS device transport remains downstream of the qualified per-device mTLS lifecycle; do not use broad shared credentials.
+
+## Certificate lifecycle flow
+
+The canonical cross-repository flow diagrams and prioritized gap audit are in the [Euryphos Server certificate renewal flow document](https://github.com/gitarman94/Euryphos/blob/main/docs/CERTIFICATE_RENEWAL_FLOW.md).
 
 ## P5.1.3c3 — Disposable Debian 13 live qualification (merged)
 
