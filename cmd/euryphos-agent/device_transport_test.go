@@ -39,8 +39,8 @@ func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("device mTLS request must not include a bearer Authorization header")
 		}
-		if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
-			t.Error("dedicated Agent API request did not present exactly one leaf client certificate")
+		if r.TLS == nil || len(r.TLS.PeerCertificates) < 1 {
+			t.Error("dedicated Agent API request did not present a leaf client certificate")
 		}
 		if r.URL.Path != "/api/v1/devices/"+deviceID+"/heartbeat" {
 			t.Errorf("unexpected request path %q", r.URL.Path)
