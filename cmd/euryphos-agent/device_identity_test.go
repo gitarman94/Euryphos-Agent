@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/pem"
 	"encoding/json"
+	"encoding/pem"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -169,7 +169,7 @@ func TestEnsureEndpointDeviceIdentityRejectsPartialPair(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
 	}
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
 	keyPath, csrPath, err := endpointDeviceIdentityPaths(configPath)
 	if err != nil {
 		t.Fatal(err)
