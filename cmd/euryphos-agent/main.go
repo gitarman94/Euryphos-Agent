@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,7 @@ func (e *HTTPStatusError) Error() string {
 
 type Config struct {
 	ServerURL       string `json:"server_url"`
+	AllowInsecureHTTP bool `json:"allow_insecure_http"`
 	DeviceID        string `json:"device_id"`
 	DeviceToken     string `json:"device_token"`
 	IntervalSeconds int    `json:"interval_seconds"`
@@ -64,6 +66,34 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
+func validateServerURL(raw string, allowInsecureHTTP bool) error {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return errors.New("server URL must be an absolute HTTPS URL without surrounding whitespace")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("parse server URL: %w", err)
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return errors.New("server URL must include a host")
+	}
+	if parsed.User != nil || parsed.Opaque != "" || (parsed.Path != "" && parsed.Path != "/") ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return errors.New("server URL must not contain credentials, a path, query, or fragment")
+	}
+	switch parsed.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if allowInsecureHTTP {
+			return nil
+		}
+		return errors.New("unencrypted HTTP is disabled; use HTTPS or explicitly allow HTTP only for an isolated test LAN")
+	default:
+		return errors.New("server URL must use HTTPS; HTTP requires an explicit local allow_insecure_http setting")
+	}
+}
+
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
 	if value < 60 || value > 24*60*60 {
@@ -85,6 +115,9 @@ func main() {
 		fatal("EURYPHOS_SERVER_URL or config server_url is required")
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
+	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
+		fatal("Invalid server URL: " + err.Error())
+	}
 	if cfg.IntervalSeconds < 5 {
 		cfg.IntervalSeconds = 30
 	}
