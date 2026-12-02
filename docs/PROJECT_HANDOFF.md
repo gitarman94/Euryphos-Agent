@@ -627,6 +627,30 @@ This milestone adds a runtime security boundary that was missing from the first 
 
 This is transport-scheme hardening only. It is not mutual TLS, device certificate enrollment, certificate rotation/revocation, signed command authentication, Windows service support, or real endpoint qualification. Do not use HTTP outside an isolated test LAN.
 
+## P5.1.2 — Customer CA trust bundle
+
+This increment adds optional support for private/customer HTTPS trust anchors without weakening the default Go TLS verifier.
+
+- `server_ca_file` is an optional local config path. An empty value uses normal operating-system trust only.
+- The PEM file must be a regular non-symlink file, between 1 byte and 1 MiB, and contain only PEM `CERTIFICATE` blocks that parse as CA signing certificates (`IsCA`, valid basic constraints and `KeyUsageCertSign`).
+- Unix files that are group- or world-writable are rejected. The file identity is checked between `Lstat` and open to detect path replacement during open.
+- Validated custom roots are appended to the operating-system trust pool, not used to replace public/system roots.
+- TLS retains Go's normal certificate chain and hostname verification and enforces TLS 1.2 minimum when a custom trust pool is configured. No insecure-skip-verify option exists.
+- Redirect refusal from P5.1.1 remains in effect.
+- Tests cover valid and malformed bundles, non-CA certificates, trailing data, unsupported PEM blocks, oversized files, symlinks, unsafe permissions, a trusted private-CA TLS server, wrong hostname and wrong issuer.
+
+This is server-authentication trust configuration only. It does not add device/client certificates, mTLS, certificate issuance/rotation/revocation, or a native Windows service. A trusted administrator must provision the CA file locally and reference it from the protected agent configuration, for example:
+
+```json
+{
+  "server_url": "https://euryphos.example.com",
+  "server_ca_file": "/etc/euryphos/pki/server-roots.pem",
+  "allow_insecure_http": false
+}
+```
+
+Do not set `allow_insecure_http` when using a CA bundle; private CA trust is provided by the certificate pool, not an HTTP exception.
+
 ## Repository audit checkpoint — 2026-12-02
 
 The repository was included in the Euryphos server/agent production-readiness review.

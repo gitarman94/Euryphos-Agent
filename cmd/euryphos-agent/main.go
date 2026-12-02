@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,15 +43,16 @@ func (e *HTTPStatusError) Error() string {
 }
 
 type Config struct {
-	ServerURL       string `json:"server_url"`
-	AllowInsecureHTTP bool `json:"allow_insecure_http"`
-	DeviceID        string `json:"device_id"`
-	DeviceToken     string `json:"device_token"`
-	IntervalSeconds int    `json:"interval_seconds"`
-	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
-	JobTimeoutSeconds int `json:"job_timeout_seconds"`
-	Privacy         PrivacyConfig `json:"privacy"`
-	PendingJob      *PendingJob   `json:"pending_job,omitempty"`
+	ServerURL                string        `json:"server_url"`
+	ServerCAFile             string        `json:"server_ca_file,omitempty"`
+	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
+	DeviceID                 string        `json:"device_id"`
+	DeviceToken              string        `json:"device_token"`
+	IntervalSeconds          int           `json:"interval_seconds"`
+	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
+	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
+	Privacy                  PrivacyConfig `json:"privacy"`
+	PendingJob               *PendingJob   `json:"pending_job,omitempty"`
 }
 
 type PrivacyConfig struct {
@@ -94,8 +99,92 @@ func validateServerURL(raw string, allowInsecureHTTP bool) error {
 	}
 }
 
+const maxServerCABundleBytes = 1 << 20
+
+func loadServerCAPool(path string) (*x509.CertPool, error) {
+	if path == "" || strings.TrimSpace(path) != path {
+		return nil, errors.New("server CA bundle path must be non-empty and contain no surrounding whitespace")
+	}
+	linkInfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspect server CA bundle: %w", err)
+	}
+	if linkInfo.Mode()&os.ModeSymlink != 0 || !linkInfo.Mode().IsRegular() {
+		return nil, errors.New("server CA bundle must be a regular non-symlink file")
+	}
+	if linkInfo.Size() <= 0 || linkInfo.Size() > maxServerCABundleBytes {
+		return nil, fmt.Errorf("server CA bundle size must be between 1 byte and %d bytes", maxServerCABundleBytes)
+	}
+	if runtime.GOOS != "windows" && linkInfo.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("server CA bundle must not be group-writable or world-writable")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open server CA bundle: %w", err)
+	}
+	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect opened server CA bundle: %w", err)
+	}
+	if !os.SameFile(linkInfo, openedInfo) {
+		return nil, errors.New("server CA bundle changed while it was being opened")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxServerCABundleBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read server CA bundle: %w", err)
+	}
+	if len(data) == 0 || len(data) > maxServerCABundleBytes {
+		return nil, fmt.Errorf("server CA bundle size must be between 1 byte and %d bytes", maxServerCABundleBytes)
+	}
+
+	roots, err := x509.SystemCertPool()
+	if err != nil || roots == nil {
+		// A machine without an accessible system store can still use an
+		// explicitly provisioned enterprise root bundle.
+		roots = x509.NewCertPool()
+	}
+	remaining := data
+	count := 0
+	for {
+		remaining = bytes.TrimSpace(remaining)
+		if len(remaining) == 0 {
+			break
+		}
+		if !bytes.HasPrefix(remaining, []byte("-----BEGIN ")) {
+			return nil, errors.New("server CA bundle contains invalid or trailing non-PEM data")
+		}
+		block, rest := pem.Decode(remaining)
+		if block == nil {
+			return nil, errors.New("server CA bundle contains invalid or trailing non-PEM data")
+		}
+		if block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+			return nil, errors.New("server CA bundle may contain only PEM CERTIFICATE blocks")
+		}
+		certificates, parseErr := x509.ParseCertificates(block.Bytes)
+		if parseErr != nil || len(certificates) != 1 {
+			return nil, errors.New("server CA bundle contains an invalid certificate")
+		}
+		certificate := certificates[0]
+		if !certificate.IsCA || !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
+			return nil, fmt.Errorf("server CA bundle certificate %q is not a valid CA signing certificate", certificate.Subject.String())
+		}
+		roots.AddCert(certificate)
+		count++
+		remaining = rest
+	}
+	if count == 0 {
+		return nil, errors.New("server CA bundle contains no CA certificates")
+	}
+	return roots, nil
+}
+
 func newHTTPClient() *http.Client {
-	return &http.Client{
+	return newHTTPClientWithRoots(nil)
+}
+
+func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
+	client := &http.Client{
 		Timeout: 20 * time.Second,
 		// The agent API is a fixed base URL. Never forward device credentials
 		// through redirects, including same-host HTTPS-to-HTTP downgrades.
@@ -103,6 +192,26 @@ func newHTTPClient() *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+	if roots != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+		}
+		client.Transport = transport
+	}
+	return client
+}
+
+func newHTTPClientWithCAFile(path string) (*http.Client, error) {
+	if path == "" {
+		return newHTTPClient(), nil
+	}
+	roots, err := loadServerCAPool(path)
+	if err != nil {
+		return nil, err
+	}
+	return newHTTPClientWithRoots(roots), nil
 }
 
 func normalizeJobTimeoutSeconds(value int) int {
@@ -136,7 +245,11 @@ func main() {
 		cfg.InventoryIntervalSeconds = 900
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
-	c := &Client{cfg: cfg, http: newHTTPClient(), configPath: *configPath}
+	httpClient, err := newHTTPClientWithCAFile(cfg.ServerCAFile)
+	if err != nil {
+		fatal("Invalid server CA trust configuration: " + err.Error())
+	}
+	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
 			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
