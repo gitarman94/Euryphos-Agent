@@ -58,7 +58,7 @@ The following records separate confirmed direction from current implementation a
 |---|---|---|---|
 | DEC-005 | Is mTLS mandatory for all normal Agent traffic after enrollment, with bearer authentication limited to a tightly scoped bootstrap/recovery path? | Determines authentication, ingress, credential lifecycle, enrollment and recovery. | **OPEN OWNER DECISION** |
 | DEC-006 | Should Agent API traffic have its own hostname/listener/certificate, separate from the admin-console HTTPS listener, or may the API share a TLS listener while remaining a separate headless API surface? | Determines ingress topology, TLS identity and firewall configuration. | **OPEN OWNER DECISION** |
-| DEC-007 | Should the explicit HTTP test exception be removed entirely, or retained only as a build/test-lab option that cannot be enabled in production packages? | Determines whether any plaintext Agent mode remains available. | **OPEN OWNER DECISION** |
+| DEC-007 | **SUPERSEDED by DEC-052** | Agent HTTP mode/test exception is not an approved product mode. Agent-to-server traffic must use HTTPS; remove the persisted HTTP exception from production builds and use HTTPS test fixtures. |
 | DEC-008 | What formal assurance baseline applies: for example, CMMC 2.0 / NIST SP 800-171, NIST SP 800-53 controls, FIPS 140-3 validated cryptography, a customer-specific overlay, or a hardening target without a certification claim? | Drives crypto modules, evidence, access control, logging, development and release qualification. | **OPEN OWNER DECISION** |
 | DEC-009 | What administrator authentication is required at first release: local accounts with MFA, enterprise SSO/SAML/OIDC, smart-card/PIV/CAC integration, or staged support? | Changes the identity provider, session model and operator workflow. | **OPEN OWNER DECISION** |
 | DEC-010 | What privilege model should the Agent use for system-wide inventory and administrative actions: one elevated service, least-privilege service plus narrowly scoped privileged helper, or a platform-specific hybrid? | Affects service design, installers, threat surface and supported actions. | **OPEN OWNER DECISION** |
@@ -781,7 +781,7 @@ The P5.1.2 runtime trust bundle is configurable before the first enrollment thro
 - For an already enrolled agent, add or change `server_ca_file` in the root/Administrator-protected config and restart the service.
 - The CI workflow checks the installer option and config write; shell syntax remains required.
 
-The server HTTPS listener (when `EURYPHOS_HTTPS_ENABLED=true`) also serves `/api/` on the same HTTPS origin, default port 443. The separate compatibility API listener on port 80 remains plaintext and is for legacy/trusted-network use only.
+Historical implementation note (superseded by DEC-052): older server builds used opt-in HTTPS and a plaintext port-80 compatibility API. Do not use this as deployment guidance. The required design is HTTPS-only from first launch with no port-80 listener.
 
 ## P5.1.3a — Linux endpoint-local device key and CSR foundation
 
