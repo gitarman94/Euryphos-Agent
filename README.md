@@ -4,7 +4,7 @@
 
 Euryphos-Agent runs on managed Windows and Linux computers and communicates outbound to a central [Euryphos Server](https://github.com/gitarman94/Euryphos). This repository contains endpoint code only. It does not contain the management server, operator console, SQLite database, or server deployment.
 
-> **Development status: early development — not production-ready.** Device certificate issuance is implemented, and a separate Agent mTLS transport is under review on branch `p5-1-3c2-agent-mtls-client`; it is not yet merged or qualified against the matching server listener. The agent now has an initial Linux systemd installer for source checkouts and packaged Linux binaries. It has not yet completed a real endpoint-to-server qualification on Linux or Windows. Patch deployment, software deployment, configuration enforcement, signed self-update, Windows service installation, and full recovery/security hardening are not complete. Do not deploy it to production fleets.
+> **Development status: early development — not production-ready.** Device certificate issuance is implemented, and a separate Agent mTLS transport is under review on branch `p5-1-3c2-agent-mtls-client-rebased`; it is not yet merged or qualified against the matching server listener. The agent now has an initial Linux systemd installer for source checkouts and packaged Linux binaries. It has not yet completed a real endpoint-to-server qualification on Linux or Windows. Patch deployment, software deployment, configuration enforcement, signed self-update, Windows service installation, and full recovery/security hardening are not complete. Do not deploy it to production fleets.
 
 ## Two-repository architecture
 
