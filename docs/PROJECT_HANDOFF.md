@@ -684,6 +684,21 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
 
+## P5.1.3c2 — Agent-side dedicated mTLS transport (implementation branch)
+
+**Implemented on branch `p5-1-3c2-agent-mtls-client`; not yet merged or qualified against the server listener.**
+
+- Adds optional `agent_api_url` / `EURYPHOS_AGENT_API_URL` to identify the dedicated Agent API listener independently of the browser/legacy HTTPS origin.
+- Device heartbeat, inventory, job claim/result and claim-reconciliation requests use that dedicated URL when configured. Enrollment and the one-time approved-device certificate request remain on the existing HTTPS origin.
+- The dedicated transport presents the endpoint's protected P-256 key and issued leaf-plus-intermediate chain. The chain and key are re-read and checked against the exact device ID, URI SAN, client-auth EKU, key usage, issuer relationship and validity window at each TLS handshake.
+- Device API requests on the dedicated listener contain **no bearer Authorization header**. If the certificate is missing, malformed, expired or cannot be loaded, the request fails closed; it does not retry or fall back to the bearer endpoint.
+- While the endpoint is awaiting administrator approval, it retries certificate issuance over the existing HTTPS enrollment origin and does not send normal device API traffic over the legacy bearer route when dedicated mTLS is configured.
+- The listener URL must be HTTPS. Existing `server_ca_file` trust is reused for its server certificate verification; normal hostname and chain verification remain enabled. Redirects remain refused.
+- The implementation is currently Linux-only because Windows DPAPI-backed and macOS Keychain-backed device private-key storage are not implemented.
+- Added tests for certificate presentation, bearer-header absence, dedicated-listener routing and refusal to fall back when the client certificate is unavailable.
+
+**Validation boundary:** this branch has not yet passed GitHub Actions or a live handshake against the matching server P5.1.3c listener. Do not configure `agent_api_url` in production until the server listener is merged and the cross-repository integration test passes. Legacy bearer transport remains available only when the dedicated mTLS URL is not configured; enabling the URL is an explicit fail-closed cutover, not an automatic fallback mode.
+
 ## P5.1.3b — Endpoint CSR submission and protected certificate receipt
 
 **Merged in Agent PR #5 at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`.** The matching server implementation is Euryphos PR #46 at `12c3cbb9920abe5e03c92166652e0c416560c65a`. Agent PR checks #46884539366/#46884798020 and post-merge `main` #46885041518 passed. Server PR checks #46885323497/#46885337755 passed; its post-merge `main` run #46885718604 is the current gate.
