@@ -623,7 +623,7 @@ This milestone adds a runtime security boundary that was missing from the first 
 - HTTP is rejected unless the root/Administrator-protected config explicitly contains `allow_insecure_http: true`.
 - The Linux installer writes this flag only after the operator explicitly uses `--allow-http` or confirms the interactive warning. The setting is persisted in the local JSON config; an installer prompt without a persisted setting is not treated as durable authorization.
 - Upgrade/repair checks existing configuration. Existing HTTP configs from versions that did not persist consent fail closed until the operator migrates to HTTPS or explicitly reruns with `--allow-http` for an isolated test LAN. Existing HTTPS configs have the insecure flag reset to false.
-- Tests cover HTTPS, explicit HTTP opt-in, legacy HTTP config rejection, invalid schemes, URL userinfo, paths, query/fragment and malformed inputs.
+- Tests cover HTTPS, explicit HTTP opt-in, legacy HTTP config rejection, invalid schemes, URL userinfo, paths, query/fragment, malformed inputs and the refusal to follow redirects to an unencrypted endpoint.
 
 This is transport-scheme hardening only. It is not mutual TLS, device certificate enrollment, certificate rotation/revocation, signed command authentication, Windows service support, or real endpoint qualification. Do not use HTTP outside an isolated test LAN.
 
