@@ -46,7 +46,6 @@ type Config struct {
 	ServerURL                string        `json:"server_url"`
 	AgentAPIURL              string        `json:"agent_api_url,omitempty"`
 	ServerCAFile             string        `json:"server_ca_file,omitempty"`
-	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
 	DeviceID                 string        `json:"device_id"`
 	DeviceToken              string        `json:"device_token"`
 	DevicePrivateKeyFile     string        `json:"device_private_key_file,omitempty"`
@@ -77,14 +76,12 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
-func validateServerURL(raw string, allowInsecureHTTP bool) error {
+func validateServerURL(raw string) error {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return errors.New("server URL must be an absolute HTTPS URL without surrounding whitespace")
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("parse server URL: %w", err)
-	}
+	if err != nil { return fmt.Errorf("parse server URL: %w", err) }
 	if parsed.Host == "" || parsed.Hostname() == "" {
 		return errors.New("server URL must include a host")
 	}
@@ -92,17 +89,16 @@ func validateServerURL(raw string, allowInsecureHTTP bool) error {
 		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return errors.New("server URL must not contain credentials, a path, query, or fragment")
 	}
-	switch parsed.Scheme {
-	case "https":
-		return nil
-	case "http":
-		if allowInsecureHTTP {
-			return nil
-		}
-		return errors.New("unencrypted HTTP is disabled; use HTTPS or explicitly allow HTTP only for an isolated test LAN")
-	default:
-		return errors.New("server URL must use HTTPS; HTTP requires an explicit local allow_insecure_http setting")
+	if parsed.Scheme != "https" {
+		return errors.New("Euryphos requires HTTPS; plaintext HTTP is never permitted")
 	}
+	if parsed.Port() != "" {
+		port, parseErr := strconv.Atoi(parsed.Port())
+		if parseErr != nil || port < 1 || port > 65535 {
+			return errors.New("server URL contains an invalid port")
+		}
+	}
+	return nil
 }
 
 const maxServerCABundleBytes = 1 << 20
@@ -172,8 +168,20 @@ func loadServerCAPool(path string) (*x509.CertPool, error) {
 			return nil, errors.New("server CA bundle contains an invalid certificate")
 		}
 		certificate := certificates[0]
-		if !certificate.IsCA || !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
-			return nil, fmt.Errorf("server CA bundle certificate %q is not a valid CA signing certificate", certificate.Subject.String())
+		if certificate.IsCA {
+			if !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
+				return nil, fmt.Errorf("server CA bundle certificate %q is not a valid CA signing certificate", certificate.Subject.String())
+			}
+		} else {
+			// A standalone self-signed HTTPS leaf may be installed as an
+			// explicit pin. It is never accepted as an arbitrary leaf or as
+			// permission to skip hostname/validity verification.
+			if !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+				len(certificate.ExtKeyUsage) != 1 || certificate.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+				len(certificate.UnknownExtKeyUsage) != 0 || !bytes.Equal(certificate.RawSubject, certificate.RawIssuer) ||
+				certificate.CheckSignatureFrom(certificate) != nil {
+				return nil, fmt.Errorf("non-CA server trust certificate %q is not a valid self-signed ServerAuth leaf", certificate.Subject.String())
+			}
 		}
 		roots.AddCert(certificate)
 		count++
@@ -244,7 +252,7 @@ func main() {
 		cfg.AgentAPIURL = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_API_URL"))
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
+	if err := validateServerURL(cfg.ServerURL); err != nil {
 		fatal("Invalid server URL: " + err.Error())
 	}
 	if cfg.AgentAPIURL != "" {
