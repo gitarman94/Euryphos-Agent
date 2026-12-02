@@ -25,6 +25,8 @@ const (
 )
 
 var commonNameOID = asn1.ObjectIdentifier{2, 5, 4, 3}
+var extensionRequestOID = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 14}
+var subjectAltNameOID = asn1.ObjectIdentifier{2, 5, 29, 17}
 
 // endpointDeviceIdentityPaths derives stable files beside the protected agent
 // configuration. The private key never belongs in the JSON configuration.
@@ -158,8 +160,10 @@ func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) er
 		len(request.DNSNames) != 0 || len(request.IPAddresses) != 0 || len(request.EmailAddresses) != 0 {
 		return errors.New("endpoint CSR SANs do not exactly match the device ID")
 	}
-	if len(request.Extensions) != 1 || !request.Extensions[0].Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) ||
-		len(request.Attributes) != 0 {
+	if len(request.Extensions) != 1 || !request.Extensions[0].Id.Equal(subjectAltNameOID) ||
+		len(request.Attributes) != 1 || !request.Attributes[0].Type.Equal(extensionRequestOID) ||
+		len(request.Attributes[0].Value) != 1 || len(request.Attributes[0].Value[0]) != 1 ||
+		!request.Attributes[0].Value[0][0].Type.Equal(subjectAltNameOID) {
 		return errors.New("endpoint CSR contains unexpected requested extensions or attributes")
 	}
 	return nil
