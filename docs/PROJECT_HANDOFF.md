@@ -681,13 +681,13 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 
 - **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server validates and issues only for the matching approved device, and the agent stores the returned public certificate chain protected. Bearer authentication remains active.
 - **P5.1.3c1 — server listener:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. The server implementation is on a separate unmerged feature branch; merge and CI review are still required.
-- **P5.1.3c2 — Agent client:** implemented on branch `p5-1-3c2-agent-mtls-client`; dedicated URL routing, client-certificate presentation, no bearer header on device routes, and fail-closed behavior are added. PR CI and live cross-repository qualification remain.
+- **P5.1.3c2 — Agent client:** implemented on branch `p5-1-3c2-agent-mtls-client`; dedicated URL routing, client-certificate presentation, no bearer header on device routes, and fail-closed behavior are added. PR CI is now enabled by the merged Agent CI workflow (PR #8, merge commit `d63cf861b84a0b1649bc40cdb451778256d31a55`); the live cross-repository qualification remains.
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
 
 ## P5.1.3c2 — Agent-side dedicated mTLS transport (implementation branch)
 
-**Implemented on branch `p5-1-3c2-agent-mtls-client`; not yet merged or qualified against the server listener.**
+**Open PR #7 on branch `p5-1-3c2-agent-mtls-client`; not yet merged or qualified against the server listener.**
 
 - Adds optional `agent_api_url` / `EURYPHOS_AGENT_API_URL` to identify the dedicated Agent API listener independently of the browser/legacy HTTPS origin.
 - Device heartbeat, inventory, job claim/result and claim-reconciliation requests use that dedicated URL when configured. Enrollment and the one-time approved-device certificate request remain on the existing HTTPS origin.
