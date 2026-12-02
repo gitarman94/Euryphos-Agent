@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"strings"
 	"time"
 )
 
@@ -172,7 +171,7 @@ func (c *Client) ensureEndpointDeviceCertificateRenewal(ctx context.Context, act
 	if err != nil {
 		return fmt.Errorf("inspect staged renewal certificate: %w", err)
 	}
-	if hasKey != hasCSR || hasKey != hasCertificate && hasCertificate {
+	if hasKey != hasCSR || (hasCertificate && (!hasKey || !hasCSR)) {
 		return errors.New("staged endpoint renewal files are incomplete; refusing to replace any staged identity")
 	}
 	if !hasKey {
@@ -246,7 +245,7 @@ func (c *Client) ensureEndpointDeviceCertificateRenewal(ctx context.Context, act
 	if err != nil {
 		return err
 	}
-	if !stagedLeaf.NotAfter.After(activeLeaf.NotAfter) || !stagedLeaf.NotAfter.After(activeLeaf.NotAfter) ||
+	if !stagedLeaf.NotAfter.After(activeLeaf.NotAfter) ||
 		!stagedLeaf.NotAfter.Equal(expiresAt) || !stagedLeaf.NotBefore.Equal(issuedAt) ||
 		!strings.EqualFold(stagedFingerprint, out.FingerprintSHA256) ||
 		!strings.EqualFold(stagedSerial, out.SerialNumber) {
