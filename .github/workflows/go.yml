@@ -31,6 +31,14 @@ jobs:
           grep -Fq "gh release create" .github/workflows/release.yml
       - name: Check Linux installer syntax
         run: bash -n scripts/install.sh
+      - name: Verify agent transport security contract
+        shell: bash
+        run: |
+          grep -Fq 'allow_insecure_http: $allow_insecure_http' scripts/install.sh
+          grep -Fq 'validate_existing_config_transport' scripts/install.sh
+          grep -Fq 'validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP)' cmd/euryphos-agent/main.go
+          grep -Fq 'unencrypted HTTP is disabled' cmd/euryphos-agent/main.go
+          grep -Fq 'http.ErrUseLastResponse' cmd/euryphos-agent/main.go
       - name: Check tests
         run: go test ./...
       - name: Run vet

@@ -1,0 +1,116 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestValidateServerURL(t *testing.T) {
+	tests := []struct {
+		name             string
+		serverURL        string
+		allowInsecureHTTP bool
+		wantErr          bool
+	}{
+		{name: "https", serverURL: "https://euryphos.example.com", wantErr: false},
+		{name: "https with port", serverURL: "https://euryphos.example.com:8443", wantErr: false},
+		{name: "https root slash", serverURL: "https://euryphos.example.com/", wantErr: false},
+		{name: "http denied by default", serverURL: "http://euryphos.example.com", wantErr: true},
+		{name: "http explicitly allowed for test LAN", serverURL: "http://192.0.2.10:8080", allowInsecureHTTP: true, wantErr: false},
+		{name: "http slash explicitly allowed", serverURL: "http://192.0.2.10/", allowInsecureHTTP: true, wantErr: false},
+		{name: "unsupported scheme", serverURL: "ftp://euryphos.example.com", allowInsecureHTTP: true, wantErr: true},
+		{name: "relative URL", serverURL: "euryphos.example.com", wantErr: true},
+		{name: "missing host", serverURL: "https://", wantErr: true},
+		{name: "userinfo", serverURL: "https://user:password@euryphos.example.com", wantErr: true},
+		{name: "path", serverURL: "https://euryphos.example.com/api", wantErr: true},
+		{name: "query", serverURL: "https://euryphos.example.com?token=x", wantErr: true},
+		{name: "empty query", serverURL: "https://euryphos.example.com?", wantErr: true},
+		{name: "fragment", serverURL: "https://euryphos.example.com#api", wantErr: true},
+		{name: "leading whitespace", serverURL: " https://euryphos.example.com", wantErr: true},
+		{name: "invalid port", serverURL: "https://euryphos.example.com:bad", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateServerURL(tt.serverURL, tt.allowInsecureHTTP)
+			if tt.wantErr && err == nil {
+				t.Fatalf("validateServerURL(%q) unexpectedly succeeded", tt.serverURL)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("validateServerURL(%q) returned unexpected error: %v", tt.serverURL, err)
+			}
+		})
+	}
+}
+
+func TestLegacyHTTPConfigFailsClosed(t *testing.T) {
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"server_url":"http://192.0.2.10"}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AllowInsecureHTTP {
+		t.Fatal("legacy config unexpectedly enabled unencrypted HTTP")
+	}
+	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err == nil {
+		t.Fatal("legacy HTTP config without explicit consent must be rejected")
+	}
+
+	if err := json.Unmarshal([]byte(`{"server_url":"http://192.0.2.10","allow_insecure_http":true}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowInsecureHTTP {
+		t.Fatal("explicit HTTP consent was not loaded from configuration")
+	}
+	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
+		t.Fatalf("explicitly permitted test-LAN HTTP was rejected: %v", err)
+	}
+}
+
+func TestHTTPSDoesNotNeedInsecureHTTPConsent(t *testing.T) {
+	cfg := Config{ServerURL: "https://euryphos.example.com"}
+	if cfg.AllowInsecureHTTP {
+		t.Fatal("insecure HTTP consent must default to false")
+	}
+	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
+		t.Fatalf("HTTPS should be accepted without an exception: %v", err)
+	}
+}
+
+func TestTransportValidationErrorIsActionable(t *testing.T) {
+	err := validateServerURL("http://192.0.2.10", false)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") || !strings.Contains(err.Error(), "isolated test LAN") {
+		t.Fatalf("expected actionable HTTP rejection, got %v", err)
+	}
+}
+
+func TestAgentHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	targetHit := make(chan struct{}, 1)
+	insecureTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit <- struct{}{}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer insecureTarget.Close()
+
+	secureServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, insecureTarget.URL+"/device", http.StatusFound)
+	}))
+	defer secureServer.Close()
+
+	client := newHTTPClient()
+	client.Transport = secureServer.Client().Transport
+	response, err := client.Get(secureServer.URL)
+	if err != nil {
+		t.Fatalf("HTTPS request failed: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("expected redirect response to be returned without following it, got %d", response.StatusCode)
+	}
+	select {
+	case <-targetHit:
+		t.Fatal("agent followed an HTTPS redirect to an unencrypted HTTP endpoint")
+	default:
+	}
+}
