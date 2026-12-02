@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -147,12 +146,16 @@ func TestLoadServerCAPoolAcceptsSelfSignedServerLeafPin(t *testing.T) {
 	if response.StatusCode != http.StatusOK { t.Fatalf("HTTP status=%d, want 200",response.StatusCode) }
 
 	// Trusting this certificate must not disable hostname verification.
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion:tls.VersionTLS12,RootCAs:func()*x509.CertPool{pool,e:=loadServerCAPool(path);if e!=nil{t.Fatal(e)};return pool}()}
-	wrongNameClient := &http.Client{Transport:transport,Timeout:5*time.Second}
-	if _, err := wrongNameClient.Get(strings.Replace(server.URL,"127.0.0.1","localhost",1)); err == nil {
+	pool, err := loadServerCAPool(path)
+	if err != nil { t.Fatal(err) }
+	rawConn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 5*time.Second)
+	if err != nil { t.Fatal(err) }
+	_ = rawConn.SetDeadline(time.Now().Add(5*time.Second))
+	tlsConn := tls.Client(rawConn, &tls.Config{MinVersion:tls.VersionTLS12,RootCAs:pool,ServerName:"localhost"})
+	if err := tlsConn.Handshake(); err == nil {
 		t.Fatal("self-signed pin unexpectedly bypassed hostname verification")
 	}
+	_ = tlsConn.Close()
 }
 
 func TestLoadServerCAPoolAcceptsValidCA(t *testing.T) {
