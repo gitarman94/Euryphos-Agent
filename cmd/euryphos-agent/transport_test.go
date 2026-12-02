@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -80,5 +82,35 @@ func TestTransportValidationErrorIsActionable(t *testing.T) {
 	err := validateServerURL("http://192.0.2.10", false)
 	if err == nil || !strings.Contains(err.Error(), "HTTPS") || !strings.Contains(err.Error(), "isolated test LAN") {
 		t.Fatalf("expected actionable HTTP rejection, got %v", err)
+	}
+}
+
+func TestAgentHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	targetHit := make(chan struct{}, 1)
+	insecureTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit <- struct{}{}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer insecureTarget.Close()
+
+	secureServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, insecureTarget.URL+"/device", http.StatusFound)
+	}))
+	defer secureServer.Close()
+
+	client := newHTTPClient()
+	client.Transport = secureServer.Client().Transport
+	response, err := client.Get(secureServer.URL)
+	if err != nil {
+		t.Fatalf("HTTPS request failed: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("expected redirect response to be returned without following it, got %d", response.StatusCode)
+	}
+	select {
+	case <-targetHit:
+		t.Fatal("agent followed an HTTPS redirect to an unencrypted HTTP endpoint")
+	default:
 	}
 }
