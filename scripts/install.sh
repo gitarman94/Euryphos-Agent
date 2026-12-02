@@ -173,6 +173,7 @@ configure_first_enrollment() {
   local enrollment_username="${EURYPHOS_ENROLLMENT_USERNAME:-}"
   local enrollment_password="${EURYPHOS_ENROLLMENT_PASSWORD:-}"
   local allow_http="${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
+  local allow_insecure_http=false
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -212,6 +213,7 @@ configure_first_enrollment() {
       read -r -p "Type YES to continue with unencrypted HTTP: " confirmation </dev/tty
       [[ "$confirmation" == "YES" ]] || die "HTTP enrollment was not confirmed."
     fi
+    allow_insecure_http=true
   fi
 
   if [[ -z "$enrollment_username" ]]; then
@@ -235,8 +237,9 @@ configure_first_enrollment() {
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq -n --arg server_url "$server_url" '{
+  jq -n --arg server_url "$server_url" --argjson allow_insecure_http "$allow_insecure_http" '{
     server_url: $server_url,
+    allow_insecure_http: $allow_insecure_http,
     interval_seconds: 30,
     inventory_interval_seconds: 900,
     job_timeout_seconds: 14400,
@@ -249,6 +252,41 @@ configure_first_enrollment() {
   ok "Server configuration saved; account credentials remain memory-only"
 }
 
+validate_existing_config_transport() {
+  local server_url allow_insecure_http temporary
+  server_url="$(jq -er '.server_url | select(type == "string" and length > 0)' "$CONFIG_FILE")" ||
+    die "Existing agent configuration has no valid server URL."
+  validate_server_url "$server_url"
+
+  case "$server_url" in
+    https://*)
+      allow_insecure_http=false
+      ;;
+    http://*)
+      if jq -e '.allow_insecure_http == true' "$CONFIG_FILE" >/dev/null 2>&1; then
+        return 0
+      fi
+      [[ "${EURYPHOS_ALLOW_INSECURE_HTTP:-}" == "1" ]] ||
+        die "Existing agent configuration uses HTTP without recorded consent. Re-run with --allow-http only for an isolated test LAN."
+      allow_insecure_http=true
+      ;;
+    *)
+      die "Existing agent configuration must use HTTPS; HTTP requires an explicit --allow-http exception."
+      ;;
+  esac
+
+  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
+  if ! jq --argjson allow_insecure_http "$allow_insecure_http" \
+    '.allow_insecure_http = $allow_insecure_http' "$CONFIG_FILE" >"$temporary"; then
+    rm -f "$temporary"
+    die "Could not update agent transport permission in the configuration."
+  fi
+  chmod 0600 "$temporary"
+  chown root:root "$temporary"
+  mv -f "$temporary" "$CONFIG_FILE"
+  chmod 0600 "$CONFIG_FILE"
+  chown root:root "$CONFIG_FILE"
+}
 build_agent() {
   local source_id build_id stage_dir release_dir
   source_id="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || printf 'source')"
@@ -347,6 +385,8 @@ run_install_or_upgrade() {
     [[ -f "$CONFIG_FILE" ]] || die "No agent configuration exists. Use 'install' for first enrollment."
     [[ -e "$CURRENT_LINK" ]] || die "No installed agent binary exists. Use 'install' to create a new installation."
   fi
+
+  validate_existing_config_transport
 
   check_source_and_toolchain
   previous_target="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
