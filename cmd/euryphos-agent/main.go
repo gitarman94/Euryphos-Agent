@@ -249,8 +249,8 @@ func main() {
 	}
 	if cfg.AgentAPIURL != "" {
 		cfg.AgentAPIURL = strings.TrimRight(cfg.AgentAPIURL, "/")
-		if err := validateServerURL(cfg.AgentAPIURL, false); err != nil {
-			fatal("Invalid dedicated Agent API URL: " + err.Error())
+		if err := validateAgentMTLSURLs(cfg.ServerURL, cfg.AgentAPIURL); err != nil {
+			fatal("Invalid dedicated Agent mTLS configuration: " + err.Error())
 		}
 	}
 	if cfg.IntervalSeconds < 5 {
