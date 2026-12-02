@@ -142,7 +142,7 @@ func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) er
 		return err
 	}
 	publicKey, ok := request.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() ||
+	if !ok || publicKey.Curve == nil || publicKey.Curve.Params().Name != elliptic.P256().Params().Name ||
 		publicKey.X.Cmp(privateKey.X) != 0 || publicKey.Y.Cmp(privateKey.Y) != 0 {
 		return errors.New("endpoint CSR public key does not match the stored P-256 private key")
 	}
@@ -216,8 +216,10 @@ func inspectProtectedIdentityFile(path string, maxBytes int64) ([]byte, bool, er
 	if linkInfo.Size() <= 0 || linkInfo.Size() > maxBytes {
 		return nil, false, errors.New("endpoint identity file size is outside the allowed bound")
 	}
-	if runtime.GOOS != "windows" && linkInfo.Mode().Perm()&0077 != 0 {
-		return nil, false, errors.New("endpoint identity file must not be accessible by group or other users")
+	if runtime.GOOS != "windows" && (linkInfo.Mode().Perm()&0077 != 0 ||
+		linkInfo.Mode().Perm()&0400 == 0 ||
+		linkInfo.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0) {
+		return nil, false, errors.New("endpoint identity file must be owner-readable only and must not have special mode bits")
 	}
 	file, err := os.Open(path)
 	if err != nil {
