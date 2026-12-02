@@ -50,6 +50,7 @@ type Config struct {
 	DeviceToken              string        `json:"device_token"`
 	DevicePrivateKeyFile     string        `json:"device_private_key_file,omitempty"`
 	DeviceCSRFile            string        `json:"device_csr_file,omitempty"`
+	DeviceCertificateFile    string        `json:"device_certificate_file,omitempty"`
 	IntervalSeconds          int           `json:"interval_seconds"`
 	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
 	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
@@ -67,6 +68,7 @@ type Client struct {
 	http *http.Client
 	configPath string
 	lastInventoryAt time.Time
+	lastDeviceCertificateAttempt time.Time
 	heartbeatPayload map[string]any
 }
 
@@ -317,6 +319,13 @@ func (c *Client) cycle(ctx context.Context) error {
 	heartbeat := c.heartbeatData()
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
+	}
+	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
+		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
+		c.lastDeviceCertificateAttempt = time.Now()
+		if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate:", err)
+		}
 	}
 	// A persisted job always takes precedence over a new poll. In particular,
 	// a job interrupted during execution is reported as uncertain rather than
