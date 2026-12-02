@@ -34,11 +34,13 @@ The following records separate confirmed direction from current implementation a
 | DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
 | DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
 | DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
+| DEC-052 | **OWNER-APPROVED** | HTTPS is mandatory for every Euryphos application endpoint from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate. Setup must also support routine certificate replacement/updates on each server. Missing or invalid certificate material must block service startup rather than trigger HTTP fallback. |
 
 ### Current implementation facts — not approval
 
-- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists.
-- The server retains a plaintext compatibility API listener (currently documented on TCP 80). It must not be used for Agent traffic in a production design.
+- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists. This conflicts with DEC-052 and must be removed from production and test-facing product workflows.
+- The server still has opt-in HTTPS and a plaintext compatibility listener. This conflicts with DEC-052; the Agent must not use that listener, and the server must remove it before production qualification.
+- Self-signed server certificates require explicit trust provisioning on each Agent. Certificate-chain and hostname verification must remain enabled.
 - Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
 - The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
 - NATS broker/Master health-probe foundations exist. Persistent NATS Agent transport is not implemented.
@@ -76,9 +78,9 @@ The entries below are **OPEN OWNER DECISION** unless explicitly labelled otherwi
 | DEC-015 | Enrollment bootstrap | One-shot Agent enrollment sends an active server account's username/password to `POST /api/v1/enrollment` over the configured origin. The server creates a pending device and returns a unique device UUID plus bearer credential. After administrator approval, the Agent submits its Linux CSR using that bearer credential. | Should bootstrap use an admin/enroller account, a short-lived one-time enrollment token/code, pre-provisioned device identity, administrator-issued invitation, or a combination? What is the credential lifetime and who may issue/revoke it? |
 | DEC-016 | Device approval | New enrollments become pending and require an administrator to approve before normal device operations. | Should every device require manual approval, or can selected enrollment sources/groups auto-approve? What checks should be mandatory before approval (serial, TPM, AD domain, certificate, ownership)? |
 | DEC-017 | Device identity and duplicate handling | Server issues its own device UUID. Duplicate candidates are based on normalized SMBIOS UUID, with serial + manufacturer + model fallback. Admin chooses canonical record; merges/aliases preserve continuity. | Are these identity signals sufficient? Should TPM identity, motherboard replacement, VM cloning, reimaging, domain identity, or administrator-assigned identity participate? What should happen when signals conflict? |
-| DEC-018 | API ingress and TLS topology | Current server has an opt-in browser HTTPS listener that also serves same-origin `/api/` routes, a separate plaintext compatibility API listener (documented default TCP 80), and an opt-in dedicated Agent mTLS listener (documented default TCP 8443). | Should the Agent API use the same HTTPS listener as the admin console but remain a separate API surface, or have its own hostname/listener/certificate? Is TLS terminated directly by Euryphos or by a customer reverse proxy/load balancer? Define trusted proxy behavior and required ports. |
+| DEC-018 | API ingress and TLS topology | Current server code has opt-in browser HTTPS, a plaintext compatibility listener and an optional Agent mTLS listener. | Which HTTPS hostname/listener arrangement and TLS termination model should be used? Plaintext HTTP is prohibited by DEC-052. | **OPEN OWNER DECISION** |
 | DEC-019 | Device authentication after bootstrap | Bearer-authenticated device API remains the default when `agent_api_url` is not configured. When configured, the dedicated mTLS listener requires the client certificate and does not fall back to bearer. | Resolve DEC-005: mandatory per-device mTLS for all normal traffic, bearer-only device auth, or a hybrid? Define exact bootstrap and lost/expired-credential recovery boundaries. |
-| DEC-020 | HTTPS-only enforcement | Agent defaults to HTTPS, but a persisted explicit HTTP exception remains for isolated test use. Server's compatibility API listener is still plaintext. | Should HTTP be removed from Agent builds entirely, or retained only in a test-only build/profile? Should the production server refuse all Agent endpoints on plaintext listeners? |
+| DEC-020 | HTTPS-only enforcement | **SUPERSEDED by owner-approved DEC-052.** Current Agent/server code still contains plaintext paths. | Remove the Agent HTTP exception and server TCP 80 listener; use HTTPS for all application and loopback endpoints. | **RESOLVED — IMPLEMENTATION REQUIRED** |
 | DEC-021 | Agent dispatch transport | Current Agent polls the HTTPS/HTTP JSON API roughly every 30 seconds for one job at a time, then posts progress/results. No Agent push channel exists. | Is periodic HTTPS polling acceptable, or is lower-latency long-polling, Server-Sent Events, WebSocket, or another HTTPS-based mechanism required? Define expected dispatch latency and behavior behind proxies/firewalls. |
 | DEC-022 | NATS role | Current NATS package is pinned to v2.15.3 and configured as a loopback-only broker with mTLS/ACL protections. The optional Master client performs an authorized health probe; business subjects and Agent subscriptions are not enabled. | Should NATS remain for internal Master/service messaging, be removed, or be used for Agent commands? Agent NATS/WSS transport is **PROPOSED — NOT APPROVED** and is not implemented. |
 | DEC-023 | NATS endpoint architecture (proposal only) | Prior assistant documentation proposed one unique revocable identity per Agent, per-device NATS subjects/ACLs, a persistent outbound TLS or WSS connection, server-side durable job truth in SQLite, and reconnect synchronization. A 300,000-endpoint load-test example also appeared in the proposal. | Do not implement this proposal unless approved. If considered, decide whether Agent traffic is direct HTTPS or NATS-over-TLS/WSS, Core NATS vs JetStream, subject naming/permissions, durable delivery/replay, broker placement/cluster/failover, proxy support, and an actual capacity target. The 300,000 number is not an approved or tested capacity claim. |
@@ -116,6 +118,18 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 
 
 ---
+
+## Agent operator lifecycle — the simple path
+
+1. An administrator installs the server and completes HTTPS certificate setup.
+2. The endpoint installer is given the server's HTTPS address and the approved enrollment credential.
+3. The Agent registers as a pending device.
+4. The administrator approves the device in the Server Console.
+5. The Agent runs as a background service, sends inventory/check-ins and reports results for supported actions.
+
+The endpoint administrator should only need to supply the server address, trust material when using a private/self-signed server certificate, and an authorized enrollment credential. The Agent must not require a browser session. It must never use plaintext HTTP.
+
+**Current gap:** the Agent still contains a persisted HTTP test exception and the server still has a plaintext compatibility listener. Both must be removed to satisfy DEC-052. Existing references to port 80 or HTTP below are historical implementation notes, not permitted deployment instructions.
 
 ## 1. Purpose and project direction
 
