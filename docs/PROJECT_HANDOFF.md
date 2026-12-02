@@ -908,3 +908,30 @@ The repository was included in the Euryphos server/agent production-readiness re
 - No complete server-to-agent enrollment, approval, inventory, job execution, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
 Do not promote a platform to supported or label a release production-ready until its installer, service lifecycle, secure transport, inventory, job behavior, update/rollback and recovery paths pass documented real-target qualification.
+
+
+
+## Owner-approved scalability objective — no fixed endpoint ceiling
+
+**OWNER-APPROVED OBJECTIVE:** Design Euryphos for effectively unbounded horizontal growth; the eventual deployment may exceed one million managed endpoints. The previously mentioned 300,000 figure was an arbitrary example, not a ceiling, target or capacity claim.
+
+Literal infinite capacity cannot be guaranteed. The architecture must avoid arbitrary fixed ceilings and provide a credible path to horizontal partitioning, service scaling and capacity expansion. Actual capacity must be established by load tests and operational qualification at progressively larger scales.
+
+**Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
+
+**Not approved:** replacing SQLite, introducing a distributed database, NATS Agent transport, a particular sharding/partitioning scheme, multi-region deployment, clustering, or a fixed endpoint capacity. Present these as options with trade-offs and obtain owner approval before implementation.
+
+Required future design/validation:
+- Define endpoint-count and growth scenarios, including >1 million.
+- Model per-device state, inventory volume, telemetry, jobs, audit and certificate lifecycle at scale.
+- Identify partition keys and cross-partition operations without committing to a design prematurely.
+- Define service boundaries, statelessness, queueing/backpressure and failure isolation.
+- Benchmark enrollment, heartbeat, inventory ingestion, job dispatch/results, certificate renewal and audit throughput.
+- Test noisy-neighbor isolation, reconnect storms, server/broker/database failures, rolling upgrades and recovery.
+- Publish measured limits and tested topology; never describe a target as achieved capacity without evidence.
+
+
+
+## Standing owner working instructions
+
+Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
