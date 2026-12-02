@@ -115,3 +115,18 @@ func TestDeviceMTLSDoesNotFallBackWhenCertificateMissing(t *testing.T) {
 		t.Fatalf("legacy bearer endpoint received %d fallback requests, want 0", got)
 	}
 }
+
+func TestValidateAgentMTLSURLsRequiresHTTPSForBootstrap(t *testing.T) {
+	if err := validateAgentMTLSURLs("http://legacy.euryphos.test", "https://agent.euryphos.test:8443"); err == nil {
+		t.Fatal("mTLS configuration accepted an unencrypted enrollment/certificate origin")
+	}
+	if err := validateAgentMTLSURLs("https://euryphos.test", "http://agent.euryphos.test:8443"); err == nil {
+		t.Fatal("mTLS configuration accepted an unencrypted dedicated Agent API URL")
+	}
+	if err := validateAgentMTLSURLs("https://euryphos.test", "https://agent.euryphos.test:8443"); err != nil {
+		t.Fatalf("valid HTTPS mTLS endpoints rejected: %v", err)
+	}
+	if err := validateAgentMTLSURLs("http://test-lan.euryphos", ""); err != nil {
+		t.Fatalf("legacy non-mTLS mode should not be changed by the mTLS validator: %v", err)
+	}
+}
