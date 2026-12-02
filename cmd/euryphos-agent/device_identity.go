@@ -158,8 +158,9 @@ func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) er
 		len(request.DNSNames) != 0 || len(request.IPAddresses) != 0 || len(request.EmailAddresses) != 0 {
 		return errors.New("endpoint CSR SANs do not exactly match the device ID")
 	}
-	if len(request.Extensions) != 1 || !request.Extensions[0].Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) {
-		return errors.New("endpoint CSR contains unexpected requested extensions")
+	if len(request.Extensions) != 1 || !request.Extensions[0].Id.Equal(asn1.ObjectIdentifier{2, 5, 29, 17}) ||
+		len(request.Attributes) != 0 {
+		return errors.New("endpoint CSR contains unexpected requested extensions or attributes")
 	}
 	return nil
 }
@@ -171,6 +172,10 @@ func validatePrivateIdentityDirectory(path string) error {
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New("endpoint identity directory must be a real directory, not a symlink")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || filepath.Clean(resolved) != filepath.Clean(path) {
+		return errors.New("endpoint identity directory path must not traverse symlinks")
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return errors.New("endpoint identity directory must not be accessible by group or other users")
@@ -250,8 +255,12 @@ func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int)
 	if err := file.Chmod(0600); err != nil {
 		return fmt.Errorf("protect endpoint identity file: %w", err)
 	}
-	if _, err := file.Write(data); err != nil {
+	written, err := file.Write(data)
+	if err != nil {
 		return fmt.Errorf("write endpoint identity file: %w", err)
+	}
+	if written != len(data) {
+		return errors.New("endpoint identity file write was incomplete")
 	}
 	if err := file.Sync(); err != nil {
 		return fmt.Errorf("sync endpoint identity file: %w", err)
