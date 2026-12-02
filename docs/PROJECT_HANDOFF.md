@@ -8,6 +8,67 @@
 
 The agent is a separate Go endpoint project. The matching server handoff is [Euryphos Server — Project Context and Continuation Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md). Keep only this detailed handoff in `docs/`; do not recreate separate API, telemetry, status, installer, licensing-audit, or support-matrix Markdown files.
 
+## Owner approval and decision-status rules
+
+This document set distinguishes project-owner decisions from observed code and assistant proposals. Use these labels consistently:
+
+- **OWNER-APPROVED** — explicitly directed or confirmed by the project owner. Preserve the wording and scope; do not silently widen it.
+- **CURRENT IMPLEMENTATION — NOT PRODUCT APPROVAL** — factual description of code/configuration that exists today. Its existence does not mean the owner approved it as the final design or policy.
+- **PROPOSED — NOT APPROVED** — an assistant recommendation or design option. It must not be implemented as a product decision until the owner approves it.
+- **OPEN OWNER DECISION** — a material choice that requires an answer from the owner before implementation or rollout.
+- **SUPERSEDED** — a previous assumption or implementation choice that no longer represents the agreed direction.
+
+No assistant-created default, security policy, architecture choice, protocol, port, retention period, platform support claim, licensing interpretation, or customer-visible behavior becomes approved merely because it was coded, merged, documented, or passed CI. Existing implementation is evidence of current behavior, not evidence of owner approval. Ask before crossing a material decision boundary. Do not infer approval from silence or from a request to continue with unrelated work.
+
+For every material decision, record: a short ID; status; the owner's answer (or the proposal and why it is proposed); affected server/Agent components; resulting defaults and permitted overrides; security/operational consequences; and the milestone that implements and qualifies it. If the decision is open, keep the implementation or production rollout blocked at that boundary while continuing unrelated dependency-ready work.
+
+## Owner decision register — 2026-12-02
+
+The following records separate confirmed direction from current implementation and unresolved choices. This register is authoritative for scope control; detailed flows remain in the handoff and lifecycle documents.
+
+### Confirmed by the project owner
+
+| ID | Status | Direction |
+|---|---|---|
+| DEC-001 | **OWNER-APPROVED** | The Agent is a headless machine client. It communicates directly with the Euryphos machine API; it does not use a browser, browser UI, browser session, browser cookies, or administrator sign-in flow. Browser features belong to the administrator console only. |
+| DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
+| DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
+| DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
+
+### Current implementation facts — not approval
+
+- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists.
+- The server retains a plaintext compatibility API listener (currently documented on TCP 80). It must not be used for Agent traffic in a production design.
+- Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
+- The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
+- NATS broker/Master health-probe foundations exist. Persistent NATS Agent transport is not implemented.
+
+### Proposed, not approved
+
+- Make per-device mTLS mandatory for every normal Agent API request after a narrowly scoped HTTPS enrollment/bootstrap and certificate-issuance phase.
+- Remove bearer fallback from normal device operations once mTLS identity is established; define an explicitly controlled, audited recovery/bootstrap process for lost or expired identities.
+- Keep endpoint messaging on direct HTTPS API requests unless the owner explicitly approves another transport. NATS/WSS Agent transport must not be treated as selected or required.
+- Separate Agent API ingress from the administrator browser listener at the listener/hostname level. The requirement for API-only traffic is approved; whether it requires a separate port, hostname, or certificate role is not yet decided.
+
+### Open owner decisions — block dependent implementation
+
+| ID | Decision required | Why it matters | Status |
+|---|---|---|---|
+| DEC-005 | Is mTLS mandatory for all normal Agent traffic after enrollment, with bearer authentication limited to a tightly scoped bootstrap/recovery path? | Determines authentication, ingress, credential lifecycle, enrollment and recovery. | **OPEN OWNER DECISION** |
+| DEC-006 | Should Agent API traffic have its own hostname/listener/certificate, separate from the admin-console HTTPS listener, or may the API share a TLS listener while remaining a separate headless API surface? | Determines ingress topology, TLS identity and firewall configuration. | **OPEN OWNER DECISION** |
+| DEC-007 | Should the explicit HTTP test exception be removed entirely, or retained only as a build/test-lab option that cannot be enabled in production packages? | Determines whether any plaintext Agent mode remains available. | **OPEN OWNER DECISION** |
+| DEC-008 | What formal assurance baseline applies: for example, CMMC 2.0 / NIST SP 800-171, NIST SP 800-53 controls, FIPS 140-3 validated cryptography, a customer-specific overlay, or a hardening target without a certification claim? | Drives crypto modules, evidence, access control, logging, development and release qualification. | **OPEN OWNER DECISION** |
+| DEC-009 | What administrator authentication is required at first release: local accounts with MFA, enterprise SSO/SAML/OIDC, smart-card/PIV/CAC integration, or staged support? | Changes the identity provider, session model and operator workflow. | **OPEN OWNER DECISION** |
+| DEC-010 | What privilege model should the Agent use for system-wide inventory and administrative actions: one elevated service, least-privilege service plus narrowly scoped privileged helper, or a platform-specific hybrid? | Affects service design, installers, threat surface and supported actions. | **OPEN OWNER DECISION** |
+| DEC-011 | Should certificate renewal staging/activation be automatic under server policy, or should an administrator approve each device rotation (or only exceptions)? | The current server stages automatically when eligible, while parts of the roadmap describe operator approval. | **OPEN OWNER DECISION** |
+| DEC-012 | Is NATS intended only for optional server-internal messaging/health checks, or should it remain at all? Agent transport over NATS is not approved. | Determines whether to continue investing in the broker or keep the product's Agent channel as direct HTTPS. | **OPEN OWNER DECISION** |
+| DEC-013 | What customer control is required for inventory/telemetry retention, audit retention, data deletion/export and backup cadence? | Determines database growth, legal hold, reporting and restore behavior. | **OPEN OWNER DECISION** |
+| DEC-014 | What initial fleet size and availability target must be supported (single-host SQLite with tested limits, or a defined HA/remote-database requirement)? | SQLite remains the approved current database direction; scale/HA constraints must be measured before promising capacity. | **OPEN OWNER DECISION** |
+
+Decision order: DEC-005 through DEC-008 first, then administrator identity and Agent privilege, followed by renewal approval, NATS, data governance and scale. Ask and record answers one at a time; do not bundle unanswered choices into an implementation assumption.
+
+
+
 ---
 
 ## 1. Purpose and project direction
@@ -62,10 +123,10 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 ### Enrollment
 
-- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. The deployed server uses TCP 80 for the API and TCP 8080 for the console UI. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`.
+- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. Current deployed defaults include a plaintext compatibility API listener on TCP 80 and a separate browser-console listener; this is a current implementation fact, not the approved Agent ingress design. Agent enrollment and normal device traffic must use HTTPS. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`.
 - Enrollment is performed by the one-shot `--enroll-once` process. The installer collects an active server `admin` or `enroller` username/password and sends them in the JSON body of `POST /api/v1/enrollment`.
 - Enrollment accepts no shared server-wide bearer token. The server issues a device UUID and a unique per-device bearer credential and creates a pending device record.
-- Only `server_url`, device ID, and device bearer credential are persisted to the agent config. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
+- Only the server URL, device ID, and current device credential are persisted to the Agent config. The owner has not yet approved the final post-enrollment authentication mode; mandatory mTLS and its bootstrap/recovery boundary remain open under DEC-005. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
 - Enrollment is one-shot and fails fast on network or authentication errors. Correct the issue and rerun the installer; it does not persist enrollment credentials for background retries. General retry/backoff for heartbeat, inventory, and result requests remains incomplete.
 - Server administrator approval is required before normal device-authenticated requests succeed.
 
@@ -586,11 +647,9 @@ Policies delivered by the server are versioned, authenticated and signed. The cl
 
 ### Persistent outbound connections
 
-The selected leading transport is a persistent outbound NATS connection from each endpoint to the Euryphos connection service. Use TLS-native NATS or secure WebSocket (WSS) over TCP 443 depending on customer firewall/proxy requirements. The maintained Go NATS client supports WebSocket transport. No inbound agent listener is required.
+**Status: PROPOSED ONLY — NOT OWNER-APPROVED.** A persistent outbound NATS/WSS Agent connection was previously documented as the selected direction, but the owner has since confirmed that Agents are headless clients that communicate directly with the Euryphos machine API over HTTPS. Do not implement or describe Agent NATS/WSS as the selected transport without a new explicit owner decision.
 
-Each endpoint authenticates with a unique revocable device identity and has narrowly scoped permissions for its own command, policy, acknowledgement, result and telemetry subjects. The agent maintains subscriptions while connected and processes commands immediately from the live stream. It sends start/result acknowledgements and selected telemetry over the same connection.
-
-NATS Server runs initially alongside the Euryphos master as a separately managed service and can later scale into a cluster. NATS owns live connection state and routes notifications. The Euryphos database remains the durable source of truth for jobs/policies; after reconnect the agent synchronizes pending work so a missed Core NATS notification cannot lose a command. Retain polling only as a compatibility/recovery fallback during rollout.
+The current Agent API uses direct HTTPS request/response operations for enrollment, heartbeat, inventory, job polling and result reporting. It does not access the browser UI, browser sessions, cookies, or administrator login. Whether the API shares a TLS listener with the administrator console or uses a dedicated API hostname/listener remains open (DEC-006). Whether the optional server-internal NATS broker should remain is also open (DEC-012).
 
 Use low-frequency keepalives to detect dead peers and preserve network state. They are not job polls and should not require a database write each interval. Reconnect with bounded exponential backoff and jitter to avoid a reconnect storm after a gateway or network outage.
 
@@ -683,11 +742,11 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 - **P5.1.3c1 — server listener merged:** Euryphos PR #49 at `f37a7fb06c1db2c87e4ada01b589ca8d4b870565`. The dedicated Agent API listener is separate from browser HTTPS, requires verified client certificates, binds the exact URI SAN/device record, and enforces current CRL state. It remains disabled by default.
 - **P5.1.3c2 — Agent client merged:** PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; dedicated URL routing, client-certificate presentation, no bearer header on device routes and fail-closed behavior are implemented. Agent CI #46899659093 and Go validation #46899659223 passed.
 - **P5.1.3c3 — qualification harness merged:** PR #10 at `eccb391b522f113f23d393b476156eea73bb6c0f`. CI #46900877581 and #46900879304 passed. Actual disposable Debian 13 CT execution remains outstanding.
-- **P5.1.3d1 — server renewal staging merged:** Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. An approved device with a currently valid mTLS identity may submit a replacement CSR within 30 days of certificate expiry. The server stores one staged replacement, returns exact retries idempotently, and leaves the active certificate unchanged. Server PR/push validation #46951070650/#46951053165 passed on head `f077df5f725418267abc5edbf965362cba0d72d5`.
+- **P5.1.3d1 — server renewal staging merged:** Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. Current implementation only: an approved device with a currently valid mTLS identity may submit a replacement CSR within a hard-coded 30-day eligibility window. This does not implement the owner-approved 365-day leaf / configurable 90-day renewal-window defaults (DEC-003). The server stores one staged replacement, returns exact retries idempotently, and leaves the active certificate unchanged. Server PR/push validation #46951070650/#46951053165 passed on head `f077df5f725418267abc5edbf965362cba0d72d5`.
 - **P5.1.3d1a — Agent-side renewal staging: implemented in open PR #11, current CI passed.** Current head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`; push #46953380527 and PR #46953396745/#46953396824 passed tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. It generates a second protected key/CSR, submits over current mTLS, validates the staged certificate against the new private key and persists rotation ID/staged files without changing the active identity. Not merged yet.
 - **P5.1.3d2 — Proof-of-possession activation:** use the staged identity to prove control of the new private key and activate it through a server-side atomic cutover. Preserve recovery metadata for the prior certificate.
 - **P5.1.3d3 — Revocation and CRL lifecycle:** revoke the old certificate only after successful activation, publish/update the CRL through the protected PKI workflow, verify rejection, and test interrupted-rotation recovery.
-- Persistent NATS/WSS device transport remains downstream of the qualified per-device mTLS lifecycle; do not use broad shared credentials.
+- Persistent NATS/WSS Agent transport is not approved and is not a required Agent milestone unless the owner later approves it. Direct HTTPS machine API communication is the confirmed direction.
 
 ## Certificate lifecycle flow
 
@@ -743,9 +802,9 @@ The repository was included in the Euryphos server/agent production-readiness re
 - This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
 - The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
-- HTTP is allowed only through explicit opt-in for isolated test LAN use. Production deployments require HTTPS and the planned transport identity/mTLS work.
+- The Agent currently contains an explicit HTTP test-lab exception. The owner-approved target is HTTPS for all Agent communications; plaintext HTTP is not an approved production transport. Whether the test-only exception should be removed altogether is open under DEC-007.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
-- Persistent NATS transport, durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
+- Persistent NATS Agent transport is not approved; durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
 - GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
 - No complete server-to-agent enrollment, approval, inventory, job execution, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
