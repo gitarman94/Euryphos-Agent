@@ -48,6 +48,8 @@ type Config struct {
 	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
 	DeviceID                 string        `json:"device_id"`
 	DeviceToken              string        `json:"device_token"`
+	DevicePrivateKeyFile     string        `json:"device_private_key_file,omitempty"`
+	DeviceCSRFile            string        `json:"device_csr_file,omitempty"`
 	IntervalSeconds          int           `json:"interval_seconds"`
 	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
 	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
@@ -262,6 +264,12 @@ func main() {
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
 		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
 	}
+	if err := ensureEndpointDeviceIdentity(*configPath, &c.cfg); err != nil {
+		fatal("Endpoint device identity preparation failed: " + err.Error())
+	}
+	if err := saveConfig(*configPath, c.cfg); err != nil {
+		fatal("Could not persist endpoint device identity paths: " + err.Error())
+	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
 	defer ticker.Stop()
 	for {
@@ -295,6 +303,12 @@ func (c *Client) enroll(path string) error {
 	c.cfg.DeviceToken = out.DeviceToken
 	if err := saveConfig(path, c.cfg); err != nil {
 		return err
+	}
+	if err := ensureEndpointDeviceIdentity(path, &c.cfg); err != nil {
+		return fmt.Errorf("device was enrolled but local endpoint key/CSR preparation failed: %w", err)
+	}
+	if err := saveConfig(path, c.cfg); err != nil {
+		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(awaiting administrator approval)")
 	return nil
