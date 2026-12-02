@@ -39,6 +39,9 @@ jobs:
           grep -Fq 'validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP)' cmd/euryphos-agent/main.go
           grep -Fq 'unencrypted HTTP is disabled' cmd/euryphos-agent/main.go
           grep -Fq 'http.ErrUseLastResponse' cmd/euryphos-agent/main.go
+          grep -Fq -- '--server-ca-file PATH' scripts/install.sh
+          grep -Fq 'EURYPHOS_SERVER_CA_FILE' scripts/install.sh
+          grep -Fq 'server_ca_file: $server_ca_file' scripts/install.sh
       - name: Check tests
         run: go test ./...
       - name: Run vet
