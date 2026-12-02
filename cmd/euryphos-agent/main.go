@@ -94,6 +94,17 @@ func validateServerURL(raw string, allowInsecureHTTP bool) error {
 	}
 }
 
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 20 * time.Second,
+		// The agent API is a fixed base URL. Never forward device credentials
+		// through redirects, including same-host HTTPS-to-HTTP downgrades.
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
 	if value < 60 || value > 24*60*60 {
@@ -125,7 +136,7 @@ func main() {
 		cfg.InventoryIntervalSeconds = 900
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
-	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, configPath: *configPath}
+	c := &Client{cfg: cfg, http: newHTTPClient(), configPath: *configPath}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
 			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
