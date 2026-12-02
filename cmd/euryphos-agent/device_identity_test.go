@@ -15,6 +15,15 @@ import (
 	"testing"
 )
 
+func makeSecureIdentityTestDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestGenerateEndpointDeviceCSRUsesExactDeviceURI(t *testing.T) {
 	deviceID := "device_abc-123"
 	privateKeyPEM, csrPEM, err := generateEndpointDeviceCSR(deviceID)
@@ -109,7 +118,7 @@ func TestEnsureEndpointDeviceIdentityCreatesProtectedPairAndIsIdempotent(t *test
 	if runtime.GOOS != "linux" {
 		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
 	}
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
 	cfg := Config{DeviceID: "device_abc123", DeviceToken: "bearer-token"}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
 		t.Fatal(err)
