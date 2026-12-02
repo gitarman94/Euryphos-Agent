@@ -40,6 +40,7 @@ The current Go agent provides:
 - Full system, network, storage, services and software inventory upload every 15 minutes by default; `inventory.refresh` requests an immediate upload.
 - Initial Linux and Windows system/hardware, network, storage, service and installed-software providers.
 - Job-result reporting for supported/unsupported actions.
+- Runtime transport validation requires HTTPS by default. Unencrypted HTTP is accepted only when the local config contains `allow_insecure_http: true`, which the Linux installer writes only after an explicit `--allow-http` or interactive confirmation for isolated test-LAN use. Legacy HTTP configurations without recorded consent fail closed and require HTTPS migration or an explicit `upgrade --allow-http`.
 - An initial typed `service.control` executor for Linux/systemd and Windows services: start, stop, restart, enable and disable, with strict service-name/operation validation and bounded execution.
 
 Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. The Linux installer and one-shot user-based enrollment are new and still require a real endpoint test. If the server is unreachable during enrollment, the installer exits without starting the service; correct connectivity and rerun installation. Actual Linux/Windows service-control runtime tests remain outstanding. No distribution or Windows release is certified for production.
