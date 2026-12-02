@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -231,7 +233,7 @@ func TestEndpointDeviceCertificateRenewalRejectsIncompleteStagedIdentity(t *test
 	const deviceID = "device_rotation_partial_123"
 	configDir := makeSecureIdentityTestDir(t)
 	configPath := filepath.Join(configDir, "agent.json")
-	cfg := Config{ServerURL: "https://euryphos.test", DeviceID: deviceID, DeviceToken: "enrollment-token"}
+	cfg := Config{ServerURL: "https://euryphos.test", AgentAPIURL: "https://unused-mtls.euryphos.test:8443", DeviceID: deviceID, DeviceToken: "enrollment-token"}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
 		t.Fatal(err)
 	}
