@@ -38,6 +38,7 @@ jobs:
           grep -Fq 'validate_existing_config_transport' scripts/install.sh
           grep -Fq 'validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP)' cmd/euryphos-agent/main.go
           grep -Fq 'unencrypted HTTP is disabled' cmd/euryphos-agent/main.go
+          grep -Fq 'http.ErrUseLastResponse' cmd/euryphos-agent/main.go
       - name: Check tests
         run: go test ./...
       - name: Run vet
