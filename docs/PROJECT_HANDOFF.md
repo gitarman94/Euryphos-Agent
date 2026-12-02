@@ -172,7 +172,7 @@ Current command/source files:
 - `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
 - `Makefile` — local test/build targets; inspect it before changing release commands.
 - `deploy/euryphos-agent.service` — initial native systemd unit for Linux endpoints; currently runs as root for system-wide inventory and the initial service executor.
-- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized user-based enrollment (`--server-url`, `--enrollment-username`, `--allow-http`, `--non-interactive`). Enrollment password is requested through hidden terminal input or passed temporarily in `EURYPHOS_ENROLLMENT_PASSWORD`; it is never stored in the agent config.
+- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized user-based HTTPS enrollment (`--server-url`, `--server-ca-file`, `--enrollment-username`, `--non-interactive`). Enrollment password is requested through hidden terminal input or passed temporarily in `EURYPHOS_ENROLLMENT_PASSWORD`; it is never stored in the agent config.
 - `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with a SHA-256 manifest; no versioned release has been published yet.
 - `README.md` — concise repository landing page.
 - `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
@@ -183,7 +183,7 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 ### Enrollment
 
-- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. Current deployed defaults include a plaintext compatibility API listener on TCP 80 and a separate browser-console listener; this is a current implementation fact, not the approved Agent ingress design. Agent enrollment and normal device traffic must use HTTPS. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`.
+- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; the console, enrollment and machine API share one HTTPS origin. Agent enrollment and all normal device traffic require HTTPS. HTTP is always rejected; the former persisted `allow_insecure_http` exception is ignored and removed during installer maintenance.
 - Enrollment is performed by the one-shot `--enroll-once` process. The installer collects an active server `admin` or `enroller` username/password and sends them in the JSON body of `POST /api/v1/enrollment`.
 - Enrollment accepts no shared server-wide bearer token. The server issues a device UUID and a unique per-device bearer credential and creates a pending device record.
 - Only the server URL, device ID, and current device credential are persisted to the Agent config. The owner has not yet approved the final post-enrollment authentication mode; mandatory mTLS and its bootstrap/recovery boundary remain open under DEC-005. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
@@ -739,9 +739,9 @@ This milestone adds a runtime security boundary that was missing from the first 
 
 - Agent startup and one-shot enrollment parse and validate the configured server base URL before sending credentials or device traffic.
 - HTTPS is accepted by default and uses Go's standard certificate and hostname verification.
-- HTTP is rejected unless the root/Administrator-protected config explicitly contains `allow_insecure_http: true`.
-- The Linux installer writes this flag only after the operator explicitly uses `--allow-http` or confirms the interactive warning. The setting is persisted in the local JSON config; an installer prompt without a persisted setting is not treated as durable authorization.
-- Upgrade/repair checks existing configuration. Existing HTTP configs from versions that did not persist consent fail closed until the operator migrates to HTTPS or explicitly reruns with `--allow-http` for an isolated test LAN. Existing HTTPS configs have the insecure flag reset to false.
+- HTTP is always rejected. Legacy `allow_insecure_http` configuration is ignored and removed by installer maintenance.
+- There is no Agent HTTP exception flag, prompt or command-line option.
+- Upgrade/repair rejects existing Agent configurations that still specify an HTTP URL. Change the server URL to its verified HTTPS origin and provision the appropriate CA bundle or exact self-signed server leaf pin before restarting the Agent.
 - Tests cover HTTPS, explicit HTTP opt-in, legacy HTTP config rejection, invalid schemes, URL userinfo, paths, query/fragment, malformed inputs and the refusal to follow redirects to an unencrypted endpoint.
 
 This is transport-scheme hardening only. It is not mutual TLS, device certificate enrollment, certificate rotation/revocation, signed command authentication, Windows service support, or real endpoint qualification. Do not use HTTP outside an isolated test LAN.
@@ -764,11 +764,11 @@ This is server-authentication trust configuration only. It does not add device/c
 {
   "server_url": "https://euryphos.example.com",
   "server_ca_file": "/etc/euryphos/pki/server-roots.pem",
-  "allow_insecure_http": false
+`allow_insecure_http` is retired and must not appear in new Agent configuration.
 }
 ```
 
-Do not set `allow_insecure_http` when using a CA bundle; private CA trust is provided by the certificate pool, not an HTTP exception.
+Use the PEM `server_ca_file` for customer CA roots or the exact self-signed server leaf certificate. The Agent validates hostname and expiry at connection time.
 
 ## P5.1.2a — Linux installer CA bootstrap
 
@@ -833,7 +833,7 @@ The live test is skipped during normal CI. It changes the test device's last-see
 - The dedicated transport presents the endpoint's protected P-256 key and issued leaf-plus-intermediate chain. The chain and key are re-read and checked against the exact device ID, URI SAN, client-auth EKU, key usage, issuer relationship and validity window at each TLS handshake.
 - Device API requests on the dedicated listener contain **no bearer Authorization header**. If the certificate is missing, malformed, expired or cannot be loaded, the request fails closed; it does not retry or fall back to the bearer endpoint.
 - While the endpoint is awaiting administrator approval, it retries certificate issuance over the existing HTTPS enrollment origin and does not send normal device API traffic over the legacy bearer route when dedicated mTLS is configured.
-- Both the dedicated listener URL and the enrollment/certificate-issuance origin must use HTTPS when mTLS mode is enabled, even if the local legacy HTTP test exception is otherwise set. Existing `server_ca_file` trust is reused for listener server-certificate verification; normal hostname and chain verification remain enabled. Redirects remain refused.
+- Both the dedicated listener URL and the enrollment/certificate-issuance origin must use HTTPS. Existing `server_ca_file` trust is reused for listener server-certificate verification; normal hostname and chain verification remain enabled. Redirects remain refused.
 - The implementation is currently Linux-only because Windows DPAPI-backed and macOS Keychain-backed device private-key storage are not implemented.
 - Added tests for certificate presentation, bearer-header absence, dedicated-listener routing and refusal to fall back when the client certificate is unavailable.
 
