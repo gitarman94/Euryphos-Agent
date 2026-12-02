@@ -43,16 +43,16 @@ func (e *HTTPStatusError) Error() string {
 }
 
 type Config struct {
-	ServerURL       string `json:"server_url"`
-	ServerCAFile    string `json:"server_ca_file,omitempty"`
-	AllowInsecureHTTP bool `json:"allow_insecure_http"`
-	DeviceID        string `json:"device_id"`
-	DeviceToken     string `json:"device_token"`
-	IntervalSeconds int    `json:"interval_seconds"`
-	InventoryIntervalSeconds int `json:"inventory_interval_seconds"`
-	JobTimeoutSeconds int `json:"job_timeout_seconds"`
-	Privacy         PrivacyConfig `json:"privacy"`
-	PendingJob      *PendingJob   `json:"pending_job,omitempty"`
+	ServerURL                string        `json:"server_url"`
+	ServerCAFile             string        `json:"server_ca_file,omitempty"`
+	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
+	DeviceID                 string        `json:"device_id"`
+	DeviceToken              string        `json:"device_token"`
+	IntervalSeconds          int           `json:"interval_seconds"`
+	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
+	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
+	Privacy                  PrivacyConfig `json:"privacy"`
+	PendingJob               *PendingJob   `json:"pending_job,omitempty"`
 }
 
 type PrivacyConfig struct {
