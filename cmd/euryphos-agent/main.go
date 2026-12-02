@@ -65,13 +65,13 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
-	cfg Config
-	http *http.Client
-	agentHTTP *http.Client
-	configPath string
-	lastInventoryAt time.Time
+	cfg                        Config
+	http                       *http.Client
+	agentHTTP                  *http.Client
+	configPath                 string
+	lastInventoryAt            time.Time
 	lastDeviceCertificateAttempt time.Time
-	heartbeatPayload map[string]any
+	heartbeatPayload           map[string]any
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
