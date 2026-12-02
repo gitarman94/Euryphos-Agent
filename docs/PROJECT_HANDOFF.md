@@ -612,3 +612,20 @@ Linux systemd service exists and currently runs as root. Reduce privileges where
 - Server data-encryption certificate provisioning, device mTLS identity issuance/rotation and revocation: not implemented.
 - Persistent connector protocol and broker integration: not implemented.
 - Windows service and macOS launchd: not implemented.
+
+
+## Repository audit checkpoint — 2026-12-02
+
+The repository was included in the Euryphos server/agent production-readiness review.
+
+- Latest main-branch CI at this checkpoint: run [#46304564469](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46304564469), commit `8b0675cafd2d51940cc7dfc6ec47201acc634aa9`, passed Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build.
+- This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
+- The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
+- The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. A signed, versioned agent release/update/rollback path remains required.
+- HTTP is allowed only through explicit opt-in for isolated test LAN use. Production deployments require HTTPS and the planned transport identity/mTLS work.
+- Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
+- Persistent NATS transport, durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
+- GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
+- No complete server-to-agent enrollment, approval, inventory, job execution, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
+
+Do not promote a platform to supported or label a release production-ready until its installer, service lifecycle, secure transport, inventory, job behavior, update/rollback and recovery paths pass documented real-target qualification.
