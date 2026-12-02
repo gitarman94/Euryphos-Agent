@@ -1,7 +1,7 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-11-29
+**Snapshot date:** 2026-12-02 (Agent P5.1.1 PR #1, P5.1.2 PR #2, P5.1.2a PR #3, P5.1.3a PR #4 and P5.1.3b PR #5 merged; latest P5.1.3b Agent PR/push checks #46884798020/#46884539366 passed and post-merge `main` run #46885041518 passed. The endpoint certificate is stored but is not yet used for API authentication. Device mTLS, rotation/revocation, Windows/macOS protected identity, real endpoint qualification and production readiness remain outstanding.)
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -406,7 +406,7 @@ That run included system/network/storage/service/software inventory work but **p
 
 ### Latest verified agent CI
 
-The latest source/installer revision `60b7364705e8a68fe376a11536d0a023c6f5f334` passed GitHub Actions [run 45667491352](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667491352) on 2026-11-25. The validation job passed:
+The latest source/installer validation for the current P5.1.3b merge passed on GitHub Actions [post-merge run #46885041518](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46885041518) for commit `5f66946de4eedbe9a1ee8bee42a5f8208946795d`. The Agent PR checks #46884539366 (push) and #46884798020 (pull request) also passed. The validation job passed:
 
 - `bash -n scripts/install.sh`
 - `go test ./...`
@@ -679,14 +679,16 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 
 ### Remaining P5.1 device identity sequence
 
-- **P5.1.3b — Authenticated CSR submission and server approval/issuance:** bind the CSR request to the authenticated device record; independently validate CSR and approved device state; issue only the exact endpoint-device certificate.
-- **P5.1.3c — Dedicated mTLS Agent API listener:** use a separate agent-facing listener and server certificate; require verified endpoint client certificates, exact URI/device-record binding and current revocation state. Do not require client certificates on the browser listener.
+- **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server validates and issues only for the matching approved device, and the agent stores the returned public certificate chain protected. Bearer authentication remains active.
+- **P5.1.3c — next:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. Do not require client certificates on the browser listener.
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
 
 ## P5.1.3b — Endpoint CSR submission and protected certificate receipt
 
-The Agent branch for this slice adds the client half of the server-issued device identity flow:
+**Merged in Agent PR #5 at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`.** The matching server implementation is Euryphos PR #46 at `12c3cbb9920abe5e03c92166652e0c416560c65a`. Agent PR checks #46884539366/#46884798020 and post-merge `main` #46885041518 passed. Server PR checks #46885323497/#46885337755 passed; its post-merge `main` run #46885718604 is the current gate.
+
+The Agent changes add the client half of the server-issued device identity flow:
 
 - After the device has been approved, the Linux agent submits its existing locally protected CSR to `POST /api/v1/devices/{id}/identity/certificate` with its existing device bearer token over the configured HTTPS origin.
 - The server response must declare `status=issued`, echo the exact local device ID, and contain a bounded PEM leaf-plus-direct-intermediate chain.
