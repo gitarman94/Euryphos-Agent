@@ -82,7 +82,15 @@ The one-line installer bootstraps a temporary source archive directly from GitHu
 
 By default, the installer prompts for the Euryphos API base URL, username, and hidden account password. Use an administrator or, preferably, an account with the `enroller` role created in the server console's **Access** section. Enrollment credentials are used for one request only and are never written into the agent configuration. The server issues a separate device-specific credential, which the agent stores root-only.
 
-For unattended installation, the installer also accepts environment variables. Example for an isolated test LAN where the API listener is on TCP 80:
+For unattended installation, the installer accepts environment variables. For a private-CA HTTPS server, provision the CA PEM file on the endpoint first, then use the HTTPS origin and provide its path before the first enrollment request:
+
+```bash
+sudo ./scripts/install.sh install --server-url https://euryphos.example.com --server-ca-file /etc/euryphos/pki/server-roots.pem
+```
+
+The equivalent environment variable is `EURYPHOS_SERVER_CA_FILE`. The Linux installer writes the path into the protected configuration before enrollment starts. For an already enrolled agent, update `server_ca_file` in `/etc/euryphos/agent.json` and restart the service.
+
+The HTTP command below is a test-LAN-only example, not the recommended deployment:
 
 ```bash
 export EURYPHOS_ENROLLMENT_USERNAME='euryphos-enroller'
@@ -92,7 +100,7 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scri
 unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
 ```
 
-Supported options are `--server-url URL`, `--enrollment-username USER`, `--allow-http`, and `--non-interactive`. For unattended enrollment, provide `EURYPHOS_ENROLLMENT_USERNAME` and `EURYPHOS_ENROLLMENT_PASSWORD` in the environment; there is deliberately no password command-line argument. `--non-interactive` fails immediately if the URL or credentials are missing or if HTTP has not been explicitly allowed. The server base URL must point to the API listener, not the Web UI listener. For this server deployment, use `http://192.168.0.202` (TCP 80), not the browser UI port 8080. HTTP sends enrollment credentials and device credentials without transport encryption; restrict it to an isolated trusted LAN. Use HTTPS for normal operation and never expose unencrypted HTTP to an untrusted network.
+Supported options are `--server-url URL`, `--server-ca-file PATH`, `--enrollment-username USER`, `--allow-http`, and `--non-interactive`. `--server-ca-file` and `EURYPHOS_SERVER_CA_FILE` seed the initial configuration before the first enrollment request; the file must already exist on the endpoint. For an existing installation, add or change `server_ca_file` in the protected agent config and restart the service. For unattended enrollment, provide `EURYPHOS_ENROLLMENT_USERNAME` and `EURYPHOS_ENROLLMENT_PASSWORD` in the environment; there is deliberately no password command-line argument. `--non-interactive` fails immediately if the URL or credentials are missing or if HTTP has not been explicitly allowed. The server base URL is the origin serving the API. When the server's `EURYPHOS_HTTPS_ENABLED=true` listener is configured, it serves both the browser console and `/api/` routes over HTTPS (default TCP 443); use that HTTPS origin for normal agent operation. The separate compatibility API listener defaults to TCP 80 and remains plaintext for legacy clients and the verified-SSH Setup tunnel. HTTP sends enrollment credentials and device credentials without transport encryption; restrict it to an isolated trusted LAN and never expose it to an untrusted network.
 
 The agent service runs as root in this initial implementation because system-wide inventory and the current Linux service-control executor require elevated access. This is a deliberate early integration compromise, not the final least-privilege design. The configuration is stored at `/etc/euryphos/agent.json`, owned by root and mode 0600; it contains the device bearer credential and must not be shared.
 

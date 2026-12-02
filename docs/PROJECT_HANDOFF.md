@@ -651,6 +651,19 @@ This is server-authentication trust configuration only. It does not add device/c
 
 Do not set `allow_insecure_http` when using a CA bundle; private CA trust is provided by the certificate pool, not an HTTP exception.
 
+## P5.1.2a — Linux installer CA bootstrap
+
+The P5.1.2 runtime trust bundle is configurable before the first enrollment through the Linux installer:
+
+- New install-only `--server-ca-file PATH` option and `EURYPHOS_SERVER_CA_FILE` environment equivalent.
+- The installer writes the supplied path into `server_ca_file` before starting the one-shot enrollment process, so the Go agent loads and validates the bundle before sending enrollment credentials.
+- Existing config values are preserved when re-running an un-enrolled setup; existing enrolled installations are not silently modified by the install-only option.
+- The bundle must already exist locally on the endpoint. It is not downloaded by the installer, and it contains public trust certificates only.
+- For an already enrolled agent, add or change `server_ca_file` in the root/Administrator-protected config and restart the service.
+- The CI workflow checks the installer option and config write; shell syntax remains required.
+
+The server HTTPS listener (when `EURYPHOS_HTTPS_ENABLED=true`) also serves `/api/` on the same HTTPS origin, default port 443. The separate compatibility API listener on port 80 remains plaintext and is for legacy/trusted-network use only.
+
 ## Repository audit checkpoint — 2026-12-02
 
 The repository was included in the Euryphos server/agent production-readiness review.
