@@ -106,6 +106,9 @@ func TestValidateEndpointDeviceCSRRejectsTamperingAndExtraSAN(t *testing.T) {
 }
 
 func TestEnsureEndpointDeviceIdentityCreatesProtectedPairAndIsIdempotent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
+	}
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 	cfg := Config{DeviceID: "device_abc123", DeviceToken: "bearer-token"}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
@@ -153,6 +156,9 @@ func TestEnsureEndpointDeviceIdentityCreatesProtectedPairAndIsIdempotent(t *test
 }
 
 func TestEnsureEndpointDeviceIdentityRejectsPartialPair(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
+	}
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 	keyPath, csrPath, err := endpointDeviceIdentityPaths(configPath)
 	if err != nil {
@@ -171,6 +177,9 @@ func TestEnsureEndpointDeviceIdentityRejectsPartialPair(t *testing.T) {
 }
 
 func TestEnsureEndpointDeviceIdentityRejectsSymlinkAndPathOverride(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
+	}
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 	keyPath, _, err := endpointDeviceIdentityPaths(configPath)
 	if err != nil {
@@ -201,6 +210,9 @@ func TestEnsureEndpointDeviceIdentityRejectsSymlinkAndPathOverride(t *testing.T)
 }
 
 func TestEnsureEndpointDeviceIdentityRejectsInsecureDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only until native Windows/macOS key protection is implemented")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX directory mode bits are not authoritative on Windows")
 	}
