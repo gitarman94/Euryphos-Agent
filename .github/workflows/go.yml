@@ -21,6 +21,14 @@ jobs:
           cache: true
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
+      - name: Verify signed release provenance contract
+        shell: bash
+        run: |
+          grep -Fq "id-token: write" .github/workflows/release.yml
+          grep -Fq "attestations: write" .github/workflows/release.yml
+          grep -Fq "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6" .github/workflows/release.yml
+          grep -Fq "subject-path: dist/euryphos-agent-*" .github/workflows/release.yml
+          grep -Fq "gh release create" .github/workflows/release.yml
       - name: Check Linux installer syntax
         run: bash -n scripts/install.sh
       - name: Check tests
