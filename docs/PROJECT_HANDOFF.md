@@ -618,7 +618,7 @@ Linux systemd service exists and currently runs as root. Reduce privileges where
 
 The repository was included in the Euryphos server/agent production-readiness review.
 
-- Latest main-branch CI at this checkpoint: run [#46304564469](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46304564469), commit `8b0675cafd2d51940cc7dfc6ec47201acc634aa9`, passed Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build.
+- Latest audit-revision main CI: run [#46779113073](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46779113073), commit `6f7a13665c42fbade178fb1933cc5ff57437e88e`, passed Go module tidy verification, Go tests/vet, Linux build, Windows amd64 and macOS arm64 cross-builds, and the signed-release workflow contract checks. The release workflow's tagged-release module metadata validation also passed in run [#46779234470](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46779234470). Earlier architecture-only validation is recorded in run #46304564469.
 - This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
 - The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
