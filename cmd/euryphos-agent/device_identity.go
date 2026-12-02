@@ -28,6 +28,22 @@ var commonNameOID = asn1.ObjectIdentifier{2, 5, 4, 3}
 var extensionRequestOID = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 14}
 var subjectAltNameOID = asn1.ObjectIdentifier{2, 5, 29, 17}
 
+func endpointDeviceCertificatePath(configPath string) (string, error) {
+	if strings.TrimSpace(configPath) == "" {
+		return "", errors.New("agent configuration path is required")
+	}
+	absoluteConfig, err := filepath.Abs(configPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve agent configuration path: %w", err)
+	}
+	dir := filepath.Dir(absoluteConfig)
+	base := strings.TrimSuffix(filepath.Base(absoluteConfig), filepath.Ext(absoluteConfig))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "", errors.New("agent configuration filename is invalid")
+	}
+	return filepath.Join(dir, base+"-device-cert-chain.pem"), nil
+}
+
 // endpointDeviceIdentityPaths derives stable files beside the protected agent
 // configuration. The private key never belongs in the JSON configuration.
 func endpointDeviceIdentityPaths(configPath string) (string, string, error) {
@@ -303,6 +319,13 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	if cfg.DeviceCSRFile != "" && filepath.Clean(cfg.DeviceCSRFile) != csrPath {
 		return errors.New("configured endpoint CSR path does not match the protected agent configuration location")
 	}
+	certificatePath, err := endpointDeviceCertificatePath(configPath)
+	if err != nil {
+		return err
+	}
+	if cfg.DeviceCertificateFile != "" && filepath.Clean(cfg.DeviceCertificateFile) != certificatePath {
+		return errors.New("configured endpoint certificate path does not match the protected agent configuration location")
+	}
 	if err := os.MkdirAll(filepath.Dir(keyPath), 0700); err != nil {
 		return fmt.Errorf("create endpoint identity directory: %w", err)
 	}
@@ -346,5 +369,6 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	}
 	cfg.DevicePrivateKeyFile = keyPath
 	cfg.DeviceCSRFile = csrPath
+	cfg.DeviceCertificateFile = certificatePath
 	return nil
 }
