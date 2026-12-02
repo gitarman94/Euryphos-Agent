@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-12-02.1"
+INSTALLER_REVISION="2026-12-02.2"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
@@ -69,13 +69,14 @@ Actions:
 
 Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
+  --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
   --enrollment-username USER Enrollment account name (password is requested through hidden input).
   --allow-http              Explicitly permit unencrypted HTTP without a prompt.
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
-Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_ENROLLMENT_USERNAME, and
-EURYPHOS_ENROLLMENT_PASSWORD in the environment. Passwords are passed only to
+Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
+EURYPHOS_ENROLLMENT_USERNAME, and EURYPHOS_ENROLLMENT_PASSWORD in the environment. Passwords are passed only to
 the one-shot enrollment process and are never written to the agent configuration.
 For unattended HTTP installs, also set --allow-http or EURYPHOS_ALLOW_INSECURE_HTTP=1.
 EOF
@@ -170,6 +171,7 @@ validate_server_url() {
 
 configure_first_enrollment() {
   local server_url="${EURYPHOS_SERVER_URL:-}"
+  local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
   local enrollment_username="${EURYPHOS_ENROLLMENT_USERNAME:-}"
   local enrollment_password="${EURYPHOS_ENROLLMENT_PASSWORD:-}"
   local allow_http="${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
@@ -193,6 +195,7 @@ configure_first_enrollment() {
       return 0
     fi
     [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
+    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
   fi
 
   ui "First-time enrollment configuration"
@@ -237,14 +240,14 @@ configure_first_enrollment() {
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq -n --arg server_url "$server_url" --argjson allow_insecure_http "$allow_insecure_http" '{
+  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" --argjson allow_insecure_http "$allow_insecure_http" '{
     server_url: $server_url,
     allow_insecure_http: $allow_insecure_http,
     interval_seconds: 30,
     inventory_interval_seconds: 900,
     job_timeout_seconds: 14400,
     privacy: {gps_collection_enabled: false}
-  }' >"$temporary"
+  } + (if $server_ca_file == "" then {} else {server_ca_file: $server_ca_file} end)' >"$temporary"
   chmod 0600 "$temporary"
   chown root:root "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
@@ -488,6 +491,11 @@ main() {
         export EURYPHOS_SERVER_URL="$2"
         shift 2
         ;;
+      --server-ca-file)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--server-ca-file requires a value."
+        export EURYPHOS_SERVER_CA_FILE="$2"
+        shift 2
+        ;;
       --enrollment-username)
         [[ "$#" -ge 2 && -n "$2" ]] || die "--enrollment-username requires a value."
         export EURYPHOS_ENROLLMENT_USERNAME="$2"
@@ -514,6 +522,10 @@ main() {
         ;;
     esac
   done
+
+  if [[ -n "${EURYPHOS_SERVER_CA_FILE:-}" && "$mode" != "install" ]]; then
+    die "--server-ca-file is for first enrollment only. For an existing agent, update server_ca_file in $CONFIG_FILE and restart the service."
+  fi
 
   require_root
   require_systemd
