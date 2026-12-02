@@ -20,9 +20,9 @@ The Agent is not a second server. It does not need a local database or browser. 
 
 **OWNER-APPROVED:** Agent-to-server communication must use HTTPS from enrollment onward. Euryphos must not expose port 80 or provide a plaintext HTTP fallback.
 
-The current code still contains a persisted HTTP testing exception. This is an implementation gap against the approved requirement; do not use HTTP for deployment or production testing. The exception must be removed from production builds and server-side plaintext listeners must be removed.
+HTTP is rejected by the Agent in every configuration, including legacy configuration files that contain the retired `allow_insecure_http` field. The server's console, browser API, enrollment, machine API, health checks and Setup handoffs must all use the same HTTPS-only application origin.
 
-For a server using a private or self-signed certificate, provision the trust material produced by Setup through an administrator-controlled channel. The exact self-signed trust-distribution format and workflow are still being designed. The Agent must continue validating the server identity and hostname. Do not disable verification or accept certificate warnings as a workaround.
+For a server using a customer/private CA, provision the CA root bundle. For the standalone self-signed fallback, provision the exact public server certificate as the Agent's explicit pin using `--server-ca-file`. The Agent continues to validate the certificate lifetime and hostname/SAN during the TLS handshake. A pin is not a verification bypass. Never disable verification or accept certificate warnings as a workaround.
 
 The current Agent mTLS transport exists but is optional and depends on matching server configuration. Whether mTLS becomes mandatory for normal device traffic remains an owner decision. HTTPS is mandatory regardless of that decision.
 
@@ -42,7 +42,7 @@ These are implementation foundations, not a claim that every operating system, i
 
 ## Not yet complete
 
-- Production HTTPS-only enforcement across the server and Agent, including removal of HTTP test exceptions.
+- Live-host qualification of the HTTPS-only server and Agent transport migration.
 - Complete end-to-end enrollment, identity and certificate rotation/recovery qualification.
 - Patch assessment and deployment.
 - Software installation and removal.
@@ -89,7 +89,7 @@ For a private/self-signed server certificate, provision the trusted CA certifica
 sudo ./scripts/install.sh install --server-url https://euryphos.example.com --server-ca-file /etc/euryphos/pki/server-roots.pem
 ~~~
 
-The CA file must already exist and be provisioned through a trusted administrative channel. The Agent validates the server certificate and hostname; it must not be configured to skip verification.
+The PEM file must already exist and be provisioned through a trusted administrative channel. It may contain customer CA roots or the exact standalone self-signed server leaf certificate. The Agent validates certificate trust and the server hostname; it never skips verification.
 
 The installer also has initial paths for selected Arch- and Fedora-family distributions. Bazzite/Atomic systems require separate image-aware validation. Treat all distribution paths as development/testing paths until real-host qualification is complete.
 
