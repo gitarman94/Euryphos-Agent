@@ -62,6 +62,26 @@ func endpointDeviceIdentityPaths(configPath string) (string, string, error) {
 	return filepath.Join(dir, base+"-device-key.pem"), filepath.Join(dir, base+"-device.csr.pem"), nil
 }
 
+// endpointDeviceRenewalPaths derives protected sibling files for an in-progress
+// certificate renewal. These files are separate from the active key/CSR/cert.
+func endpointDeviceRenewalPaths(configPath string) (string, string, string, error) {
+	if strings.TrimSpace(configPath) == "" {
+		return "", "", "", errors.New("agent configuration path is required")
+	}
+	absoluteConfig, err := filepath.Abs(configPath)
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolve agent configuration path: %w", err)
+	}
+	dir := filepath.Dir(absoluteConfig)
+	base := strings.TrimSuffix(filepath.Base(absoluteConfig), filepath.Ext(absoluteConfig))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return "", "", "", errors.New("agent configuration filename is invalid")
+	}
+	return filepath.Join(dir, base+"-device-renewal-key.pem"),
+		filepath.Join(dir, base+"-device-renewal.csr.pem"),
+		filepath.Join(dir, base+"-device-renewal-cert-chain.pem"), nil
+}
+
 func validEndpointDeviceID(value string) bool {
 	if len(value) == 0 || len(value) > 128 || strings.Contains(value, "..") {
 		return false
