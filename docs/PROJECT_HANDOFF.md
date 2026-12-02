@@ -343,7 +343,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 
 ### Releases
 
-A tag-triggered `.github/workflows/release.yml` now validates and packages Linux amd64/arm64 and Windows amd64 archives, and publishes SHA-256 checksums. The repository is public; no versioned tag/release has been published yet. The archives are not cryptographically signed, and the release workflow has not yet been exercised by a real tag.
+A tag-triggered `.github/workflows/release.yml` now validates and packages Linux amd64/arm64 and Windows amd64 archives, and publishes SHA-256 checksums. The repository is public; no versioned tag/release has been published yet. The release workflow now generates GitHub artifact provenance attestations for the archives and checksum file, but has not yet been exercised by a real tag. The installer does not yet verify those attestations, and no signed/versioned release has been published.
 
 ### Still required
 
@@ -621,7 +621,7 @@ The repository was included in the Euryphos server/agent production-readiness re
 - Latest main-branch CI at this checkpoint: run [#46304564469](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46304564469), commit `8b0675cafd2d51940cc7dfc6ec47201acc634aa9`, passed Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build.
 - This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
 - The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
-- The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. A signed, versioned agent release/update/rollback path remains required.
+- The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
 - HTTP is allowed only through explicit opt-in for isolated test LAN use. Production deployments require HTTPS and the planned transport identity/mTLS work.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
 - Persistent NATS transport, durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
