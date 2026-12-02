@@ -664,6 +664,26 @@ The P5.1.2 runtime trust bundle is configurable before the first enrollment thro
 
 The server HTTPS listener (when `EURYPHOS_HTTPS_ENABLED=true`) also serves `/api/` on the same HTTPS origin, default port 443. The separate compatibility API listener on port 80 remains plaintext and is for legacy/trusted-network use only.
 
+## P5.1.3a — Linux endpoint-local device key and CSR foundation
+
+The agent now prepares a unique endpoint identity locally after enrollment on Linux. The server PKI contract already defines `PurposeEndpointDevice`, common name `Euryphos agent endpoint_device`, client-auth EKU and the exact URI SAN `urn:euryphos:device:<device-id>`; the client CSR uses that contract.
+
+- Generate an ECDSA P-256 private key on the endpoint and a matching PKCS#10 CSR.
+- The CSR subject contains only the fixed common name; the only SAN is the exact device URI. DNS/IP/email SANs and extra CSR extensions are rejected.
+- Store the private key and CSR as separate files beside the configured agent JSON, not in JSON. Linux directory access must be owner-only; both files are mode 0600, created without replacement, fsynced and checked as regular non-symlink files on startup.
+- Device ID, CSR signature, P-256 key type, private-key/CSR key match and exact URI identity are revalidated on startup. Existing keys are never silently replaced; a partial or mismatched pair blocks startup for explicit recovery.
+- The CSR is local only in this milestone. It is not uploaded, and existing bearer-token authentication remains unchanged.
+- Windows and macOS do not create file-backed endpoint private keys in this increment. They remain on bearer identity until DPAPI/Keychain-backed storage is implemented and runtime-qualified.
+
+Tests cover identifier bounds, CSR signature and exact SAN validation, wrong device ID, wrong private key, tampering/extra SANs, protected file creation and modes, idempotent startup, partial-state refusal, symlink refusal and directory permissions.
+
+### Remaining P5.1 device identity sequence
+
+- **P5.1.3b — Authenticated CSR submission and server approval/issuance:** bind the CSR request to the authenticated device record; independently validate CSR and approved device state; issue only the exact endpoint-device certificate.
+- **P5.1.3c — Dedicated mTLS Agent API listener:** use a separate agent-facing listener and server certificate; require verified endpoint client certificates, exact URI/device-record binding and current revocation state. Do not require client certificates on the browser listener.
+- **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
+- Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
+
 ## Repository audit checkpoint — 2026-12-02
 
 The repository was included in the Euryphos server/agent production-readiness review.
