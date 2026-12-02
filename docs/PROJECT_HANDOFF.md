@@ -684,7 +684,7 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 - **P5.1.3c2 — Agent client:** merged in PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; dedicated URL routing, client-certificate presentation, no bearer header on device routes and fail-closed behavior are implemented. Agent CI #46899659093 and Go validation #46899659223 passed. Live cross-repository qualification remains.
 ## P5.1.3c3 — Disposable Debian 13 live qualification (PR #10)
 
-**Open PR #10** adds the opt-in `TestLiveDeviceMTLSQualification` test for a disposable Linux endpoint. It reads an existing protected Agent config through `EURYPHOS_MTLS_TEST_CONFIG` and checks:
+**P5.1.3c3 qualification harness merged in PR #10** at `eccb391b522f113f23d393b476156eea73bb6c0f`. Agent CI #46900877581 and Go validation #46900879304 passed. The opt-in `TestLiveDeviceMTLSQualification` test is ready for a disposable Linux endpoint. It reads an existing protected Agent config through `EURYPHOS_MTLS_TEST_CONFIG` and checks:
 - The enrollment origin and dedicated Agent API URL both use HTTPS.
 - The stored P-256 key and issued certificate match the exact configured device identity.
 - A valid certificate can send a heartbeat to the dedicated mTLS listener.
@@ -746,7 +746,7 @@ Do not promote a platform to supported or label a release production-ready until
  -count=1 -v
 ```
 
-The test is skipped in ordinary CI unless the environment variable is explicitly set. It deliberately updates the test device's last-seen/hostname metadata; never point it at a production endpoint. PR CI and actual CT execution remain outstanding. The server-side `TestDeviceMTLSListenerPerformsRealTLSClientAuthentication` also needs current-head execution.
+The test is skipped in ordinary CI unless the environment variable is explicitly set. It deliberately updates the test device's last-seen/hostname metadata; never point it at a production endpoint. Actual Debian 13 CT execution remains outstanding. The server-side `TestDeviceMTLSListenerPerformsRealTLSClientAuthentication` also needs current-head execution.
 
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
