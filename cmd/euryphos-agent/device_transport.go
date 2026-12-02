@@ -39,7 +39,7 @@ func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
 	if cfg.AgentAPIURL == "" {
 		return nil, errors.New("dedicated Agent API URL is required for device mTLS")
 	}
-	if err := validateServerURL(cfg.AgentAPIURL, false); err != nil {
+	if err := validateServerURL(cfg.AgentAPIURL); err != nil {
 		return nil, fmt.Errorf("dedicated Agent API URL: %w", err)
 	}
 	if !validEndpointDeviceID(cfg.DeviceID) || cfg.DevicePrivateKeyFile == "" || cfg.DeviceCertificateFile == "" {
