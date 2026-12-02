@@ -13,8 +13,7 @@ import (
 
 
 // validateAgentMTLSURLs keeps the bootstrap certificate-issuance route on
-// HTTPS as well as requiring HTTPS for the dedicated mTLS listener. A local
-// insecure-HTTP test exception must never weaken device identity bootstrap.
+// HTTPS as well as requiring HTTPS for the dedicated mTLS listener. A removed legacy HTTP exception must never weaken device identity bootstrap.
 func validateAgentMTLSURLs(serverURL, agentAPIURL string) error {
 	if agentAPIURL == "" {
 		return nil
@@ -23,7 +22,7 @@ func validateAgentMTLSURLs(serverURL, agentAPIURL string) error {
 	if err != nil || server.Scheme != "https" {
 		return errors.New("dedicated device mTLS requires an HTTPS enrollment and certificate-issuance origin")
 	}
-	if err := validateServerURL(agentAPIURL, false); err != nil {
+	if err := validateServerURL(agentAPIURL); err != nil {
 		return fmt.Errorf("dedicated Agent API URL: %w", err)
 	}
 	return nil
