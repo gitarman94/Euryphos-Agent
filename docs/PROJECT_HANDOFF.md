@@ -861,7 +861,7 @@ Do not promote a platform to supported or label a release production-ready until
 The test is skipped in ordinary CI unless the environment variable is explicitly set. It deliberately updates the test device's last-seen/hostname metadata; never point it at a production endpoint. Actual Debian 13 CT execution remains outstanding. The server-side `TestDeviceMTLSListenerPerformsRealTLSClientAuthentication` also needs current-head execution.
 
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
-- Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
+- **PROPOSED — NOT OWNER-APPROVED:** persistent NATS/WSS Agent transport. It is not a required milestone. Direct HTTPS machine API communication is the confirmed direction unless the owner explicitly changes it.
 
 ## P5.1.3c2 — Agent-side dedicated mTLS transport (merged)
 
