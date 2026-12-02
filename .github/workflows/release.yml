@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   validate:
@@ -105,10 +107,24 @@ jobs:
         run: |
           cd dist
           sha256sum euryphos-agent-* > SHA256SUMS
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+      - name: Generate signed build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          generate_release_notes: true
-          files: |
+          subject-path: dist/euryphos-agent-*
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release_args=(
+            "$GITHUB_REF_NAME"
             dist/euryphos-agent-*
             dist/SHA256SUMS
+            --verify-tag
+            --title "$GITHUB_REF_NAME"
+            --generate-notes
+          )
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_args+=(--prerelease)
+          fi
+          gh release create "${release_args[@]}"
