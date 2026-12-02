@@ -680,9 +680,25 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 ### Remaining P5.1 device identity sequence
 
 - **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server validates and issues only for the matching approved device, and the agent stores the returned public certificate chain protected. Bearer authentication remains active.
-- **P5.1.3c — next:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. Do not require client certificates on the browser listener.
+- **P5.1.3c1 — server listener:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. The server implementation is on a separate unmerged feature branch; merge and CI review are still required.
+- **P5.1.3c2 — Agent client:** implemented on branch `p5-1-3c2-agent-mtls-client-rebased`; dedicated URL routing, client-certificate presentation, no bearer header on device routes, and fail-closed behavior are added. PR CI is now enabled by the merged Agent CI workflow (PR #8, merge commit `d63cf861b84a0b1649bc40cdb451778256d31a55`); the live cross-repository qualification remains.
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
+
+## P5.1.3c2 — Agent-side dedicated mTLS transport (implementation branch)
+
+**Open PR #9 on branch `p5-1-3c2-agent-mtls-client-rebased`; not yet merged or qualified against the server listener.**
+
+- Adds optional `agent_api_url` / `EURYPHOS_AGENT_API_URL` to identify the dedicated Agent API listener independently of the browser/legacy HTTPS origin.
+- Device heartbeat, inventory, job claim/result and claim-reconciliation requests use that dedicated URL when configured. Enrollment and the one-time approved-device certificate request remain on the existing HTTPS origin.
+- The dedicated transport presents the endpoint's protected P-256 key and issued leaf-plus-intermediate chain. The chain and key are re-read and checked against the exact device ID, URI SAN, client-auth EKU, key usage, issuer relationship and validity window at each TLS handshake.
+- Device API requests on the dedicated listener contain **no bearer Authorization header**. If the certificate is missing, malformed, expired or cannot be loaded, the request fails closed; it does not retry or fall back to the bearer endpoint.
+- While the endpoint is awaiting administrator approval, it retries certificate issuance over the existing HTTPS enrollment origin and does not send normal device API traffic over the legacy bearer route when dedicated mTLS is configured.
+- Both the dedicated listener URL and the enrollment/certificate-issuance origin must use HTTPS when mTLS mode is enabled, even if the local legacy HTTP test exception is otherwise set. Existing `server_ca_file` trust is reused for listener server-certificate verification; normal hostname and chain verification remain enabled. Redirects remain refused.
+- The implementation is currently Linux-only because Windows DPAPI-backed and macOS Keychain-backed device private-key storage are not implemented.
+- Added tests for certificate presentation, bearer-header absence, dedicated-listener routing and refusal to fall back when the client certificate is unavailable.
+
+**Validation boundary:** this branch has not yet passed GitHub Actions or a live handshake against the matching server P5.1.3c listener. Do not configure `agent_api_url` in production until the server listener is merged and the cross-repository integration test passes. Legacy bearer transport remains available only when the dedicated mTLS URL is not configured; enabling the URL is an explicit fail-closed cutover, not an automatic fallback mode.
 
 ## P5.1.3b — Endpoint CSR submission and protected certificate receipt
 

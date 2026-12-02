@@ -44,6 +44,7 @@ func (e *HTTPStatusError) Error() string {
 
 type Config struct {
 	ServerURL                string        `json:"server_url"`
+	AgentAPIURL              string        `json:"agent_api_url,omitempty"`
 	ServerCAFile             string        `json:"server_ca_file,omitempty"`
 	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
 	DeviceID                 string        `json:"device_id"`
@@ -64,12 +65,13 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
-	cfg Config
-	http *http.Client
-	configPath string
-	lastInventoryAt time.Time
+	cfg                        Config
+	http                       *http.Client
+	agentHTTP                  *http.Client
+	configPath                 string
+	lastInventoryAt            time.Time
 	lastDeviceCertificateAttempt time.Time
-	heartbeatPayload map[string]any
+	heartbeatPayload           map[string]any
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
@@ -230,7 +232,7 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
 	flag.Parse()
-	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"),
+	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
@@ -238,9 +240,18 @@ func main() {
 	if cfg.ServerURL == "" {
 		fatal("EURYPHOS_SERVER_URL or config server_url is required")
 	}
+	if cfg.AgentAPIURL == "" {
+		cfg.AgentAPIURL = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_API_URL"))
+	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
 		fatal("Invalid server URL: " + err.Error())
+	}
+	if cfg.AgentAPIURL != "" {
+		cfg.AgentAPIURL = strings.TrimRight(cfg.AgentAPIURL, "/")
+		if err := validateAgentMTLSURLs(cfg.ServerURL, cfg.AgentAPIURL); err != nil {
+			fatal("Invalid dedicated Agent mTLS configuration: " + err.Error())
+		}
 	}
 	if cfg.IntervalSeconds < 5 {
 		cfg.IntervalSeconds = 30
@@ -316,6 +327,33 @@ func (c *Client) enroll(path string) error {
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
+	if c.cfg.AgentAPIURL != "" {
+		if runtime.GOOS != "linux" {
+			return errors.New("dedicated device mTLS transport is currently supported only on Linux endpoints")
+		}
+		if c.cfg.DeviceCertificateFile == "" {
+			return errors.New("dedicated device mTLS transport requires a configured endpoint certificate path")
+		}
+		_, hasCertificate, inspectErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+		if inspectErr != nil {
+			return fmt.Errorf("inspect required endpoint mTLS certificate: %w", inspectErr)
+		}
+		if !hasCertificate {
+			if c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute {
+				c.lastDeviceCertificateAttempt = time.Now()
+				if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
+					return fmt.Errorf("dedicated mTLS is enabled and bearer fallback is disabled; endpoint certificate is not yet available: %w", err)
+				}
+			}
+			_, hasCertificate, inspectErr = inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+			if inspectErr != nil {
+				return fmt.Errorf("inspect issued endpoint mTLS certificate: %w", inspectErr)
+			}
+			if !hasCertificate {
+				return errors.New("dedicated mTLS is enabled; waiting for administrator approval and certificate issuance; bearer fallback is disabled")
+			}
+		}
+	}
 	heartbeat := c.heartbeatData()
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
@@ -741,6 +779,24 @@ func controlService(ctx context.Context, payload map[string]any) (map[string]any
 	}, nil
 }
 func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
+	requestBase := c.cfg.ServerURL
+	requestClient := c.http
+	useDeviceMTLS := c.cfg.AgentAPIURL != "" && strings.HasPrefix(path, "/api/v1/devices/") && !strings.HasSuffix(path, "/identity/certificate")
+	if useDeviceMTLS {
+		if c.agentHTTP == nil {
+			client, err := newDeviceMTLSHTTPClient(c.cfg)
+			if err != nil {
+				return fmt.Errorf("initialize required device mTLS transport: %w", err)
+			}
+			c.agentHTTP = client
+		}
+		requestBase = c.cfg.AgentAPIURL
+		requestClient = c.agentHTTP
+		bearer = ""
+	}
+	if requestClient == nil {
+		return errors.New("HTTP transport is not initialized")
+	}
 	var data []byte
 	var err error
 	if body != nil {
@@ -749,7 +805,7 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.cfg.ServerURL+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, method, requestBase+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -759,7 +815,7 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := c.http.Do(req)
+	res, err := requestClient.Do(req)
 	if err != nil {
 		return err
 	}
