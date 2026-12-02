@@ -111,6 +111,50 @@ func writeCABundle(t *testing.T, data []byte) string {
 	return path
 }
 
+func TestLoadServerCAPoolAcceptsSelfSignedServerLeafPin(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil { t.Fatal(err) }
+	now := time.Now().UTC()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(4004),
+		Subject: pkix.Name{CommonName: "Euryphos self-signed test endpoint"},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(12*time.Hour),
+		DNSNames: []string{"euryphos.example.test"},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA: false,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil { t.Fatal(err) }
+	pinnedPEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der})
+	path := writeCABundle(t, pinnedPEM)
+	if _, err := loadServerCAPool(path); err != nil {
+		t.Fatalf("explicit self-signed ServerAuth leaf pin was rejected: %v", err)
+	}
+	pair := tls.Certificate{Certificate:[][]byte{der},PrivateKey:key}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,_ *http.Request){w.WriteHeader(http.StatusOK)}))
+	server.TLS = &tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair}}
+	server.StartTLS()
+	defer server.Close()
+	client, err := newHTTPClientWithCAFile(path)
+	if err != nil { t.Fatal(err) }
+	response, err := client.Get(server.URL)
+	if err != nil { t.Fatalf("pinned self-signed HTTPS request failed: %v",err) }
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK { t.Fatalf("HTTP status=%d, want 200",response.StatusCode) }
+
+	// Trusting this certificate must not disable hostname verification.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion:tls.VersionTLS12,RootCAs:func()*x509.CertPool{pool,e:=loadServerCAPool(path);if e!=nil{t.Fatal(e)};return pool}()}
+	wrongNameClient := &http.Client{Transport:transport,Timeout:5*time.Second}
+	if _, err := wrongNameClient.Get(strings.Replace(server.URL,"127.0.0.1","localhost",1)); err == nil {
+		t.Fatal("self-signed pin unexpectedly bypassed hostname verification")
+	}
+}
+
 func TestLoadServerCAPoolAcceptsValidCA(t *testing.T) {
 	ca := newTestCA(t, "Euryphos Test Root")
 	pool, err := loadServerCAPool(writeCABundle(t, ca.pem))
