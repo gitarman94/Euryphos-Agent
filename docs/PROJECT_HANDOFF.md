@@ -684,6 +684,19 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
 
+## P5.1.3b — Endpoint CSR submission and protected certificate receipt
+
+The Agent branch for this slice adds the client half of the server-issued device identity flow:
+
+- After the device has been approved, the Linux agent submits its existing locally protected CSR to `POST /api/v1/devices/{id}/identity/certificate` with its existing device bearer token over the configured HTTPS origin.
+- The server response must declare `status=issued`, echo the exact local device ID, and contain a bounded PEM leaf-plus-direct-intermediate chain.
+- The agent verifies the endpoint leaf has the exact endpoint-device common name and URI SAN, solely the client-auth EKU, digital-signature key usage, valid dates, and a public key matching the local P-256 private key. The intermediate must be a constrained CA which signs the leaf.
+- The chain is stored separately as a protected owner-only file alongside the agent JSON. The private key remains local. The certificate path is persisted in config; the certificate contents and key contents are not stored in JSON.
+- Existing certificates are validated on startup. A malformed, expired, mismatched or identity-substituted certificate blocks silent replacement. The agent retries a missing certificate periodically; exact CSR retries return the same server-side certificate.
+- Windows/macOS receipt waits for native DPAPI/Keychain private-key storage and native service lifecycle work.
+
+This milestone does **not** switch heartbeat, inventory or job transport to client certificates. All agent requests still use the bearer token. The certificate will be used only after the server has a dedicated agent mTLS listener (P5.1.3c) and device-record/CRL enforcement. Rotation remains separate (P5.1.3d).
+
 ## Repository audit checkpoint — 2026-12-02
 
 The repository was included in the Euryphos server/agent production-readiness review.
