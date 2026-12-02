@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,17 +28,17 @@ func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
 		return nil, errors.New("valid device ID and protected endpoint key/certificate paths are required")
 	}
 
-	var roots = (*tls.Config)(nil)
+	var rootPool *x509.CertPool
 	if cfg.ServerCAFile != "" {
 		pool, err := loadServerCAPool(cfg.ServerCAFile)
 		if err != nil {
 			return nil, fmt.Errorf("load Agent API server trust: %w", err)
 		}
-		roots = &tls.Config{RootCAs: pool}
+		rootPool = pool
 	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if roots != nil {
-		tlsConfig.RootCAs = roots.RootCAs
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    rootPool,
 	}
 	tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
@@ -61,10 +62,8 @@ func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 	return &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Timeout:       20 * time.Second,
+		Transport:     transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
 }
