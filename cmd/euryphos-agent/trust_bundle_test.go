@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -119,9 +120,6 @@ func TestLoadServerCAPoolAcceptsValidCA(t *testing.T) {
 	if pool == nil {
 		t.Fatal("loadServerCAPool() returned a nil trust pool")
 	}
-	if !pool.AppendCertsFromPEM(ca.pem) {
-		t.Fatal("test CA PEM could not be parsed")
-	}
 }
 
 func TestLoadServerCAPoolRejectsInvalidBundles(t *testing.T) {
@@ -172,7 +170,7 @@ func TestLoadServerCAPoolRejectsInvalidBundles(t *testing.T) {
 }
 
 func TestLoadServerCAPoolRejectsSymlink(t *testing.T) {
-	if os.Getenv("GOOS") == "windows" {
+	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires Windows developer-mode or elevated privileges")
 	}
 	ca := newTestCA(t, "Euryphos Test Root")
@@ -183,6 +181,20 @@ func TestLoadServerCAPoolRejectsSymlink(t *testing.T) {
 	}
 	if _, err := loadServerCAPool(link); err == nil {
 		t.Fatal("loadServerCAPool() unexpectedly followed a symlink")
+	}
+}
+
+func TestLoadServerCAPoolRejectsWritableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not authoritative on Windows")
+	}
+	ca := newTestCA(t, "Euryphos Test Root")
+	path := writeCABundle(t, ca.pem)
+	if err := os.Chmod(path, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadServerCAPool(path); err == nil {
+		t.Fatal("loadServerCAPool() unexpectedly accepted a group/world-writable file")
 	}
 }
 
