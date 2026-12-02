@@ -36,6 +36,7 @@ The agent connects to the configured logical Euryphos connection service. It doe
 The current Go agent provides:
 
 - Enrollment using an individual server username/password once; stores only the issued device ID and unique device bearer credential in a restricted config file.
+- After enrollment, Linux creates a unique P-256 endpoint private key and a CSR whose only SAN is `urn:euryphos:device:<device-id>`. The key is stored outside JSON in an owner-only 0600 file under the protected agent config directory; the CSR is stored separately and both are validated on every startup. This is preparation only: the CSR is not sent to the server and agent authentication still uses the existing bearer credential. Windows/macOS local key creation is deferred until DPAPI/Keychain-backed storage is implemented.
 - Lightweight heartbeat and job polling every 30 seconds by default.
 - Full system, network, storage, services and software inventory upload every 15 minutes by default; `inventory.refresh` requests an immediate upload.
 - Initial Linux and Windows system/hardware, network, storage, service and installed-software providers.
@@ -43,6 +44,8 @@ The current Go agent provides:
 - Runtime transport validation requires HTTPS by default. Unencrypted HTTP is accepted only when the local config contains `allow_insecure_http: true`, which the Linux installer writes only after an explicit `--allow-http` or interactive confirmation for isolated test-LAN use. Legacy HTTP configurations without recorded consent fail closed and require HTTPS migration or an explicit `upgrade --allow-http`.
 - For private/customer HTTPS endpoints, the optional `server_ca_file` config value points to a local PEM bundle of CA signing certificates. The agent appends these roots to the operating-system trust store; it does not disable chain or hostname verification. The bundle must be a regular non-symlink file, no larger than 1 MiB, contain only valid CA certificates, and not be group/world writable on Unix. The config and bundle should be provisioned through a trusted administrator-controlled channel.
 - An initial typed `service.control` executor for Linux/systemd and Windows services: start, stop, restart, enable and disable, with strict service-name/operation validation and bounded execution.
+
+The endpoint-device key/CSR preparation is currently Linux-only. Windows and macOS still use the pre-existing bearer identity and do not create a local client private-key file. No CSR is uploaded or used for mTLS until the server-side approval/issuance and dedicated mTLS listener milestones are complete.
 
 Most job actions remain unsupported. Patch discovery and installation, software install/uninstall, configuration enforcement, reboot/shutdown, and signed self-update are not implemented. The Linux installer and one-shot user-based enrollment are new and still require a real endpoint test. If the server is unreachable during enrollment, the installer exits without starting the service; correct connectivity and rerun installation. Actual Linux/Windows service-control runtime tests remain outstanding. No distribution or Windows release is certified for production.
 
