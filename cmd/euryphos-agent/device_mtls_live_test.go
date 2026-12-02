@@ -34,6 +34,9 @@ func TestLiveDeviceMTLSQualification(t *testing.T) {
 	}
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 	cfg.AgentAPIURL = strings.TrimRight(cfg.AgentAPIURL, "/")
+	if cfg.AgentAPIURL == "" {
+		t.Fatal("qualification config must set agent_api_url; legacy bearer mode is not a valid mTLS qualification")
+	}
 	if err := validateAgentMTLSURLs(cfg.ServerURL, cfg.AgentAPIURL); err != nil {
 		t.Fatalf("invalid live mTLS endpoint configuration: %v", err)
 	}
