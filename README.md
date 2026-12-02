@@ -123,7 +123,7 @@ sudo ./scripts/install.sh uninstall --purge
 
 The installer keeps the previous versioned binary available and restores its symlink if a new service binary cannot start. Upgrades preserve the prior service enabled/active state and never rewrite the agent configuration.
 
-**Bazzite/Atomic hosts:** the installer will not layer Go or jq onto an image-based host. Provide those tools yourself for source builds, or use the prebuilt Linux package when available; this path still needs platform-specific validation. The tag-triggered release workflow now prepares Linux amd64/arm64 and Windows amd64 packages, but no versioned release has been published yet. Windows currently has no installer/service setup.
+**Bazzite/Atomic hosts:** the installer will not layer Go or jq onto an image-based host. Provide those tools yourself for source builds, or use the prebuilt Linux package when available; this path still needs platform-specific validation. The tag-triggered release workflow prepares Linux amd64/arm64 and Windows amd64 packages and now generates GitHub artifact attestations for the release archives and checksums. The current installer does not yet verify those attestations or provide a signed self-update/rollback path, and no versioned release has been published yet. Windows currently has no installer/service setup.
 
 These are initial deployment scripts, not certified OS support. The actual install, enrollment, service lifecycle, inventory upload, and upgrade must be tested on each supported distribution and release before production use.
 
