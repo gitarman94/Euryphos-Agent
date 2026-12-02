@@ -687,7 +687,7 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 
 ## P5.1.3c2 — Agent-side dedicated mTLS transport (implementation branch)
 
-**Open PR #9 on branch `p5-1-3c2-agent-mtls-client-rebased`; not yet merged or qualified against the server listener.**
+**P5.1.3c2 merged in PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`. Agent CI #46899659093 and Go validation #46899659223 passed, including tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. Live server-agent qualification remains outstanding.**
 
 - Adds optional `agent_api_url` / `EURYPHOS_AGENT_API_URL` to identify the dedicated Agent API listener independently of the browser/legacy HTTPS origin.
 - Device heartbeat, inventory, job claim/result and claim-reconciliation requests use that dedicated URL when configured. Enrollment and the one-time approved-device certificate request remain on the existing HTTPS origin.
