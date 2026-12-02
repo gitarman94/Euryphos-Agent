@@ -680,7 +680,8 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 ### Remaining P5.1 device identity sequence
 
 - **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server validates and issues only for the matching approved device, and the agent stores the returned public certificate chain protected. Bearer authentication remains active.
-- **P5.1.3c — next:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. Do not require client certificates on the browser listener.
+- **P5.1.3c1 — server listener:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. The server implementation is on a separate unmerged feature branch; merge and CI review are still required.
+- **P5.1.3c2 — Agent client:** implemented on branch `p5-1-3c2-agent-mtls-client`; dedicated URL routing, client-certificate presentation, no bearer header on device routes, and fail-closed behavior are added. PR CI and live cross-repository qualification remain.
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
 - Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
 
