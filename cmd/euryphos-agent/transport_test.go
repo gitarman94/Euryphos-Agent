@@ -10,18 +10,16 @@ import (
 
 func TestValidateServerURL(t *testing.T) {
 	tests := []struct {
-		name             string
-		serverURL        string
-		allowInsecureHTTP bool
-		wantErr          bool
+		name      string
+		serverURL string
+		wantErr   bool
 	}{
-		{name: "https", serverURL: "https://euryphos.example.com", wantErr: false},
-		{name: "https with port", serverURL: "https://euryphos.example.com:8443", wantErr: false},
-		{name: "https root slash", serverURL: "https://euryphos.example.com/", wantErr: false},
-		{name: "http denied by default", serverURL: "http://euryphos.example.com", wantErr: true},
-		{name: "http explicitly allowed for test LAN", serverURL: "http://192.0.2.10:8080", allowInsecureHTTP: true, wantErr: false},
-		{name: "http slash explicitly allowed", serverURL: "http://192.0.2.10/", allowInsecureHTTP: true, wantErr: false},
-		{name: "unsupported scheme", serverURL: "ftp://euryphos.example.com", allowInsecureHTTP: true, wantErr: true},
+		{name: "https", serverURL: "https://euryphos.example.com"},
+		{name: "https with port", serverURL: "https://euryphos.example.com:8443"},
+		{name: "https root slash", serverURL: "https://euryphos.example.com/"},
+		{name: "http always denied", serverURL: "http://euryphos.example.com", wantErr: true},
+		{name: "http with port always denied", serverURL: "http://192.0.2.10:8080", wantErr: true},
+		{name: "unsupported scheme", serverURL: "ftp://euryphos.example.com", wantErr: true},
 		{name: "relative URL", serverURL: "euryphos.example.com", wantErr: true},
 		{name: "missing host", serverURL: "https://", wantErr: true},
 		{name: "userinfo", serverURL: "https://user:password@euryphos.example.com", wantErr: true},
@@ -34,7 +32,7 @@ func TestValidateServerURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateServerURL(tt.serverURL, tt.allowInsecureHTTP)
+			err := validateServerURL(tt.serverURL)
 			if tt.wantErr && err == nil {
 				t.Fatalf("validateServerURL(%q) unexpectedly succeeded", tt.serverURL)
 			}
@@ -45,42 +43,19 @@ func TestValidateServerURL(t *testing.T) {
 	}
 }
 
-func TestLegacyHTTPConfigFailsClosed(t *testing.T) {
+func TestLegacyHTTPConfigFailsClosedEvenWithOldException(t *testing.T) {
 	var cfg Config
-	if err := json.Unmarshal([]byte(`{"server_url":"http://192.0.2.10"}`), &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.AllowInsecureHTTP {
-		t.Fatal("legacy config unexpectedly enabled unencrypted HTTP")
-	}
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err == nil {
-		t.Fatal("legacy HTTP config without explicit consent must be rejected")
-	}
-
 	if err := json.Unmarshal([]byte(`{"server_url":"http://192.0.2.10","allow_insecure_http":true}`), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.AllowInsecureHTTP {
-		t.Fatal("explicit HTTP consent was not loaded from configuration")
-	}
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
-		t.Fatalf("explicitly permitted test-LAN HTTP was rejected: %v", err)
-	}
-}
-
-func TestHTTPSDoesNotNeedInsecureHTTPConsent(t *testing.T) {
-	cfg := Config{ServerURL: "https://euryphos.example.com"}
-	if cfg.AllowInsecureHTTP {
-		t.Fatal("insecure HTTP consent must default to false")
-	}
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
-		t.Fatalf("HTTPS should be accepted without an exception: %v", err)
+	if err := validateServerURL(cfg.ServerURL); err == nil {
+		t.Fatal("legacy HTTP configuration must be rejected even if it contains the retired exception field")
 	}
 }
 
 func TestTransportValidationErrorIsActionable(t *testing.T) {
-	err := validateServerURL("http://192.0.2.10", false)
-	if err == nil || !strings.Contains(err.Error(), "HTTPS") || !strings.Contains(err.Error(), "isolated test LAN") {
+	err := validateServerURL("http://192.0.2.10")
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") || !strings.Contains(err.Error(), "never permitted") {
 		t.Fatalf("expected actionable HTTP rejection, got %v", err)
 	}
 }
