@@ -1,7 +1,7 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (Agent P5.1.1 PR #1, P5.1.2 PR #2, P5.1.2a PR #3, P5.1.3a PR #4 and P5.1.3b PR #5 merged; latest P5.1.3b Agent PR/push checks #46884798020/#46884539366 passed and post-merge `main` run #46885041518 passed. The endpoint certificate is stored but is not yet used for API authentication. Device mTLS, rotation/revocation, Windows/macOS protected identity, real endpoint qualification and production readiness remain outstanding.)
+**Snapshot date:** 2026-12-02 (Agent P5.1.1–P5.1.3c3 merged in PRs #1–#10. Agent mTLS client transport is merged in PR #9; CI #46899659093 and #46899659223 passed. The live qualification harness merged in PR #10; CI #46900877581 and #46900879304 passed, but actual Debian 13 CT execution remains outstanding. Server P5.1.3d1 staged certificate renewal merged in Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`; Agent-side renewal staging and activation are the next development steps. Windows/macOS native protected identity, persistent transport and production qualification remain outstanding.)
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -679,24 +679,27 @@ Tests cover identifier bounds, CSR signature and exact SAN validation, wrong dev
 
 ### Remaining P5.1 device identity sequence
 
-- **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server validates and issues only for the matching approved device, and the agent stores the returned public certificate chain protected. Bearer authentication remains active.
-- **P5.1.3c1 — server listener:** dedicated mTLS Agent API listener with a separate TLS configuration from browser HTTPS, mandatory client certificate verification, exact URI/device-record binding and current revocation checks. The server implementation is on a separate unmerged feature branch; merge and CI review are still required.
-- **P5.1.3c2 — Agent client:** merged in PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; dedicated URL routing, client-certificate presentation, no bearer header on device routes and fail-closed behavior are implemented. Agent CI #46899659093 and Go validation #46899659223 passed. Live cross-repository qualification remains.
-## P5.1.3c3 — Disposable Debian 13 live qualification (PR #10)
+- **P5.1.3b — completed:** Agent PR #5 merged at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`; the server issues only for the matching approved device, and the agent stores the returned public certificate chain protected.
+- **P5.1.3c1 — server listener merged:** Euryphos PR #49 at `f37a7fb06c1db2c87e4ada01b589ca8d4b870565`. The dedicated Agent API listener is separate from browser HTTPS, requires verified client certificates, binds the exact URI SAN/device record, and enforces current CRL state. It remains disabled by default.
+- **P5.1.3c2 — Agent client merged:** PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; dedicated URL routing, client-certificate presentation, no bearer header on device routes and fail-closed behavior are implemented. Agent CI #46899659093 and Go validation #46899659223 passed.
+- **P5.1.3c3 — qualification harness merged:** PR #10 at `eccb391b522f113f23d393b476156eea73bb6c0f`. CI #46900877581 and #46900879304 passed. Actual disposable Debian 13 CT execution remains outstanding.
+- **P5.1.3d1 — server renewal staging merged:** Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. An approved device with a currently valid mTLS identity may submit a replacement CSR within 30 days of certificate expiry. The server stores one staged replacement, returns exact retries idempotently, and leaves the active certificate unchanged. Server PR/push validation #46951070650/#46951053165 passed on head `f077df5f725418267abc5edbf965362cba0d72d5`.
+- **P5.1.3d1a — Agent-side renewal staging: next.** Generate a second protected key/CSR, submit it over the current mTLS connection, validate the staged certificate against the new private key, and persist the rotation ID and staged files without changing the active identity.
+- **P5.1.3d2 — Proof-of-possession activation:** use the staged identity to prove control of the new private key and activate it through a server-side atomic cutover. Preserve recovery metadata for the prior certificate.
+- **P5.1.3d3 — Revocation and CRL lifecycle:** revoke the old certificate only after successful activation, publish/update the CRL through the protected PKI workflow, verify rejection, and test interrupted-rotation recovery.
+- Persistent NATS/WSS device transport remains downstream of the qualified per-device mTLS lifecycle; do not use broad shared credentials.
 
-**P5.1.3c3 qualification harness merged in PR #10** at `eccb391b522f113f23d393b476156eea73bb6c0f`. Agent CI #46900877581 and Go validation #46900879304 passed. The opt-in `TestLiveDeviceMTLSQualification` test is ready for a disposable Linux endpoint. It reads an existing protected Agent config through `EURYPHOS_MTLS_TEST_CONFIG` and checks:
-- The enrollment origin and dedicated Agent API URL both use HTTPS.
-- The stored P-256 key and issued certificate match the exact configured device identity.
-- A valid certificate can send a heartbeat to the dedicated mTLS listener.
-- The certificate cannot authenticate to a different device ID route.
-- A missing client certificate fails without bearer fallback.
-- Browser HTTPS remains reachable without a client certificate.
+## P5.1.3c3 — Disposable Debian 13 live qualification (merged)
 
-Run on a disposable Debian 13 CT, from the Agent source checkout as root:
+**The opt-in `TestLiveDeviceMTLSQualification` harness is merged in Agent PR #10.** It reads an existing protected Agent config via `EURYPHOS_MTLS_TEST_CONFIG` and verifies HTTPS bootstrap/listener URLs, protected key/certificate matching, valid mTLS heartbeat, wrong-device rejection, no bearer fallback when the certificate is missing, and browser HTTPS availability without a device certificate.
+
+Run from the Agent source checkout as root on a disposable Debian 13 CT:
 
 ```bash
-EURYPHOS_MTLS_TEST_CONFIG=/etc/euryphos/agent.json go test ./cmd/euryphos-agent -run '^TestLiveDeviceMTLSQualification implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
-- Persistent NATS/WSS device transport remains blocked on the dedicated per-device mTLS listener; it must not use broad shared credentials.
+EURYPHOS_MTLS_TEST_CONFIG=/etc/euryphos/agent.json go test ./cmd/euryphos-agent -run '^TestLiveDeviceMTLSQualification$' -count=1 -v
+```
+
+The live test is skipped during normal CI. It changes the test device's last-seen/hostname metadata; never run it against a production endpoint. Actual CT execution remains outstanding.
 
 ## P5.1.3c2 — Agent-side dedicated mTLS transport (merged)
 
@@ -711,7 +714,7 @@ EURYPHOS_MTLS_TEST_CONFIG=/etc/euryphos/agent.json go test ./cmd/euryphos-agent 
 - The implementation is currently Linux-only because Windows DPAPI-backed and macOS Keychain-backed device private-key storage are not implemented.
 - Added tests for certificate presentation, bearer-header absence, dedicated-listener routing and refusal to fall back when the client certificate is unavailable.
 
-**Validation boundary:** this branch has not yet passed GitHub Actions or a live handshake against the matching server P5.1.3c listener. Do not configure `agent_api_url` in production until the server listener is merged and the cross-repository integration test passes. Legacy bearer transport remains available only when the dedicated mTLS URL is not configured; enabling the URL is an explicit fail-closed cutover, not an automatic fallback mode.
+**Validation boundary:** P5.1.3c2 is merged and CI-validated. Server P5.1.3c1 is also merged. Actual Debian 13 end-to-end qualification remains outstanding; keep the server listener disabled on production fleets until that passes. Legacy bearer transport remains active only when the dedicated mTLS URL is not configured; enabling the URL is an explicit fail-closed cutover, not an automatic fallback mode.
 
 ## P5.1.3b — Endpoint CSR submission and protected certificate receipt
 
@@ -726,7 +729,7 @@ The Agent changes add the client half of the server-issued device identity flow:
 - Existing certificates are validated on startup. A malformed, expired, mismatched or identity-substituted certificate blocks silent replacement. The agent retries a missing certificate periodically; exact CSR retries return the same server-side certificate.
 - Windows/macOS receipt waits for native DPAPI/Keychain private-key storage and native service lifecycle work.
 
-This milestone does **not** switch heartbeat, inventory or job transport to client certificates. All agent requests still use the bearer token. The certificate will be used only after the server has a dedicated agent mTLS listener (P5.1.3c) and device-record/CRL enforcement. Rotation remains separate (P5.1.3d).
+Initial certificate issuance uses the existing device bearer credential over HTTPS. Once `agent_api_url` is configured, heartbeat, inventory and job operations use the dedicated mTLS listener with no bearer header or fallback. Renewal is still separate: the server-side P5.1.3d1 staging endpoint is merged, but Agent-side staging, proof-of-possession activation and old-certificate revocation/CRL publication are not yet implemented.
 
 ## Repository audit checkpoint — 2026-12-02
 
