@@ -73,7 +73,8 @@ func makeTestPKI(t *testing.T) testPKI {
 			BasicConstraintsValid: true,
 		}
 		if usage == x509.ExtKeyUsageServerAuth {
-			template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+			// Deliberately mismatched DNS SAN: the broker identity is pinned by
+			// its CA chain and SPIFFE URI, not by URL hostname matching.
 			template.DNSNames = []string{"not-the-broker.example"}
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, caCert, &key.PublicKey, caKey)
@@ -124,7 +125,7 @@ func startMutualTLSServerWithCertificate(t *testing.T, pki testPKI, certificate 
 	return server, result
 }
 
-func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
+func TestTLSClientVerifiesCAAndSPIFFEIdentityWithoutHostnameMatch(t *testing.T) {
 	pki := makeTestPKI(t)
 	listener, serverResult := startMutualTLSServer(t, pki)
 	defer listener.Close()
@@ -135,7 +136,7 @@ func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
 			MinVersion: tls.VersionTLS12,
 			RootCAs: pki.roots,
 			Certificates: []tls.Certificate{pki.client},
-			ServerName: "127.0.0.1",
+			ServerName: "",
 			VerifyConnection: func(state tls.ConnectionState) error {
 				if len(state.PeerCertificates) == 0 { return errors.New("missing peer certificate") }
 				for _, uri := range state.PeerCertificates[0].URIs {
@@ -149,12 +150,13 @@ func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
 	if err != nil { t.Fatalf("TLS chain verification without DNS SAN failed: %v", err) }
 	state := conn.(*tls.Conn).ConnectionState()
 	if len(state.VerifiedChains) == 0 { t.Fatal("server certificate chain was not verified") }
-	if len(state.PeerCertificates[0].DNSNames) != 1 || state.PeerCertificates[0].DNSNames[0] == "127.0.0.1" {
+	if len(state.PeerCertificates[0].DNSNames) != 1 || state.PeerCertificates[0].DNSNames[0] != "not-the-broker.example" {
 		t.Fatal("test server certificate must carry a deliberately nonmatching DNS SAN")
 	}
-	if len(state.PeerCertificates[0].IPAddresses) != 1 || !state.PeerCertificates[0].IPAddresses[0].Equal(net.ParseIP("127.0.0.1")) {
-		t.Fatal("test server certificate is missing the dedicated IP SAN")
+	if len(state.PeerCertificates[0].IPAddresses) != 0 {
+		t.Fatal("test server certificate must not contain an IP SAN")
 	}
+	if dialer.config.ServerName != "" { t.Fatal("TLS ServerName must remain blank") }
 	if dialer.config.InsecureSkipVerify { t.Fatal("InsecureSkipVerify must remain false") }
 	_ = conn.Close()
 	if err := <-serverResult; err != nil { t.Fatalf("server rejected device client certificate: %v", err) }
@@ -171,7 +173,7 @@ func TestTLSClientRejectsUntrustedServerCertificate(t *testing.T) {
 			MinVersion: tls.VersionTLS12,
 			RootCAs: x509.NewCertPool(),
 			Certificates: []tls.Certificate{pki.client},
-			ServerName: "127.0.0.1",
+			ServerName: "",
 		},
 	}
 	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
@@ -187,7 +189,7 @@ func TestTLSClientRejectsMissingClientCertificate(t *testing.T) {
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: 3*time.Second},
 		handshakeTimeout: 3*time.Second,
-		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, ServerName: "127.0.0.1"},
+		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, ServerName: ""},
 	}
 	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
 		t.Fatal("server requiring a client certificate accepted an anonymous client")
@@ -206,9 +208,12 @@ func TestConfigRequiresWSS443AndRandomizedReconnectPolicy(t *testing.T) {
 		ReconnectDelay: func(int) time.Duration { return time.Second },
 	}
 	if err := validateConfig(valid); err != nil { t.Fatalf("valid WSS config rejected: %v", err) }
+	dnsEndpoint := valid
+	dnsEndpoint.URL = "wss://broker.example"
+	if err := validateConfig(dnsEndpoint); err != nil { t.Fatalf("DNS discovery host without DNS-name verification was rejected: %v", err) }
 	for _, endpoint := range []string{
 		"ws://127.0.0.1", "http://127.0.0.1", "wss://127.0.0.1:4222",
-		"wss://user:password@127.0.0.1", "wss://127.0.0.1/path", "wss://broker.example",
+		"wss://user:password@127.0.0.1", "wss://127.0.0.1/path",
 	} {
 		cfg := valid
 		cfg.URL = endpoint
