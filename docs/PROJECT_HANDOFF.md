@@ -25,6 +25,18 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 **Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PRODUCT_MANUAL.md) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
 
+### Navigate this handoff
+
+| Need | Section |
+|---|---|
+| Owner decisions and open identity choices | [Decision register](#owner-decision-register--2026-12-03) |
+| Agent purpose and repository boundaries | [Project direction](#1-purpose-and-project-direction) · [Non-negotiable decisions](#2-non-negotiable-project-decisions) |
+| Code layout and current behavior | [Source map](#repository-map) · [Current implementation](#current-implementation-facts--not-approval) |
+| Enrollment, identity and trust | [Enrollment and identity](#enrollment-and-device-identity) · [Certificate lifecycle](#certificate-lifecycle-flow) |
+| Agent communication and NATS target | [Persistent outbound connections](#persistent-outbound-connections) |
+| Current validation evidence | [Validation and CI](#validation-and-ci) |
+| Remaining work and scale | [Remaining P5.1 sequence](#remaining-p51-device-identity-sequence) · [Scalability objective](#owner-approved-scalability-objective--no-fixed-endpoint-ceiling) |
+
 ## Owner approval and decision-status rules
 
 This document set distinguishes project-owner decisions from observed code and assistant proposals. Use these labels consistently:
