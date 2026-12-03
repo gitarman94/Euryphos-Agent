@@ -92,7 +92,7 @@ Legacy HTTPS trust options configure only the existing API path and retain norma
 
 ## Supply-chain tooling
 
-Server and Agent release pipelines are intended to use fully FOSS tools: Syft for SPDX/CycloneDX SBOM generation, Grype for vulnerability scanning, Grant for component-license review, and govulncheck for Go vulnerability analysis. Exact tool versions, release verification and full transitive-license checks remain release-pipeline work. These tools are not Agent runtime dependencies.
+Server and Agent release pipelines use a FOSS baseline: Syft (Apache-2.0) for SPDX/CycloneDX SBOM generation, Grant (Apache-2.0) for component-license review, and govulncheck (BSD-3-Clause) for Go vulnerability analysis. Go vulnerability database records are CC-BY 4.0 and require attribution. Grype (Apache-2.0) is conditional on auditing and limiting its upstream vulnerability feeds to commercially compatible sources. Exact tool versions, release verification and full transitive-license checks remain release-pipeline work. These tools are not Agent runtime dependencies.
 
 ## Configuration and privacy
 
