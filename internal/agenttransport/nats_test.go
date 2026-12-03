@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/url"
@@ -73,7 +74,7 @@ func makeTestPKI(t *testing.T) testPKI {
 		if err != nil { t.Fatal(err) }
 		return pair, certPEM, keyPEM
 	}
-	server, serverPEM, _ := makeLeaf(2, "NATS server", "urn:euryphos:service:nats:test", x509.ExtKeyUsageServerAuth)
+	server, serverPEM, _ := makeLeaf(2, "NATS server", "spiffe://euryphos/deployment-01/nats-01/nats", x509.ExtKeyUsageServerAuth)
 	client, clientPEM, clientKeyPEM := makeLeaf(3, "Euryphos device", "urn:euryphos:device:test", x509.ExtKeyUsageClientAuth)
 	return testPKI{roots:roots, server:server, client:client, serverPEM:serverPEM, clientPEM:clientPEM, clientKeyPEM:clientKeyPEM, rootPEM:rootPEM}
 }
