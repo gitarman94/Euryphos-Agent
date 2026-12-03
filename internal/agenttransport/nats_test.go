@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -398,6 +399,7 @@ authorization {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+	brokerErrors := make(chan error, 1)
 	transport, err := connect(Config{
 		URL: fmt.Sprintf("wss://127.0.0.1:%d", port),
 		ExpectedServerURI: "spiffe://euryphos/deployment-01/nats-01/nats",
@@ -406,6 +408,7 @@ authorization {
 		ClientPrivateKeyPEM: pki.clientKeyPEM,
 		HandshakeTimeout: 3 * time.Second,
 		ReconnectDelay: func(int) time.Duration { return 250 * time.Millisecond },
+		OnError: func(err error) { select { case brokerErrors <- err: default: } },
 	}, true)
 	if err != nil {
 		_ = logFile.Sync()
@@ -427,5 +430,17 @@ authorization {
 		if string(got) != string(payload) { t.Fatalf("health probe payload=%q, want %q", got, payload) }
 	case <-time.After(3 * time.Second):
 		t.Fatal("NATS WSS health probe did not round-trip")
+	}
+	if err := transport.Publish("euryphos.v1.devices.other.commands", []byte("unauthorized")); err != nil {
+		t.Fatalf("queue forbidden cross-device publish: %v", err)
+	}
+	_ = transport.FlushTimeout(3 * time.Second)
+	select {
+	case brokerErr := <-brokerErrors:
+		if !strings.Contains(strings.ToLower(brokerErr.Error()), "permission") {
+			t.Fatalf("unexpected NATS authorization error: %v", brokerErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("NATS broker did not enforce the device-scoped publish ACL")
 	}
 }
