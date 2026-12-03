@@ -1,19 +1,19 @@
 # Euryphos Agent
 
-**The headless endpoint service behind Euryphos fleet management.**
+**The privileged endpoint service behind Euryphos fleet management.**
 
-Collect endpoint facts. Receive controlled work. Report what happened.
+Collect system facts. Enforce group policies. Make controlled changes. Report what happened.
 
-Euryphos Agent is a separate Go service for managed Windows and Linux computers. It collects inventory and performs supported, typed actions locally—without a browser or an unrestricted remote shell.
+Euryphos Agent is a separate Go service for managed Windows and Linux computers. The target service runs as root on Linux and SYSTEM on Windows, without interactive user prompts. It is being built to collect broad OS-specific information, monitor system events, enforce server-authored policies and perform endpoint management work.
 
 <sub>Early development · Not production-ready · Platform and end-to-end qualification remain incomplete</sub>
 
 ## What it brings to the fleet
 
-- **Endpoint visibility** — system, network, storage, services and installed software.
-- **Local execution** — constrained management actions such as supported service controls.
-- **Device identity** — per-device identity and protected key/CSR foundations.
-- **Privacy boundary** — GPS collection is currently disabled; a client-side control remains required.
+- **Endpoint visibility** — broad OS-specific system, registry, kernel, hardware, network, storage, service and software facts.
+- **Continuous policy enforcement** — the target Agent evaluates group policies on schedules and system events, then works to keep the endpoint in its required state.
+- **System-level management** — privileged background operation without interrupting the endpoint user.
+- **Protected state** — persisted collected/exchanged data and policy state belong in encrypted local database file(s); this is not implemented yet.
 
 ## How it connects
 
@@ -37,18 +37,17 @@ flowchart LR
 - Initial typed service-control actions.
 - Protected local configuration and a client-side GPS collection setting.
 
-**Not yet complete:** NATS messaging, secure bootstrap/recovery, patching, software deployment, desired-state configuration, high-frequency telemetry, signed self-update, full Windows service lifecycle, macOS and real-host qualification.
+**Not yet complete:** persistent NATS messaging, restricted bootstrap and identity recovery, the code-based policy runtime and system-event monitor, continuous enforcement, patch/software lifecycle, performance data paths, encrypted local database storage, signed updates, full Windows service lifecycle and real-host qualification. macOS is deferred.
 
 ## Platform status
 
 | Platform | Current state |
 |---|---|
-| Debian / Ubuntu / Mint | Initial Agent and installer foundations; real-host qualification required |
-| Arch / CachyOS | Initial installer path; qualification required |
-| Fedora / Nobara | Initial installer path; qualification required |
-| Bazzite / Atomic | Image-aware support required; not qualified |
-| Windows | Agent foundations; complete service lifecycle not complete |
-| macOS | Future development |
+| Debian family (Debian, Ubuntu, Mint and derivatives) | Initial Agent foundations; each release/derivative requires qualification |
+| Arch family (including CachyOS and derivatives) | Initial installer path; each release/derivative requires qualification |
+| Fedora family (including Nobara, Bazzite and derivatives) | Initial installer path; Atomic/image-aware behavior requires separate qualification |
+| Windows 10+ and Windows Server 2016+ | Agent foundations; SYSTEM service installer and full lifecycle are incomplete |
+| macOS | Deferred; not in the current platform scope |
 
 ## Build from source
 
@@ -84,7 +83,7 @@ Legacy HTTPS trust options configure only the existing API path. The future NATS
 - Linux config: `/etc/euryphos/agent.json`
 - Windows config: `%ProgramData%/Euryphos/agent.json`
 - Protect configuration and identity material with operating-system permissions.
-- GPS collection is disabled by default in the current implementation. A server policy must not silently override a local privacy restriction.
+- A client-level control to disable GPS/location collection is required. The current implementation has GPS disabled by default; the final default and remote-policy precedence still require owner confirmation.
 
 ## Further detail
 
