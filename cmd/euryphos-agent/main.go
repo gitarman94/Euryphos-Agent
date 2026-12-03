@@ -77,7 +77,7 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
-func validateServerURL(raw string, allowInsecureHTTP bool) error {
+func validateServerURL(raw string, _ bool) error {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return errors.New("server URL must be an absolute HTTPS URL without surrounding whitespace")
 	}
@@ -96,12 +96,9 @@ func validateServerURL(raw string, allowInsecureHTTP bool) error {
 	case "https":
 		return nil
 	case "http":
-		if allowInsecureHTTP {
-			return nil
-		}
-		return errors.New("unencrypted HTTP is disabled; use HTTPS or explicitly allow HTTP only for an isolated test LAN")
+		return errors.New("unencrypted HTTP is not supported; configure the Euryphos Server with HTTPS")
 	default:
-		return errors.New("server URL must use HTTPS; HTTP requires an explicit local allow_insecure_http setting")
+		return errors.New("server URL must use HTTPS")
 	}
 }
 
