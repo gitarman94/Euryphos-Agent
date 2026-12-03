@@ -19,6 +19,9 @@ import (
 // validity, ServerAuth EKU and exact SPIFFE URI verification. No connection
 // can proceed when that callback cannot establish every check.
 func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, brokerSNIName string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
+	// Copy caller-owned slices before capturing them in the long-lived TLS
+	// callback. Later mutation of the configuration input must not expand trust.
+	expectedBrokerURIs = append([]string(nil), expectedBrokerURIs...)
 	roots, err := parseBrokerTrustRoots(trustedRootsPEM)
 	if err != nil {
 		return nil, err
@@ -140,13 +143,21 @@ func validateBrokerSPIFFEURI(raw string) error {
 }
 
 func validateBrokerSPIFFEURIs(values []string) error {
-	if len(values) == 0 || len(values) > 256 {
-		return errors.New("broker SPIFFE identity allowlist must contain between 1 and 256 identities")
+	if len(values) == 0 {
+		return errors.New("broker SPIFFE identity allowlist must contain at least one identity")
 	}
 	seen := make(map[string]struct{}, len(values))
+	deploymentID := ""
 	for _, value := range values {
 		if err := validateBrokerSPIFFEURI(value); err != nil {
 			return err
+		}
+		parsed, _ := url.Parse(value)
+		parts := splitBrokerIdentityPath(parsed.Path)
+		if deploymentID == "" {
+			deploymentID = parts[0]
+		} else if parts[0] != deploymentID {
+			return errors.New("broker SPIFFE identity allowlist must contain identities from one deployment")
 		}
 		if _, exists := seen[value]; exists {
 			return errors.New("broker SPIFFE identity allowlist contains a duplicate identity")
