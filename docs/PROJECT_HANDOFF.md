@@ -170,7 +170,7 @@ Decision order: resolve secure bootstrap/recovery and per-device broker identity
 
 ## 1. Purpose and project direction
 
-Euryphos-Agent is the independently installed endpoint client for the Euryphos enterprise systems-management platform. It runs on managed Windows and Linux computers, collects detailed inventory, initiates an authenticated persistent outbound NATS/TLS connection, receives typed management jobs through the broker, executes only supported/authorized operations, and reports outcomes through NATS.
+Euryphos-Agent is the independently installed, privileged endpoint service for the Euryphos enterprise systems-management platform. It runs as root on Linux and SYSTEM on Windows, without interactive endpoint-user prompts. It collects broad OS-specific information, monitors relevant system events, initiates an authenticated persistent outbound NATS/TLS connection, receives server-authored group policies and management work, continually enforces desired state through periodic and event-triggered evaluation, and reports inventory, policy state and outcomes through NATS.
 
 This repository owns endpoint code only. It must not contain the server, operator UI, SQLite server database, database migrations, or server deployment runtime.
 
