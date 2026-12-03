@@ -12,10 +12,10 @@ Euryphos Agent is a separate Go service for managed Windows and Linux computers.
 
 - **Endpoint visibility** — broad OS-specific system, registry, kernel, hardware, network, storage, service and installed-software facts.
 
-- **Action boundary:** general application installation/removal (`software.install` / `software.uninstall`) is not a supported Agent action. OS patch management is separate; patch discovery and installation executors are not yet implemented.
+- **Action boundary:** general application installation/removal (`software.install` / `software.uninstall`) is not a supported Agent action. Linux OS patch scanning/installation is implemented for apt-get, dnf and pacman; Windows/macOS patch executors are not yet implemented.
 - **Continuous policy enforcement** — the Agent evaluates policies targeted to its device directly or through optional groups, and works to keep the endpoint in its required state.
 - **System-level management** — privileged background operation without interrupting the endpoint user.
-- **Protected state** — the Agent has its own encrypted local SQLite store for persisted endpoint data, policy state and work that must survive disconnects or restarts.
+- **Protected state** — the Agent has an encrypted local SQLite journal for pending job execution state; broader policy, result-retention and cancellation state still need to be added.
 
 ## How it connects
 
@@ -46,7 +46,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 - Heartbeat, periodic inventory, job polling and result reporting (legacy HTTP path; transitional, not the approved target).
 - Initial typed service-control actions.
 - Linux patch scanning and installation through native apt-get, dnf and pacman package managers; patch installation requires the Agent to run as root. Windows/macOS patch execution is not yet implemented.
-- Protected local configuration and a client-side GPS collection setting.
+- Protected local configuration, an encrypted SQLite pending-job journal with AES-GCM, and a client-side GPS collection setting.
 
 ## Agent operating model
 
@@ -122,7 +122,7 @@ Delivery TTL applies only before an instruction is received/accepted by the Agen
 
 The Server provides fleet-wide Force cancel for an instruction. Connected Agents attempt to stop matching running processes and report the outcome. An offline Agent may continue running because it cannot receive the request. On reconnect, the Agent checks outstanding cancellations before ordinary queued work, stops matching work still running, prevents canceled pending work from starting, and reports already-completed work without rerunning it.
 
-**Not implemented in the current Agent:** NATS WSS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, encrypted local SQLite execution journaling and process-tree termination. The current single PendingJob JSON-config journal and HTTP polling path are transitional foundations only.
+**Not implemented in the current Agent:** NATS WSS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, per-instruction delivery TTL state, durable cancellation tombstones/reconciliation and process-tree termination. PendingJob state is now journaled in encrypted SQLite; the legacy HTTP polling path remains transitional.
 
 
 ### Encrypted local execution journal
