@@ -1162,3 +1162,13 @@ Implement Agent-configurable intervals in seconds and a configurable random-stag
 - Integration/load qualification on the approved NATS/WSS/TLS transport before claiming the scheduling behavior is production-ready.
 
 **Classification:** FIX (missing randomized startup/check-in/reconnect behavior against approved scheduling requirements), plus COMPLETE/VALIDATE when integrated with the NATS transport. No backlog item is closed by this source review.
+
+
+## Corrected security bypass — HTTPS-only Agent URL enforcement (2026-12-03)
+
+**Code correction committed to Agent main:**
+- `cmd/euryphos-agent/main.go`: `validateServerURL` no longer permits the `http://` scheme, regardless of the legacy `allow_insecure_http` value. The configuration field remains parseable so existing JSON configuration files do not fail decoding, but it has no authorization effect.
+- `cmd/euryphos-agent/transport_test.go`: changed the URL-validation matrix to assert HTTP rejection even when the legacy override is true; updated the actionable error assertion.
+- This closes the Agent-side plaintext-transport opt-in. It does **not** complete the overall HTTPS/NATS transport milestone: the Server still exposes a compatibility HTTP API listener and the Agent still uses the transitional HTTPS request/response path rather than approved NATS WSS/TLS messaging. Those are separate cross-repository corrections and remain open.
+
+**Validation:** source and regression tests have been committed. GitHub Actions results must be checked before treating the correction as test-verified. No overall transport backlog item is closed by this bounded Agent-side change.
