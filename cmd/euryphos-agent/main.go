@@ -453,8 +453,11 @@ func executeAction(ctx context.Context, action string, payload map[string]any) (
 			result = controlResult
 			state = "succeeded"
 		}
-	case "patch.scan", "patch.install", "software.install", "software.uninstall", "configuration.apply", "device.reboot", "device.shutdown", "agent.update":
+	case "patch.scan", "patch.install", "configuration.apply", "device.reboot", "device.shutdown", "agent.update":
 		result["error"] = "executor_not_implemented"
+	default:
+		result = map[string]any{"message": "This action is not supported by the Euryphos Agent.", "error": "unsupported_action"}
+		failureCode = "unsupported_action"
 	}
 	return state, result, failureCode
 }
