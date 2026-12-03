@@ -62,6 +62,10 @@ The Agent maintains its device identity, connects outbound to the assigned NATS 
 | Windows 10+ and Windows Server 2016+ | Initial Agent foundations; service lifecycle is a platform qualification priority |
 | macOS | Outside the current platform target |
 
+## Supply-chain validation
+
+CI generates SPDX JSON and CycloneDX JSON SBOMs with pinned FOSS Syft, checks dependency licenses with pinned FOSS Grant, and runs govulncheck. Reports are retained as workflow artifacts. License checks fail closed on missing or unapproved licenses; vulnerability findings are currently report-only pending baseline review. This CI tooling is not installed on managed endpoints.
+
 ## Build from source
 
 Requires Go 1.23 or later.
