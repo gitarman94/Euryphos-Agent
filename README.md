@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scri
 
 The development installer currently uses the legacy HTTPS enrollment configuration. The target installation provisions the NATS broker address, public broker trust chain, XML configuration and reusable shared bootstrap credential. Valid authorized enrollment connects the device to the fleet without a separate approval step.
 
-Legacy HTTPS trust options configure only the existing API path. The future NATS connection must use a dedicated broker trust root, validate chain/validity/server-auth purpose, and avoid DNS hostname matching without disabling certificate validation.
+Legacy HTTPS trust options configure only the existing API path. The selected NATS WSS/TLS connection must use a dedicated broker trust root and validate chain, validity, server-auth purpose and DNS SAN/hostname for the configured broker FQDN, while keeping certificate verification enabled.
 
 ## Configuration and privacy
 
