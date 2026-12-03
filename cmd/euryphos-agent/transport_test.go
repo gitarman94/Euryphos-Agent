@@ -19,8 +19,8 @@ func TestValidateServerURL(t *testing.T) {
 		{name: "https with port", serverURL: "https://euryphos.example.com:8443", wantErr: false},
 		{name: "https root slash", serverURL: "https://euryphos.example.com/", wantErr: false},
 		{name: "http denied by default", serverURL: "http://euryphos.example.com", wantErr: true},
-		{name: "http explicitly allowed for test LAN", serverURL: "http://192.0.2.10:8080", allowInsecureHTTP: true, wantErr: false},
-		{name: "http slash explicitly allowed", serverURL: "http://192.0.2.10/", allowInsecureHTTP: true, wantErr: false},
+		{name: "http rejected even when legacy override is true", serverURL: "http://192.0.2.10:8080", allowInsecureHTTP: true, wantErr: true},
+		{name: "http root slash rejected even when legacy override is true", serverURL: "http://192.0.2.10/", allowInsecureHTTP: true, wantErr: true},
 		{name: "unsupported scheme", serverURL: "ftp://euryphos.example.com", allowInsecureHTTP: true, wantErr: true},
 		{name: "relative URL", serverURL: "euryphos.example.com", wantErr: true},
 		{name: "missing host", serverURL: "https://", wantErr: true},
@@ -63,8 +63,8 @@ func TestLegacyHTTPConfigFailsClosed(t *testing.T) {
 	if !cfg.AllowInsecureHTTP {
 		t.Fatal("explicit HTTP consent was not loaded from configuration")
 	}
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
-		t.Fatalf("explicitly permitted test-LAN HTTP was rejected: %v", err)
+	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err == nil {
+		t.Fatal("legacy allow_insecure_http setting must not bypass the HTTPS-only requirement")
 	}
 }
 
@@ -80,8 +80,8 @@ func TestHTTPSDoesNotNeedInsecureHTTPConsent(t *testing.T) {
 
 func TestTransportValidationErrorIsActionable(t *testing.T) {
 	err := validateServerURL("http://192.0.2.10", false)
-	if err == nil || !strings.Contains(err.Error(), "HTTPS") || !strings.Contains(err.Error(), "isolated test LAN") {
-		t.Fatalf("expected actionable HTTP rejection, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("expected actionable HTTPS-only rejection, got %v", err)
 	}
 }
 
