@@ -87,8 +87,8 @@ func TestRoutineCheckInDelayAddsIndependentConfiguredStagger(t *testing.T) {
 	if got != 1200*time.Second {
 		t.Fatalf("routine delay=%s, want 900-second interval plus 300-second independent stagger", got)
 	}
-	withoutStagger, err := randomizedRoutineDelay(interval, 0)
-	if err != nil || withoutStagger != interval {
+	withoutStagger, err := randomizedRoutineDelay(900*time.Second, 0)
+	if err != nil || withoutStagger != 900*time.Second {
 		t.Fatalf("zero stagger changed routine interval: %s err=%v", withoutStagger, err)
 	}
 }
