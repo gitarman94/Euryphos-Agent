@@ -21,6 +21,18 @@ jobs:
           cache: true
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
+
+      - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
+        run: bash scripts/ci-sbom.sh
+
+      - name: Retain SBOM, license and vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-agent-supply-chain
+          path: artifacts/supply-chain/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Verify signed release provenance contract
         shell: bash
         run: |
