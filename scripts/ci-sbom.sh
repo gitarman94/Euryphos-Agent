@@ -13,7 +13,9 @@ readonly GOVULNCHECK_VERSION="v1.10.0"
 : "${RUNNER_TEMP:=${TMPDIR:-/tmp}}"
 TOOLS_DIR="${RUNNER_TEMP}/euryphos-agent-sbom-tools"
 ARTIFACT_DIR="${ROOT}/artifacts/supply-chain"
+rm -rf "$TOOLS_DIR" "$ARTIFACT_DIR"
 mkdir -p "$TOOLS_DIR/bin" "$ARTIFACT_DIR"
+: > "$ARTIFACT_DIR/tool-modules.txt"
 
 download_verified_release_tool() {
   local name="$1" version="$2" checksum_hash="$3" asset="$4" binary="$5"
@@ -74,8 +76,9 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
+printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
 # Download exact source trees for every project and scanner module. The
 # module cache also contains Go toolchains and download archives, so do not
@@ -100,10 +103,20 @@ done < "$ARTIFACT_DIR/all-modules.txt"
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
-LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
+syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
+# govulncheck returns 3 when vulnerabilities are found. Retain those findings
+# as a report while still failing on scanner execution errors.
+set +e
 govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
+govulncheck_status=$?
+set -e
+printf '%s\n' "$govulncheck_status" > "$ARTIFACT_DIR/govulncheck-exit-status.txt"
+if [[ "$govulncheck_status" -ne 0 && "$govulncheck_status" -ne 3 ]]; then
+  echo "govulncheck failed with status $govulncheck_status" >&2
+  exit "$govulncheck_status"
+fi
 
 printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
