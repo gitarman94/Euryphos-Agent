@@ -1235,3 +1235,10 @@ The random startup offset is applied once before either one-shot enrollment or t
 - govulncheck generates a JSON vulnerability report retained as a 90-day CI artifact. Findings are report-only until the existing vulnerability baseline is reviewed and an explicit severity/waiver process is approved.
 - The Go vulnerability database is CC-BY-4.0; the pipeline retains scan output, not database records.
 - CI qualification is pending. Do not describe the pipeline as green or the Agent dependency graph as license-cleared until the Grant report is reviewed.
+
+
+## DEC-085 custom broker verifier prototype — draft PR #13 (not approved)
+
+Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a TLS configuration prototype that sends a routing-only SNI name and uses a mandatory `VerifyConnection` callback to verify the broker PKIX chain, validity, ServerAuth purpose and exact SPIFFE URI. Its tests exercise a real Go TLS/mTLS handshake, URI-only broker certificates without DNS/IP SANs, wrong broker identities, cross-deployment allowlists, strict PEM/URI parsing, and defensive isolation of the allowlist and trust-root pool.
+
+**Security decision blocker:** this prototype sets `InsecureSkipVerify=true` to suppress Go's DNS/IP name matcher. The current owner-approved DEC-053 text explicitly prohibits `InsecureSkipVerify`. The prototype therefore conflicts with the current approved security rule and is **PROPOSED — NOT APPROVED**. Do not merge, integrate or ship it until the owner explicitly clarifies/changes that rule or a different implementation satisfies it. The branch also does not yet implement a persistent NATS WSS client or a real NATS WebSocket protocol handshake; passing TLS tests is not transport qualification.
