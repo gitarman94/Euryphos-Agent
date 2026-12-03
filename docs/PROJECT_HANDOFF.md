@@ -184,10 +184,10 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 ### Enrollment
 
-- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. Current deployed defaults include a plaintext compatibility API listener on TCP 80 and a separate browser-console listener; this is a current implementation fact, not the approved Agent ingress design. Agent enrollment and normal device traffic must use HTTPS. Non-interactive HTTP enrollment requires explicit `--allow-http` or `EURYPHOS_ALLOW_INSECURE_HTTP=1`.
+- The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. Current deployed defaults include a plaintext compatibility API listener on TCP 80 and a separate browser-console listener; this is a security gap against DEC-052 for HTTP-based surfaces. Agent HTTPS enrollment/request handling is legacy transitional code only; DEC-053 replaces normal Agent management with NATS/TLS. Non-interactive HTTP enrollment flags are not an approved product mode and must be removed during the legacy transport retirement.
 - Enrollment is performed by the one-shot `--enroll-once` process. The installer collects an active server `admin` or `enroller` username/password and sends them in the JSON body of `POST /api/v1/enrollment`.
 - Enrollment accepts no shared server-wide bearer token. The server issues a device UUID and a unique per-device bearer credential and creates a pending device record.
-- Only the server URL, device ID, and current device credential are persisted to the Agent config. The owner has not yet approved the final post-enrollment authentication mode; mandatory mTLS and its bootstrap/recovery boundary remain open under DEC-005. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
+- Only the legacy server URL, device ID, and current device credential are persisted to the Agent config. The approved target uses a unique revocable NATS identity with scoped subject permissions; the identity mechanism (TLS client certificate, NKey/credentials or a controlled combination) and bootstrap/recovery boundary remain open under DEC-005/DEC-015. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
 - Enrollment is one-shot and fails fast on network or authentication errors. Correct the issue and rerun the installer; it does not persist enrollment credentials for background retries. General retry/backoff for heartbeat, inventory, and result requests remains incomplete.
 - Server administrator approval is required before normal device-authenticated requests succeed.
 
@@ -415,7 +415,7 @@ No stable protocol-version negotiation, common structured error schema, signed p
 
 ## 9. Security and privacy requirements
 
-- Validate server URL and use HTTPS for remote deployment; never disable normal TLS verification to “fix” certificate errors.
+- Current legacy HTTPS requests validate the server URL and certificate normally; never disable TLS verification to “fix” certificate errors. The target Agent message transport connects to the assigned NATS broker using the dedicated NATS trust root.
 - Support enterprise custom CAs and proxies before production release.
 - Protect device bearer token with OS-appropriate file/secret permissions. Windows requires explicit restrictive ACL and ideally DPAPI-backed secret storage; macOS future work requires Keychain.
 - Never log tokens, private keys, or secret enrollment values.
@@ -458,7 +458,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 - Fedora/Nobara-family use dnf to install Go/jq as needed.
 - Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
 - Direct Debian/Ubuntu/Mint install command (run as root; no `sudo` or Git required): `apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install`. The bootstrap downloads the public `main` source archive and re-enters the full installer. Other supported Linux families must install curl/CA certificates with their package manager first.
-- First install prompts for the server URL, enrollment username, and hidden password; HTTP requires an explicit warning confirmation and is only appropriate for isolated-LAN testing. The password is used for one request and never written to disk. The agent config is written root-only and contains only the per-device credential.
+- CURRENT LEGACY INSTALLER: first install prompts for the HTTPS API URL, enrollment username and hidden password; old HTTP test exceptions remain in source but are not an approved deployment mode. This installer workflow is transitional and will be replaced by broker endpoint configuration, dedicated NATS trust and restricted bootstrap credential. The password is used for one request and never written to disk.
 - The service currently runs as root. This is not the final least-privilege design.
 - A pending device is created at enrollment and still requires server administrator approval.
 - `upgrade` preserves the config/device credential and the prior service active/enabled state. It installs into a new version directory and restores the old symlink if the new service cannot start. `repair` ensures the service is enabled/running. `uninstall` keeps the config; `uninstall --purge` deletes it after an exact typed confirmation.
