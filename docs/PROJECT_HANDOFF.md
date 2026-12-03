@@ -731,7 +731,7 @@ When continuing after loss of chat history:
 2. Inspect only relevant source/tests. Do not load the whole repository.
 3. Treat source and executable tests as truth; correct this file when it is stale.
 4. Work on the highest-priority open task in Section 14. Use small end-to-end vertical slices.
-5. Preserve Go-only, no SQLite in agent, separate repository ownership, compact source/docs, performance and privacy constraints.
+5. Preserve Go-only implementation and separate repository ownership. The Agent uses its own encrypted local SQLite database; it must not connect to or share the Server database. Keep source/docs compact and preserve performance/privacy constraints.
 6. Do not claim a capability complete because server route/action allowlist exists. Verify corresponding agent executor.
 7. Never claim CI/runtime success without exact evidence. Cross-compilation is not runtime certification.
 8. Update both this file and the server handoff when shared API or job lifecycle changes.
@@ -906,7 +906,7 @@ The PR records below document code implemented on the old direct HTTPS/mTLS Agen
 
 The canonical cross-repository flow diagrams and prioritized gap audit are in the [Euryphos Server certificate renewal flow document](https://github.com/gitarman94/Euryphos/blob/main/docs/CERTIFICATE_RENEWAL_FLOW.md).
 
-## P5.1.3c3 — Disposable Debian 13 live qualification (merged)
+## P5.1.3c3 — Disposable Debian 13 live qualification (legacy HTTPS/mTLS harness)
 
 **The opt-in `TestLiveDeviceMTLSQualification` harness is merged in Agent PR #10.** It reads an existing protected Agent config via `EURYPHOS_MTLS_TEST_CONFIG` and verifies HTTPS bootstrap/listener URLs, protected key/certificate matching, valid mTLS heartbeat, wrong-device rejection, no bearer fallback when the certificate is missing, and browser HTTPS availability without a device certificate.
 
@@ -918,7 +918,7 @@ EURYPHOS_MTLS_TEST_CONFIG=/etc/euryphos/agent.json go test ./cmd/euryphos-agent 
 
 The live test is skipped during normal CI. It changes the test device's last-seen/hostname metadata; never run it against a production endpoint. Actual CT execution remains outstanding.
 
-## P5.1.3c2 — Agent-side dedicated mTLS transport (merged)
+## P5.1.3c2 — Agent-side dedicated mTLS transport (merged; historical HTTPS path)
 
 **P5.1.3c2 merged in PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`. Agent CI #46899659093 and Go validation #46899659223 passed, including tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. Live server-agent qualification remains outstanding.**
 
@@ -933,7 +933,7 @@ The live test is skipped during normal CI. It changes the test device's last-see
 
 **Validation boundary:** P5.1.3c2 is merged and CI-validated. Server P5.1.3c1 is also merged. Actual Debian 13 end-to-end qualification remains outstanding; keep the server listener disabled on production fleets until that passes. Legacy bearer transport remains active only when the dedicated mTLS URL is not configured; enabling the URL is an explicit fail-closed cutover, not an automatic fallback mode.
 
-## P5.1.3b — Endpoint CSR submission and protected certificate receipt
+## P5.1.3b — Endpoint CSR submission and protected certificate receipt (historical HTTPS path)
 
 **Merged in Agent PR #5 at `5f66946de4eedbe9a1ee8bee42a5f8208946795d`.** The matching server implementation is Euryphos PR #46 at `12c3cbb9920abe5e03c92166652e0c416560c65a`. Agent PR checks #46884539366/#46884798020 and post-merge `main` #46885041518 passed. Server PR checks #46885323497/#46885337755 passed; its post-merge `main` run #46885718604 is the current gate.
 
