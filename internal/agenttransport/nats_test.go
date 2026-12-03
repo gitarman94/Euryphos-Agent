@@ -30,6 +30,7 @@ type testPKI struct {
 	serverPEM []byte
 	serverKeyPEM []byte
 	wrongEKUServer tls.Certificate
+	wrongEKUClient tls.Certificate
 	expiredServer tls.Certificate
 	futureServer tls.Certificate
 	clientPEM []byte
@@ -94,9 +95,10 @@ func makeTestPKI(t *testing.T) testPKI {
 	server, serverPEM, serverKeyPEM := makeLeaf(2, "NATS server", serverURI, x509.ExtKeyUsageServerAuth)
 	client, clientPEM, clientKeyPEM := makeLeaf(3, "Euryphos device", "urn:euryphos:device:test", x509.ExtKeyUsageClientAuth)
 	wrongEKUServer, _, _ := makeLeaf(4, "Wrong EKU NATS server", serverURI, x509.ExtKeyUsageClientAuth)
+	wrongEKUClient, _, _ := makeLeaf(7, "Wrong EKU device", "urn:euryphos:device:wrong-eku", x509.ExtKeyUsageServerAuth)
 	expiredServer, _, _ := makeLeafWithValidity(5, "Expired NATS server", serverURI, x509.ExtKeyUsageServerAuth, now.Add(-24*time.Hour), now.Add(-12*time.Hour))
 	futureServer, _, _ := makeLeafWithValidity(6, "Future NATS server", serverURI, x509.ExtKeyUsageServerAuth, now.Add(12*time.Hour), now.Add(24*time.Hour))
-	return testPKI{roots:roots, server:server, client:client, serverPEM:serverPEM, serverKeyPEM:serverKeyPEM, wrongEKUServer:wrongEKUServer, expiredServer:expiredServer, futureServer:futureServer, clientPEM:clientPEM, clientKeyPEM:clientKeyPEM, rootPEM:rootPEM}
+	return testPKI{roots:roots, server:server, client:client, serverPEM:serverPEM, serverKeyPEM:serverKeyPEM, wrongEKUServer:wrongEKUServer, wrongEKUClient:wrongEKUClient, expiredServer:expiredServer, futureServer:futureServer, clientPEM:clientPEM, clientKeyPEM:clientKeyPEM, rootPEM:rootPEM}
 }
 
 func startMutualTLSServer(t *testing.T, pki testPKI) (net.Listener, <-chan error) {
@@ -195,6 +197,44 @@ func TestTLSClientRejectsMissingClientCertificate(t *testing.T) {
 		t.Fatal("server requiring a client certificate accepted an anonymous client")
 	}
 	<-serverResult
+}
+
+func TestTLSServerRejectsInvalidClientCertificate(t *testing.T) {
+	pki := makeTestPKI(t)
+	listener, serverResult := startMutualTLSServer(t, pki)
+	defer listener.Close()
+	dialer := &tlsDialer{
+		dialer: &net.Dialer{Timeout: 3*time.Second},
+		handshakeTimeout: 3*time.Second,
+		config: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs: pki.roots,
+			Certificates: []tls.Certificate{pki.wrongEKUClient},
+			ServerName: "",
+		},
+	}
+	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
+		t.Fatal("server accepted a client certificate without clientAuth EKU")
+	}
+	<-serverResult
+}
+
+func TestInitialNATSConnectionFailureReturnsToAgentScheduler(t *testing.T) {
+	pki := makeTestPKI(t)
+	started := time.Now()
+	_, err := Connect(Config{
+		URL: "wss://127.0.0.1:1",
+		ExpectedServerURI: "spiffe://euryphos/deployment-01/nats-01/nats",
+		TrustedRootsPEM: pki.rootPEM,
+		ClientCertificatePEM: pki.clientPEM,
+		ClientPrivateKeyPEM: pki.clientKeyPEM,
+		HandshakeTimeout: 250 * time.Millisecond,
+		ReconnectDelay: func(int) time.Duration { return time.Second },
+	})
+	if err == nil { t.Fatal("initial connection to unavailable broker unexpectedly succeeded") }
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("initial connection did not return promptly to the Agent scheduler: %s", elapsed)
+	}
 }
 
 func TestConfigRequiresWSS443AndRandomizedReconnectPolicy(t *testing.T) {
