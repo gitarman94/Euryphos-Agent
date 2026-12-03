@@ -19,16 +19,18 @@ Euryphos Agent is a separate Go service for managed Windows and Linux computers.
 
 ~~~mermaid
 flowchart LR
-    Agent["Euryphos Agent<br/>on each endpoint"] -.->|"Approved target: outbound NATS/TLS"| NATS["NATS broker tier"]
+    Agent["Euryphos Agent<br/>on each endpoint"] -.->|"Approved target: outbound NATS WSS/TLS · TCP 443"| NATS["NATS broker tier"]
     NATS -.->|"Inventory, liveness,<br/>jobs and results"| Server["Euryphos Server"]
     Server <--> DB[("Server-owned database")]
 ~~~
 
 **Approved target (DEC-053):** each Agent maintains an outbound TLS connection to its assigned NATS broker and can receive server-published commands. It does not poll the Master API or accept inbound connections.
 
-**Current implementation:** the Agent repository contains initial inventory, service-control, installer and certificate foundations. The approved transport and identity design is persistent outbound NATS/TLS with per-device X.509 identity, restricted bootstrap and device-scoped authorization. Implementation progress and test evidence are maintained in the engineering handoff.
+**Selected transport:** the Agent maintains a persistent outbound NATS WSS/TLS connection to its assigned broker on TCP 443. WSS starts with an HTTPS-style HTTP Upgrade and then carries the NATS protocol over an encrypted, full-duplex WebSocket; it is not ordinary HTTPS request/response traffic. NATS remains the connection switch; the Agent does not poll the Master API or accept inbound connections. The Agent verifies the broker certificate chain, validity, server-auth purpose and DNS SAN/hostname for its configured broker FQDN, and presents its unique device certificate for mutual TLS.
 
-**Target identity and synchronization:** installation supplies the public NATS broker trust chain, XML Agent configuration and a reusable shared bootstrap credential. Its exact scope (recommended: one credential per Euryphos Server deployment) remains an owner decision. The same package supports Configuration Manager distribution, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. Treat the credential as extractable: it can create a new Server-assigned device UUID only and is not a normal Agent credential. The Agent creates its private key locally, submits a CSR for that UUID and receives an individual Server-issued certificate. Normal NATS/TLS then uses that certificate with per-device permissions: the Agent reports its own data and receives work assigned to its device identity.
+**Current implementation:** the Agent repository contains initial inventory, service-control, installer and certificate foundations. Agent WSS/NATS messaging, JetStream delivery, and end-to-end bootstrap are not implemented. The existing HTTPS polling path is transitional. Implementation progress and test evidence are maintained in the engineering handoff.
+
+**Target identity and synchronization:** installation supplies the public NATS broker trust chain, XML Agent configuration and a reusable shared bootstrap credential. Its exact scope (recommended: one credential per Euryphos Server deployment) remains an owner decision. The same package supports Configuration Manager distribution, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. Treat the credential as extractable: it can create a new Server-assigned device UUID only and is not a normal Agent credential. The Agent creates its private key locally, submits a CSR for that UUID and receives an individual Server-issued certificate. Normal NATS WSS/TLS then uses that certificate with per-device permissions: the Agent validates the broker DNS SAN/hostname, reports its own data and receives work assigned to its device identity.
 
 **Device groups and targeting:** every successfully enrolled device is connected and visible in the fleet independently of group membership. Groups are optional collections—static or rule-based—that make it easier to target policies, information queries/questions and tasks/actions. Operators can also target an individual device directly. Group membership does not change connection state or grant permissions.
 
@@ -111,4 +113,4 @@ Delivery TTL applies only before an instruction is received/accepted by the Agen
 
 The Server provides fleet-wide Force cancel for an instruction. Connected Agents attempt to stop matching running processes and report the outcome. An offline Agent may continue running because it cannot receive the request. On reconnect, the Agent checks outstanding cancellations before ordinary queued work, stops matching work still running, prevents canceled pending work from starting, and reports already-completed work without rerunning it.
 
-**Not implemented in the current Agent:** NATS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, encrypted local SQLite execution journaling and process-tree termination. The current single PendingJob JSON-config journal and HTTP polling path are transitional foundations only.
+**Not implemented in the current Agent:** NATS WSS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, encrypted local SQLite execution journaling and process-tree termination. The current single PendingJob JSON-config journal and HTTP polling path are transitional foundations only.
