@@ -50,6 +50,12 @@ func retryBackoffLimit(base, stagger time.Duration, attempt uint32) time.Duratio
 }
 
 func randomizedRetryDelay(base, stagger time.Duration, attempt uint32) (time.Duration, error) {
+	return randomizedRetryDelayWithSource(base, stagger, attempt, func(limit *big.Int) (*big.Int, error) {
+		return rand.Int(rand.Reader, limit)
+	})
+}
+
+func randomizedRetryDelayWithSource(base, stagger time.Duration, attempt uint32, draw scheduleRandomInt) (time.Duration, error) {
 	if stagger <= 0 { return base, nil }
 	limit := retryBackoffLimit(base, stagger, attempt)
 	if limit <= 0 { return 0, nil }
@@ -57,7 +63,7 @@ func randomizedRetryDelay(base, stagger time.Duration, attempt uint32) (time.Dur
 	// exponential cap. The configured stagger window is the maximum cap.
 	minimum := limit / 2
 	spread := limit - minimum
-	extra, err := randomScheduleDelay(spread)
+	extra, err := randomScheduleDelayWithSource(spread, draw)
 	if err != nil { return 0, err }
 	return minimum + extra, nil
 }
