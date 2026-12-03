@@ -63,9 +63,18 @@ for tool in syft grant; do
   esac
   asset="${tool}_${version}_linux_amd64.sbom"
   base="https://github.com/anchore/$tool/releases/download/v$version"
+  checksums="$TOOLS_DIR/${tool}_${version}_checksums.txt"
   curl --fail --location --retry 3 --silent --show-error "$base/$asset" -o "$ARTIFACT_DIR/$asset"
-  syft "$ARTIFACT_DIR/$asset" -o spdx-json="$ARTIFACT_DIR/$asset.spdx.json"
-  grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/$asset.spdx.json" > "$ARTIFACT_DIR/$tool-license-report.txt"
+  expected="$(awk -v asset="$asset" '$2 == asset { print $1 }' "$checksums")"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Pinned release checksum manifest does not contain $asset" >&2
+    exit 1
+  }
+  printf '%s  %s\\n' "$expected" "$ARTIFACT_DIR/$asset" | sha256sum --check --status || {
+    echo "Official SBOM checksum mismatch for $asset" >&2
+    exit 1
+  }
+  grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/$asset" > "$ARTIFACT_DIR/$tool-license-report.txt"
 done
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
