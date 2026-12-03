@@ -71,14 +71,12 @@ Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
   --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
   --enrollment-username USER Enrollment account name (password is requested through hidden input).
-  --allow-http              Explicitly permit unencrypted HTTP without a prompt.
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
 Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
 EURYPHOS_ENROLLMENT_USERNAME, and EURYPHOS_ENROLLMENT_PASSWORD in the environment. Passwords are passed only to
 the one-shot enrollment process and are never written to the agent configuration.
-For unattended HTTP installs, also set --allow-http or EURYPHOS_ALLOW_INSECURE_HTTP=1.
 EOF
 }
 
@@ -161,8 +159,8 @@ check_source_and_toolchain() {
 }
 validate_server_url() {
   local url="$1" authority
-  [[ "$url" == https://* || "$url" == http://* ]] ||
-    die "Server URL must start with https:// or http://."
+  [[ "$url" == https://* ]] ||
+    die "Server URL must start with https://; plaintext HTTP is not supported."
   authority="${url#*://}"
   authority="${authority%/}"
   [[ -n "$authority" && "$authority" != *[\/\?#@[:space:]]* ]] ||
@@ -174,8 +172,6 @@ configure_first_enrollment() {
   local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
   local enrollment_username="${EURYPHOS_ENROLLMENT_USERNAME:-}"
   local enrollment_password="${EURYPHOS_ENROLLMENT_PASSWORD:-}"
-  local allow_http="${EURYPHOS_ALLOW_INSECURE_HTTP:-}"
-  local allow_insecure_http=false
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -207,18 +203,6 @@ configure_first_enrollment() {
   server_url="${server_url%/}"
   validate_server_url "$server_url"
 
-  if [[ "$server_url" == http://* ]]; then
-    warn "HTTP sends enrollment passwords and device credentials without transport encryption."
-    warn "Use HTTP only on an isolated trusted LAN for initial testing; configure HTTPS for normal use."
-    if [[ "$allow_http" != "1" ]]; then
-      [[ "$non_interactive" != "1" ]] || die "HTTP requires --allow-http or EURYPHOS_ALLOW_INSECURE_HTTP=1 in non-interactive mode."
-      local confirmation
-      read -r -p "Type YES to continue with unencrypted HTTP: " confirmation </dev/tty
-      [[ "$confirmation" == "YES" ]] || die "HTTP enrollment was not confirmed."
-    fi
-    allow_insecure_http=true
-  fi
-
   if [[ -z "$enrollment_username" ]]; then
     [[ "$non_interactive" != "1" ]] || die "--enrollment-username or EURYPHOS_ENROLLMENT_USERNAME is required in non-interactive mode."
     [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --enrollment-username."
@@ -240,9 +224,8 @@ configure_first_enrollment() {
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" --argjson allow_insecure_http "$allow_insecure_http" '{
+  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" '{
     server_url: $server_url,
-    allow_insecure_http: $allow_insecure_http,
     interval_seconds: 30,
     inventory_interval_seconds: 900,
     job_timeout_seconds: 14400,
@@ -256,39 +239,16 @@ configure_first_enrollment() {
 }
 
 validate_existing_config_transport() {
-  local server_url allow_insecure_http temporary
+  local server_url
   server_url="$(jq -er '.server_url | select(type == "string" and length > 0)' "$CONFIG_FILE")" ||
     die "Existing agent configuration has no valid server URL."
   validate_server_url "$server_url"
-
   case "$server_url" in
-    https://*)
-      allow_insecure_http=false
-      ;;
-    http://*)
-      if jq -e '.allow_insecure_http == true' "$CONFIG_FILE" >/dev/null 2>&1; then
-        return 0
-      fi
-      [[ "${EURYPHOS_ALLOW_INSECURE_HTTP:-}" == "1" ]] ||
-        die "Existing agent configuration uses HTTP without recorded consent. Re-run with --allow-http only for an isolated test LAN."
-      allow_insecure_http=true
-      ;;
+    https://*) ;;
     *)
-      die "Existing agent configuration must use HTTPS; HTTP requires an explicit --allow-http exception."
+      die "Existing agent configuration must use HTTPS. The legacy allow_insecure_http setting is ignored."
       ;;
   esac
-
-  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  if ! jq --argjson allow_insecure_http "$allow_insecure_http" \
-    '.allow_insecure_http = $allow_insecure_http' "$CONFIG_FILE" >"$temporary"; then
-    rm -f "$temporary"
-    die "Could not update agent transport permission in the configuration."
-  fi
-  chmod 0600 "$temporary"
-  chown root:root "$temporary"
-  mv -f "$temporary" "$CONFIG_FILE"
-  chmod 0600 "$CONFIG_FILE"
-  chown root:root "$CONFIG_FILE"
 }
 build_agent() {
   local source_id build_id stage_dir release_dir
@@ -500,10 +460,6 @@ main() {
         [[ "$#" -ge 2 && -n "$2" ]] || die "--enrollment-username requires a value."
         export EURYPHOS_ENROLLMENT_USERNAME="$2"
         shift 2
-        ;;
-      --allow-http)
-        export EURYPHOS_ALLOW_INSECURE_HTTP=1
-        shift
         ;;
       --non-interactive|-y|--yes)
         export EURYPHOS_NON_INTERACTIVE=1
