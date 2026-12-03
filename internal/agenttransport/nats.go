@@ -63,6 +63,8 @@ func connect(cfg Config, allowNon443ForIntegration bool) (*Transport, error) {
 		MinVersion: tls.VersionTLS12,
 		RootCAs: roots,
 		Certificates: []tls.Certificate{clientCertificate},
+		// ServerName is set by the custom dialer to the resolved destination
+		// IP. This enforces the broker's IP SAN without DNS-name matching.
 		ServerName: "",
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
@@ -157,7 +159,16 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 		return nil, errors.New("NATS TLS dialer is not configured")
 	}
 	if d.config.InsecureSkipVerify || d.config.ServerName != "" {
-		return nil, errors.New("NATS TLS dialer must use normal chain verification with blank ServerName and no hostname/SAN matching")
+		return nil, errors.New("NATS TLS dialer must use normal chain verification and must not inherit a DNS ServerName")
+	}
+	if network != "tcp" {
+		return nil, fmt.Errorf("NATS WSS dialer only supports TCP, got %q", network)
+	}
+	host, _, err := net.SplitHostPort(address)
+	if err != nil { return nil, fmt.Errorf("parse NATS broker dial address: %w", err) }
+	serverIP := net.ParseIP(host)
+	if serverIP == nil {
+		return nil, fmt.Errorf("NATS broker dial address %q did not resolve to an IP address", address)
 	}
 	raw, err := d.dialer.Dial(network, address)
 	if err != nil { return nil, err }
@@ -166,7 +177,9 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 		_ = raw.Close()
 		return nil, fmt.Errorf("set NATS TLS handshake deadline: %w", err)
 	}
-	secure := tls.Client(raw, d.config.Clone())
+	tlsConfig := d.config.Clone()
+	tlsConfig.ServerName = serverIP.String()
+	secure := tls.Client(raw, tlsConfig)
 	ctx, cancel := context.WithTimeout(context.Background(), d.handshakeTimeout)
 	err = secure.HandshakeContext(ctx)
 	cancel()
