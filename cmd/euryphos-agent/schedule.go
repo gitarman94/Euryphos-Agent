@@ -1,0 +1,63 @@
+package main
+
+import (
+	"crypto/rand"
+	"errors"
+	"math/big"
+	"time"
+)
+
+const (
+	defaultRandomStaggerSeconds = 600
+	maxRandomStaggerSeconds = int((1<<63 - 1) / int64(time.Second))
+)
+
+type scheduleRandomInt func(*big.Int) (*big.Int, error)
+
+func randomScheduleDelay(max time.Duration) (time.Duration, error) {
+	return randomScheduleDelayWithSource(max, func(limit *big.Int) (*big.Int, error) {
+		return rand.Int(rand.Reader, limit)
+	})
+}
+
+func randomScheduleDelayWithSource(max time.Duration, draw scheduleRandomInt) (time.Duration, error) {
+	if max <= 0 { return 0, nil }
+	if draw == nil { return 0, errors.New("schedule random source is required") }
+	limit := big.NewInt(int64(max) + 1)
+	value, err := draw(limit)
+	if err != nil { return 0, err }
+	if value == nil || value.Sign() < 0 || value.Cmp(limit) >= 0 {
+		return 0, errors.New("schedule random source returned a value outside its requested range")
+	}
+	return time.Duration(value.Int64()), nil
+}
+
+func retryBackoffLimit(base, stagger time.Duration, attempt uint32) time.Duration {
+	if base <= 0 { return 0 }
+	if stagger <= 0 { return base }
+	maximum := stagger
+	if maximum < base { maximum = base }
+	limit := base
+	for i := uint32(0); i < attempt && limit < maximum; i++ {
+		if limit > maximum/2 {
+			limit = maximum
+		} else {
+			limit *= 2
+		}
+	}
+	if limit > maximum { return maximum }
+	return limit
+}
+
+func randomizedRetryDelay(base, stagger time.Duration, attempt uint32) (time.Duration, error) {
+	if stagger <= 0 { return base, nil }
+	limit := retryBackoffLimit(base, stagger, attempt)
+	if limit <= 0 { return 0, nil }
+	// Equal jitter avoids immediate retry storms while preserving a hard
+	// exponential cap. The configured stagger window is the maximum cap.
+	minimum := limit / 2
+	spread := limit - minimum
+	extra, err := randomScheduleDelay(spread)
+	if err != nil { return 0, err }
+	return minimum + extra, nil
+}
