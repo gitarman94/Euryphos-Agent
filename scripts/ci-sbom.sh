@@ -62,7 +62,7 @@ grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
 # Inventory the exact govulncheck binary before staging source licenses, so its
 # complete transitive Go module graph is included alongside Syft and Grant.
 syft "$TOOLS_DIR/bin/govulncheck" -o syft-json="$ARTIFACT_DIR/govulncheck.syft.json"
-jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/govulncheck.syft.json" >> "$ARTIFACT_DIR/tool-modules.txt"
+jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/govulncheck.syft.json" >> "$ARTIFACT_DIR/tool-modules.txt"
 
 for tool in syft grant; do
   case "$tool" in
@@ -86,25 +86,31 @@ for tool in syft grant; do
 done
 printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
-# Download exact source modules for the project and every pinned scanner.
-# Keep the module cache itself as the source of license files, but exclude
-# downloaded zip/sumdb archives and the Go toolchain distribution.
+# Download exact source trees for every project and scanner module. Do not
+# include the Go toolchain distribution or its telemetry metadata: these are
+# build-host components, not Euryphos or scanner dependencies.
 go mod download all
-go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
+go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
 cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
+LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
+mkdir -p "$LICENSE_SCAN_DIR"
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
-  go mod download "$module_version"
+  module_json="$(go mod download -json "$module_version")"
+  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
+  [[ -n "$module_dir" && -d "$module_dir" ]] || {
+    echo "Go module source directory unavailable for $module_version" >&2
+    exit 1
+  }
+  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
+  mkdir -p "$LICENSE_SCAN_DIR/$target_name"
+  cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-MODULE_CACHE="$(go env GOMODCACHE)"
-if [[ -d "$MODULE_CACHE/golang.org" ]]; then
-  find "$MODULE_CACHE/golang.org" -mindepth 1 -maxdepth 1 -type d -name 'toolchain@*' -prune -exec rm -rf -- {} +
-fi
-syft "dir:$MODULE_CACHE" --exclude "cache/**" --exclude "golang.org/toolchain@*" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
