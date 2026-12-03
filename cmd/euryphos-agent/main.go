@@ -35,6 +35,14 @@ type PendingJob struct {
 	Error   string         `json:"error,omitempty"`
 }
 
+type ClaimTombstone struct {
+	JobID         string    `json:"job_id"`
+	ClaimID       string    `json:"claim_id"`
+	Phase         string    `json:"phase"`
+	JournalAction string    `json:"journal_action"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
 type HTTPStatusError struct {
 	StatusCode int
 	Path       string
@@ -391,6 +399,9 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
 	}
+	if err := c.reconcileCancellationTombstones(ctx); err != nil {
+		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
+	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
 		c.lastDeviceCertificateAttempt = time.Now()
@@ -731,12 +742,81 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 	if !authorized {
 		return false, nil
 	}
+	if err := c.persistClaimTombstone(pending, resolution.JournalAction); err != nil {
+		return false, fmt.Errorf("persist server-authorized claim tombstone: %w", err)
+	}
 	c.cfg.PendingJob = nil
 	if err := c.persistConfig(); err != nil {
 		c.cfg.PendingJob = pending
 		return false, fmt.Errorf("persist server-authorized journal retirement: %w", err)
 	}
 	return true, nil
+}
+
+func claimTombstoneKey(jobID, claimID string) string {
+	return "claim_tombstone:" + jobID + ":" + claimID
+}
+
+func (c *Client) persistClaimTombstone(pending *PendingJob, journalAction string) error {
+	if c.journal == nil {
+		return nil // Legacy unit tests without a durable journal.
+	}
+	if pending == nil || strings.TrimSpace(pending.ID) == "" || len(pending.ClaimID) != 36 ||
+		strings.ContainsAny(pending.ID, "/\\") || strings.ContainsAny(pending.ClaimID, "/\\") {
+		return errors.New("cannot persist a tombstone for an invalid job claim")
+	}
+	if journalAction != "retire" && journalAction != "retire_if_not_started" {
+		return errors.New("cannot persist a tombstone without an explicit server retirement action")
+	}
+	tombstone := ClaimTombstone{
+		JobID: pending.ID, ClaimID: pending.ClaimID, Phase: pending.Phase,
+		JournalAction: journalAction, CreatedAt: time.Now().UTC(),
+	}
+	return c.journal.PutJSON(claimTombstoneKey(pending.ID, pending.ClaimID), tombstone)
+}
+
+func (c *Client) reconcileCancellationTombstones(ctx context.Context) error {
+	if c.journal == nil {
+		return nil
+	}
+	keys, err := c.journal.KeysWithPrefix("claim_tombstone:")
+	if err != nil { return err }
+	for _, key := range keys {
+		var tombstone ClaimTombstone
+		found, err := c.journal.GetJSON(key, &tombstone)
+		if err != nil { return err }
+		if !found { continue }
+		if key != claimTombstoneKey(tombstone.JobID, tombstone.ClaimID) ||
+			strings.TrimSpace(tombstone.JobID) == "" || len(tombstone.ClaimID) != 36 ||
+			strings.ContainsAny(tombstone.JobID, "/\\") || strings.ContainsAny(tombstone.ClaimID, "/\\") {
+			return errors.New("encrypted claim tombstone has an invalid identity binding")
+		}
+		var resolution struct {
+			JobID         string `json:"job_id"`
+			DeviceID      string `json:"device_id"`
+			ClaimID       string `json:"claim_id"`
+			JournalAction string `json:"journal_action"`
+		}
+		path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + tombstone.JobID + "/claims/" + tombstone.ClaimID
+		if err := c.request(ctx, http.MethodGet, path, nil, &resolution, c.cfg.DeviceToken); err != nil {
+			return fmt.Errorf("server claim resolution for tombstone %q: %w", tombstone.JobID, err)
+		}
+		if resolution.JobID != tombstone.JobID || resolution.DeviceID != c.cfg.DeviceID || resolution.ClaimID != tombstone.ClaimID {
+			return fmt.Errorf("server claim resolution identity mismatch for tombstone %q", tombstone.JobID)
+		}
+		authorized := resolution.JournalAction == "retire"
+		if resolution.JournalAction == "retire_if_not_started" &&
+			(tombstone.Phase == "received" || tombstone.Phase == "starting") {
+			authorized = true
+		}
+		if !authorized {
+			return fmt.Errorf("server has not confirmed retirement of claim %q; ordinary queued work is blocked", tombstone.ClaimID)
+		}
+		if err := c.journal.Delete(key); err != nil {
+			return fmt.Errorf("retire reconciled claim tombstone %q: %w", tombstone.JobID, err)
+		}
+	}
+	return nil
 }
 
 func (c *Client) persistAgentConfig() error {
