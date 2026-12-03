@@ -1,0 +1,62 @@
+package main
+
+import (
+	"errors"
+	"math/big"
+	"testing"
+	"time"
+)
+
+func TestRandomScheduleDelayUsesInclusiveBound(t *testing.T) {
+	delay, err := randomScheduleDelayWithSource(10*time.Second, func(limit *big.Int) (*big.Int, error) {
+		if limit.Int64() != int64(10*time.Second)+1 { t.Fatalf("random limit=%s", limit) }
+		return big.NewInt(int64(10*time.Second)), nil
+	})
+	if err != nil { t.Fatal(err) }
+	if delay != 10*time.Second { t.Fatalf("delay=%s, want upper bound", delay) }
+}
+
+func TestRandomScheduleDelayRejectsInvalidRandomSource(t *testing.T) {
+	_, err := randomScheduleDelayWithSource(time.Second, func(*big.Int) (*big.Int, error) {
+		return big.NewInt(2_000_000_000), nil
+	})
+	if err == nil { t.Fatal("out-of-range random value accepted") }
+	_, err = randomScheduleDelayWithSource(time.Second, func(*big.Int) (*big.Int, error) {
+		return nil, errors.New("entropy unavailable")
+	})
+	if err == nil { t.Fatal("random source failure was ignored") }
+}
+
+func TestRetryBackoffIsBoundedAndExponential(t *testing.T) {
+	base, ceiling := 30*time.Second, 600*time.Second
+	cases := []struct{ attempt uint32; want time.Duration }{
+		{0, 30*time.Second}, {1, 60*time.Second}, {2, 120*time.Second},
+		{3, 240*time.Second}, {4, 480*time.Second}, {5, 600*time.Second},
+		{50, 600*time.Second},
+	}
+	for _, test := range cases {
+		if got := retryBackoffLimit(base, ceiling, test.attempt); got != test.want {
+			t.Errorf("attempt %d: cap=%s, want %s", test.attempt, got, test.want)
+		}
+	}
+	if got := retryBackoffLimit(900*time.Second, 600*time.Second, 10); got != 900*time.Second {
+		t.Fatalf("customer interval greater than stagger was reduced: %s", got)
+	}
+}
+
+func TestRandomizedRetryDelayStaysWithinEqualJitterBounds(t *testing.T) {
+	delay, err := randomScheduleDelayWithSource(15*time.Second, func(limit *big.Int) (*big.Int, error) {
+		return new(big.Int).Sub(limit, big.NewInt(1)), nil
+	})
+	if err != nil { t.Fatal(err) }
+	if delay != 15*time.Second { t.Fatalf("delay=%s", delay) }
+	minimum := retryBackoffLimit(30*time.Second, 600*time.Second, 1) / 2
+	if delay < minimum { t.Fatalf("delay=%s is below equal-jitter minimum %s", delay, minimum) }
+}
+
+func TestZeroStaggerDisablesAddedStartupAndRetryDelay(t *testing.T) {
+	delay, err := randomScheduleDelay(0)
+	if err != nil || delay != 0 { t.Fatalf("startup delay=%s err=%v", delay, err) }
+	retry, err := randomizedRetryDelay(30*time.Second, 0, 5)
+	if err != nil || retry != 30*time.Second { t.Fatalf("retry delay=%s err=%v", retry, err) }
+}
