@@ -56,7 +56,13 @@ func TestJournalRejectsWrongKeyAndTampering(t *testing.T) {
 	}
 	_ = wrongKey.Close()
 
-	if _, err := journal.db.Exec("UPDATE encrypted_state SET ciphertext=? WHERE state_key=?", bytes.Repeat([]byte("tampered"), 4), "pending_job"); err != nil {
+	var ciphertext []byte
+	if err := journal.db.QueryRow("SELECT ciphertext FROM encrypted_state WHERE state_key=?", "pending_job").Scan(&ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	if len(ciphertext) == 0 { t.Fatal("journal ciphertext is empty") }
+	ciphertext[0] ^= 0xff
+	if _, err := journal.db.Exec("UPDATE encrypted_state SET ciphertext=? WHERE state_key=?", ciphertext, "pending_job"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := journal.GetJSON("pending_job", &wrong); err == nil || !strings.Contains(err.Error(), "authenticate") {
