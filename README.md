@@ -123,3 +123,8 @@ Delivery TTL applies only before an instruction is received/accepted by the Agen
 The Server provides fleet-wide Force cancel for an instruction. Connected Agents attempt to stop matching running processes and report the outcome. An offline Agent may continue running because it cannot receive the request. On reconnect, the Agent checks outstanding cancellations before ordinary queued work, stops matching work still running, prevents canceled pending work from starting, and reports already-completed work without rerunning it.
 
 **Not implemented in the current Agent:** NATS WSS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, encrypted local SQLite execution journaling and process-tree termination. The current single PendingJob JSON-config journal and HTTP polling path are transitional foundations only.
+
+
+### Encrypted local execution journal
+
+Pending job execution state is stored in a separate encrypted SQLite database, not in the JSON configuration. Journal payloads use AES-256-GCM with random nonces and per-record authenticated data; SQLite runs in WAL mode with full synchronization. Linux/Unix key files are owner-only (0600) inside a private directory (0700); Windows uses current-service-identity DPAPI protection. The pure-Go SQLite driver and Windows system package are BSD-3-Clause licensed. This journal currently covers the single pending-job record; cancellation tombstones, reconnect-priority reconciliation, policy state and collected-data persistence remain in progress.
