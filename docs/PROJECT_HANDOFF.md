@@ -892,15 +892,13 @@ The repository was included in the Euryphos server/agent production-readiness re
 - This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
 - The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
-- The Agent currently contains an explicit HTTP test-lab exception. The owner-approved target is HTTPS for all Agent communications; plaintext HTTP is not an approved production transport. Whether the test-only exception should be removed altogether is open under DEC-007.
+- The Agent currently contains an explicit HTTP test-lab exception in the legacy API path. This is transitional code and is not an approved deployment mode. DEC-052 requires HTTPS for browser/administrator/Setup HTTP surfaces; DEC-053 requires normal Agent management over NATS/TLS. Retire the legacy HTTP path and its test exception when NATS messaging is complete.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
 - Persistent NATS Agent transport remains unimplemented; DEC-053 now approves it as the target. Durable offline queue/telemetry, patch/software/configuration deployment and signed self-update also remain incomplete.
 - GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
 - No complete server-to-agent enrollment, approval, inventory, job execution, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
 Do not promote a platform to supported or label a release production-ready until its installer, service lifecycle, secure transport, inventory, job behavior, update/rollback and recovery paths pass documented real-target qualification.
- -count=1 -v
-```
 
 The test is skipped in ordinary CI unless the environment variable is explicitly set. It deliberately updates the test device's last-seen/hostname metadata; never point it at a production endpoint. Actual Debian 13 CT execution remains outstanding. The server-side `TestDeviceMTLSListenerPerformsRealTLSClientAuthentication` also needs current-head execution.
 
