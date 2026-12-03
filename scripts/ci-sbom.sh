@@ -77,20 +77,32 @@ for tool in syft grant; do
   jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
 
+# Download exact source trees for every project and scanner module. The
+# module cache also contains Go toolchains and download archives, so do not
+# scan it directly: stage only the selected module source directories.
 go mod download all
-sort -u "$ARTIFACT_DIR/tool-modules.txt" -o "$ARTIFACT_DIR/tool-modules.txt"
+go list -m -json all | jq -r 'select(.Version != null and .Version != "") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
+cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
+LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
+mkdir -p "$LICENSE_SCAN_DIR"
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
-  go mod download "$module_version"
-done < "$ARTIFACT_DIR/tool-modules.txt"
+  module_json="$(go mod download -json "$module_version")"
+  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
+  [[ -n "$module_dir" && -d "$module_dir" ]] || {
+    echo "Go module source directory unavailable for $module_version" >&2
+    exit 1
+  }
+  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
+  mkdir -p "$LICENSE_SCAN_DIR/$target_name"
+  cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
+done < "$ARTIFACT_DIR/all-modules.txt"
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
-syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-
-MODULE_CACHE="$(go env GOMODCACHE)"
-syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
+LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
+syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
 
