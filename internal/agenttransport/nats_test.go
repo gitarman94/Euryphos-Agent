@@ -9,9 +9,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -21,6 +26,10 @@ type testPKI struct {
 	server tls.Certificate
 	client tls.Certificate
 	serverPEM []byte
+	serverKeyPEM []byte
+	wrongEKUServer tls.Certificate
+	expiredServer tls.Certificate
+	futureServer tls.Certificate
 	clientPEM []byte
 	clientKeyPEM []byte
 	rootPEM []byte
@@ -46,7 +55,7 @@ func makeTestPKI(t *testing.T) testPKI {
 	roots.AddCert(caCert)
 	rootPEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE", Bytes:caDER})
 
-	makeLeaf := func(serial int64, commonName, uri string, usage x509.ExtKeyUsage) (tls.Certificate, []byte, []byte) {
+	makeLeafWithValidity := func(serial int64, commonName, uri string, usage x509.ExtKeyUsage, notBefore, notAfter time.Time) (tls.Certificate, []byte, []byte) {
 		t.Helper()
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil { t.Fatal(err) }
@@ -55,7 +64,7 @@ func makeTestPKI(t *testing.T) testPKI {
 		template := &x509.Certificate{
 			SerialNumber: big.NewInt(serial),
 			Subject: pkix.Name{CommonName: commonName},
-			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(12*time.Hour),
+			NotBefore: notBefore, NotAfter: notAfter,
 			KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 			ExtKeyUsage: []x509.ExtKeyUsage{usage},
 			URIs: []*url.URL{parsedURI},
@@ -63,6 +72,7 @@ func makeTestPKI(t *testing.T) testPKI {
 		}
 		if usage == x509.ExtKeyUsageServerAuth {
 			template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+			template.DNSNames = []string{"not-the-broker.example"}
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, caCert, &key.PublicKey, caKey)
 		if err != nil { t.Fatal(err) }
@@ -74,18 +84,29 @@ func makeTestPKI(t *testing.T) testPKI {
 		if err != nil { t.Fatal(err) }
 		return pair, certPEM, keyPEM
 	}
-	server, serverPEM, _ := makeLeaf(2, "NATS server", "spiffe://euryphos/deployment-01/nats-01/nats", x509.ExtKeyUsageServerAuth)
+	makeLeaf := func(serial int64, commonName, uri string, usage x509.ExtKeyUsage) (tls.Certificate, []byte, []byte) {
+		return makeLeafWithValidity(serial, commonName, uri, usage, now.Add(-time.Hour), now.Add(12*time.Hour))
+	}
+	serverURI := "spiffe://euryphos/deployment-01/nats-01/nats"
+	server, serverPEM, serverKeyPEM := makeLeaf(2, "NATS server", serverURI, x509.ExtKeyUsageServerAuth)
 	client, clientPEM, clientKeyPEM := makeLeaf(3, "Euryphos device", "urn:euryphos:device:test", x509.ExtKeyUsageClientAuth)
-	return testPKI{roots:roots, server:server, client:client, serverPEM:serverPEM, clientPEM:clientPEM, clientKeyPEM:clientKeyPEM, rootPEM:rootPEM}
+	wrongEKUServer, _, _ := makeLeaf(4, "Wrong EKU NATS server", serverURI, x509.ExtKeyUsageClientAuth)
+	expiredServer, _, _ := makeLeafWithValidity(5, "Expired NATS server", serverURI, x509.ExtKeyUsageServerAuth, now.Add(-24*time.Hour), now.Add(-12*time.Hour))
+	futureServer, _, _ := makeLeafWithValidity(6, "Future NATS server", serverURI, x509.ExtKeyUsageServerAuth, now.Add(12*time.Hour), now.Add(24*time.Hour))
+	return testPKI{roots:roots, server:server, client:client, serverPEM:serverPEM, serverKeyPEM:serverKeyPEM, wrongEKUServer:wrongEKUServer, expiredServer:expiredServer, futureServer:futureServer, clientPEM:clientPEM, clientKeyPEM:clientKeyPEM, rootPEM:rootPEM}
 }
 
 func startMutualTLSServer(t *testing.T, pki testPKI) (net.Listener, <-chan error) {
+	return startMutualTLSServerWithCertificate(t, pki, pki.server)
+}
+
+func startMutualTLSServerWithCertificate(t *testing.T, pki testPKI, certificate tls.Certificate) (net.Listener, <-chan error) {
 	t.Helper()
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil { t.Fatal(err) }
 	server := tls.NewListener(raw, &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		Certificates: []tls.Certificate{pki.server},
+		Certificates: []tls.Certificate{certificate},
 		ClientAuth: tls.RequireAndVerifyClientCert,
 		ClientCAs: pki.roots,
 	})
@@ -107,6 +128,7 @@ func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
 	defer listener.Close()
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: 3*time.Second},
+		handshakeTimeout: 3*time.Second,
 		config: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs: pki.roots,
@@ -125,7 +147,9 @@ func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
 	if err != nil { t.Fatalf("TLS chain verification without DNS SAN failed: %v", err) }
 	state := conn.(*tls.Conn).ConnectionState()
 	if len(state.VerifiedChains) == 0 { t.Fatal("server certificate chain was not verified") }
-	if len(state.PeerCertificates[0].DNSNames) != 0 { t.Fatal("test server certificate unexpectedly has DNS SANs") }
+	if len(state.PeerCertificates[0].DNSNames) != 1 || state.PeerCertificates[0].DNSNames[0] == "127.0.0.1" {
+		t.Fatal("test server certificate must carry a deliberately nonmatching DNS SAN")
+	}
 	if len(state.PeerCertificates[0].IPAddresses) != 1 || !state.PeerCertificates[0].IPAddresses[0].Equal(net.ParseIP("127.0.0.1")) {
 		t.Fatal("test server certificate is missing the dedicated IP SAN")
 	}
@@ -192,4 +216,167 @@ func TestConfigRequiresWSS443AndRandomizedReconnectPolicy(t *testing.T) {
 	cfg = valid
 	cfg.ReconnectDelay = nil
 	if err := validateConfig(cfg); err == nil { t.Fatal("missing randomized reconnect policy was accepted") }
+}
+
+
+func TestTLSClientRejectsWrongEKUExpiredAndNotYetValidServerCertificates(t *testing.T) {
+	pki := makeTestPKI(t)
+	tests := []struct {
+		name string
+		certificate tls.Certificate
+	}{
+		{"wrong EKU", pki.wrongEKUServer},
+		{"expired", pki.expiredServer},
+		{"not yet valid", pki.futureServer},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			listener, serverResult := startMutualTLSServerWithCertificate(t, pki, test.certificate)
+			defer listener.Close()
+			dialer := &tlsDialer{
+				dialer: &net.Dialer{Timeout: 3*time.Second},
+				handshakeTimeout: 3*time.Second,
+				config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, Certificates: []tls.Certificate{pki.client}, ServerName: "127.0.0.1"},
+			}
+			if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
+				t.Fatalf("server certificate with %s validity/purpose was accepted", test.name)
+			}
+			<-serverResult
+		})
+	}
+}
+
+func TestTLSHandshakeHasAnEnforcedDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	defer listener.Close()
+	accepted := make(chan struct{})
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil { return }
+		close(accepted)
+		defer conn.Close()
+		time.Sleep(500 * time.Millisecond)
+	}()
+	dialer := &tlsDialer{
+		dialer: &net.Dialer{Timeout: time.Second},
+		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: x509.NewCertPool()},
+		handshakeTimeout: 75 * time.Millisecond,
+	}
+	started := time.Now()
+	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
+		t.Fatal("TLS handshake without a peer response unexpectedly succeeded")
+	}
+	if elapsed := time.Since(started); elapsed > 400*time.Millisecond {
+		t.Fatalf("TLS handshake deadline was not enforced: %s", elapsed)
+	}
+	<-accepted
+}
+
+func TestNATSWebSocketMutualTLSIntegration(t *testing.T) {
+	binary := os.Getenv("NATS_SERVER_BIN")
+	if binary == "" {
+		var err error
+		binary, err = exec.LookPath("nats-server")
+		if err != nil { t.Skip("nats-server is not installed; CI installs the pinned integration binary") }
+	}
+	pki := makeTestPKI(t)
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0600); err != nil { t.Fatal(err) }
+		return path
+	}
+	serverCertPath := write("server.crt", pki.serverPEM)
+	serverKeyPath := write("server.key", pki.serverKeyPEM)
+	rootPath := write("root.crt", pki.rootPEM)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	configPath := write("nats.conf", []byte(fmt.Sprintf(`port: -1
+websocket {
+  host: "127.0.0.1"
+  port: %d
+  tls {
+    cert_file: %s
+    key_file: %s
+    ca_file: %s
+    verify_and_map: true
+  }
+}
+authorization {
+  users: [
+    {
+      user: "urn:euryphos:device:test"
+      permissions: {
+        publish: { allow: ["euryphos.v1.health.probe"] }
+        subscribe: { allow: ["euryphos.v1.health.probe"] }
+      }
+    }
+  ]
+}
+`, port, strconv.Quote(serverCertPath), strconv.Quote(serverKeyPath), strconv.Quote(rootPath)))
+	logPath := filepath.Join(dir, "nats-server.log")
+	logFile, err := os.Create(logPath)
+	if err != nil { t.Fatal(err) }
+	command := exec.Command(binary, "-c", configPath)
+	command.Stdout, command.Stderr = logFile, logFile
+	if err := command.Start(); err != nil { _ = logFile.Close(); t.Fatalf("start NATS server: %v", err) }
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	t.Cleanup(func() {
+		if command.Process != nil { _ = command.Process.Kill() }
+		select { case <-done: case <-time.After(2*time.Second): }
+		_ = logFile.Close()
+	})
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		conn, dialErr := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 100*time.Millisecond)
+		if dialErr == nil { _ = conn.Close(); break }
+		select {
+		case processErr := <-done:
+			_ = logFile.Sync()
+			output, _ := os.ReadFile(logPath)
+			t.Fatalf("NATS server exited before WSS listener became ready: %v\n%s", processErr, output)
+		default:
+		}
+		if time.Now().After(deadline) {
+			_ = logFile.Sync()
+			output, _ := os.ReadFile(logPath)
+			t.Fatalf("NATS WSS listener did not start: %s", output)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	transport, err := connect(Config{
+		URL: fmt.Sprintf("wss://127.0.0.1:%d", port),
+		ExpectedServerURI: "spiffe://euryphos/deployment-01/nats-01/nats",
+		TrustedRootsPEM: pki.rootPEM,
+		ClientCertificatePEM: pki.clientPEM,
+		ClientPrivateKeyPEM: pki.clientKeyPEM,
+		HandshakeTimeout: 3 * time.Second,
+		ReconnectDelay: func(int) time.Duration { return 250 * time.Millisecond },
+	}, true)
+	if err != nil {
+		_ = logFile.Sync()
+		output, _ := os.ReadFile(logPath)
+		t.Fatalf("connect to real NATS WSS listener with device mTLS: %v\n%s", err, output)
+	}
+	defer transport.Close()
+	if !transport.Connected() { t.Fatal("NATS WSS transport did not remain connected") }
+	received := make(chan []byte, 1)
+	if _, err := transport.Subscribe(HealthProbeSubject, func(message *nats.Msg) {
+		select { case received <- append([]byte(nil), message.Data...): default: }
+	}); err != nil { t.Fatal(err) }
+	if err := transport.FlushTimeout(3 * time.Second); err != nil { t.Fatalf("flush health subscription: %v", err) }
+	payload := []byte("device-mtls-wss-round-trip")
+	if err := transport.Publish(HealthProbeSubject, payload); err != nil { t.Fatalf("publish health probe: %v", err) }
+	if err := transport.FlushTimeout(3 * time.Second); err != nil { t.Fatalf("flush health probe: %v", err) }
+	select {
+	case got := <-received:
+		if string(got) != string(payload) { t.Fatalf("health probe payload=%q, want %q", got, payload) }
+	case <-time.After(3 * time.Second):
+		t.Fatal("NATS WSS health probe did not round-trip")
+	}
 }
