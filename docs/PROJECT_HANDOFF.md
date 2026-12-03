@@ -1110,7 +1110,7 @@ Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, d
 - The Agent currently uses direct HTTP(S) request/response for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet maintain the approved outbound NATS WSS/TLS connection.
 - The current cycle posts heartbeat, resumes a single persisted PendingJob if present, otherwise polls the Server's HTTP jobs/next endpoint. There is no reconnect-priority cancellation reconciliation.
 - The in-flight PendingJob journal has since been migrated from JSON configuration into encrypted local SQLite. Per-instruction result retention, delivery-deadline and cancellation state remain outstanding.
-- The Agent has no force-cancel message handler, durable cancellation tombstones or process-tree cancellation implementation.
+- The Agent has durable claim-retirement tombstones, but no Force-cancel message handler, Force-cancel tombstones or process-tree cancellation implementation.
 - The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
 - Current executable actions include inventory refresh and typed service control. Linux patch scan/install now use native apt-get, dnf and pacman commands without shell interpolation; installation requires root. Non-Linux patch execution remains explicitly unsupported. Configuration apply, reboot, shutdown and Agent update remain recognized but return executor-not-implemented. General software install/uninstall is rejected by the Server and classified as unsupported by the Agent.
 - Device-specific certificate and mTLS HTTP foundations exist, but they do not constitute the approved Agent-to-NATS WSS/TLS messaging implementation.
@@ -1137,7 +1137,7 @@ The current source-review gap list is preliminary. Correct approved architecture
 
 ## Focused source audit — Agent scheduling and cadence (2026-12-03)
 
-**Implementation status: startup staggering and bounded reconnect backoff implemented; CI qualification pending.** Reviewed and changed `cmd/euryphos-agent/main.go` configuration/startup loop and added `cmd/euryphos-agent/schedule.go` with deterministic unit tests.
+**Implementation status: startup staggering and bounded reconnect backoff implemented and CI-validated in run [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587).** Reviewed and changed `cmd/euryphos-agent/main.go` configuration/startup loop and added `cmd/euryphos-agent/schedule.go` with deterministic unit tests.
 
 ### Current source behavior
 
@@ -1153,15 +1153,12 @@ The current source-review gap list is preliminary. Correct approved architecture
 
 **Implemented in this increment:** configurable `random_stagger_seconds` with 600-second default, independently randomized startup offset, bounded exponential retry with equal jitter, and validation of negative/unrepresentable values. Existing seconds-based cycle and inventory intervals remain compatible. **Still required:** apply independent scheduling to the persistent NATS connection, separate liveness/inventory/policy schedules, inventory restart spreading, and fleet simulation under 100,000-agent startup/outage conditions.
 
-### Tests required before closure
+### Validation completed and remaining
 
-- Configuration default/override/validation tests for interval units and the 600-second stagger default.
-- Deterministic tests using an injectable random source/clock to prove delay bounds and that each Agent draws independently.
-- Fleet simulation tests for simultaneous startup, service restart, network/broker outage and repeated reconnect failures; assert attempts are distributed and retry bounds are respected.
-- Tests proving inventory scheduling remains separate from liveness and is not synchronized after restart.
-- Integration/load qualification on the approved NATS/WSS/TLS transport before claiming the scheduling behavior is production-ready.
+- Unit tests cover the 600-second default constant, inclusive startup delay bounds, independent draws, bounded exponential retry caps, equal-jitter range and zero-stagger behavior. These tests passed in Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587).
+- Remaining: fleet simulation for simultaneous enrollment/startup, service restart, network/broker outage and repeated reconnect failures; verify inventory is not synchronized after restart; integrate the schedule with NATS reconnect and separate liveness/inventory/policy schedules.
 
-**Classification:** COMPLETE for the bounded legacy-cycle startup/retry correction after CI passes; COMPLETE/VALIDATE remains open for NATS reconnect, independent inventory/policy schedules and fleet-scale simulation.
+**Classification:** COMPLETE for the bounded startup/retry correction. COMPLETE/VALIDATE remains open for fleet simulation, NATS reconnect, independent inventory/policy schedules and inventory restart staggering.
 
 
 ## Corrected security bypass — HTTPS-only Agent URL enforcement (2026-12-03)
@@ -1171,7 +1168,7 @@ The current source-review gap list is preliminary. Correct approved architecture
 - `cmd/euryphos-agent/transport_test.go`: changed the URL-validation matrix to assert HTTP rejection even when the legacy override is true; updated the actionable error assertion.
 - This closes the Agent-side plaintext-transport opt-in. It does **not** complete the overall HTTPS/NATS transport milestone: the Server still exposes a compatibility HTTP API listener and the Agent still uses the transitional HTTPS request/response path rather than approved NATS WSS/TLS messaging. Those are separate cross-repository corrections and remain open.
 
-**Validation:** source and regression tests have been committed. GitHub Actions results must be checked before treating the correction as test-verified. No overall transport backlog item is closed by this bounded Agent-side change.
+**Validation:** source and regression tests have been committed. Agent CI [47201581587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201581587) passed tests, vet, Linux build and Windows/macOS cross-builds. No overall transport backlog item is closed by this bounded Agent-side change.
 
 
 ## Linux patch execution — implemented, CI qualification pending (2026-12-03)
@@ -1182,7 +1179,7 @@ The current source-review gap list is preliminary. Correct approved architecture
 - Patch installation is rejected unless the Agent runs as root. Command output is capped at 64 KiB. DNF and pacman scan exit codes that indicate available updates are treated as successful scans.
 - Tests cover package-manager command selection, unsupported manager/action rejection, executor dispatch and error propagation without actually running system updates.
 - Windows and macOS patch execution are not implemented. This is a bounded Linux capability, not cross-platform patch-management completion.
-- CI run: [47201029445](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201029445) (check final conclusion before treating as validated).
+- Validation: Agent CI [47201581587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201581587) passed Go tests, vet, Linux build and Windows/macOS cross-builds.
 
 
 ## Agent implementation increment — Linux patch actions and encrypted PendingJob journal (2026-12-03)
@@ -1215,3 +1212,8 @@ Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary arch
 - Unit tests use injected random sources to verify bounds, exponential caps, error handling and independent draws.
 - The current periodic interval and inventory interval remain separate existing settings. The legacy HTTP cycle still combines heartbeat/job polling; the final NATS transport must separate liveness, inventory and policy schedules.
 - Fleet-scale simulation, NATS reconnect behavior and inventory restart staggering remain open.
+
+
+## Startup/enrollment staggering follow-up (2026-12-03)
+
+The random startup offset is now applied before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. The previous scheduling CI validated the initial implementation; the follow-up change is awaiting its own CI run.
