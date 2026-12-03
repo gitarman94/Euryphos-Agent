@@ -28,7 +28,7 @@ flowchart LR
 
 **Current implementation:** the Agent still uses legacy HTTPS enrollment, heartbeat, inventory upload and job polling. Persistent NATS transport, broker trust distribution, per-device subject permissions and reconnect delivery are not implemented yet.
 
-**Target identity and synchronization:** installation supplies the public broker trust chain and XML Agent configuration. After restricted authorized bootstrap, the Server issues a unique device certificate; normal NATS communication uses that certificate. Logical check-in synchronizes Server requests, policy revisions, renewal status, device facts and queued results. The bootstrap credential and certificate/serial binding details remain open.
+**Target identity and synchronization:** installation supplies the public broker trust chain, XML Agent configuration and a unique, single-use enrollment token for that endpoint. Following authorized enrollment, the Server issues a device certificate containing the Euryphos device UUID and signed hardware identity attributes; subsequent NATS/TLS uses that certificate. Newly assigned policies and Server requests are pushed immediately. Logical check-in reconciles requests, policy revisions, renewal status, device facts and queued results. The token's secure SCCM delivery and hardware fallback rules remain open.
 
 ## Current capabilities
 
@@ -39,7 +39,7 @@ flowchart LR
 - Initial typed service-control actions.
 - Protected local configuration and a client-side GPS collection setting.
 
-**Not yet complete:** persistent NATS messaging and certificate-authenticated check-in, restricted bootstrap and identity recovery, encrypted local SQLite storage, the code-based policy engine and system-event monitor, continuous enforcement, patch/software lifecycle, performance data paths, signed updates, full Windows service lifecycle and real-host qualification. The policy language/runtime is deliberately undecided. macOS is deferred.
+**Not yet complete:** persistent NATS messaging and certificate-authenticated check-in, secure per-machine token provisioning and identity recovery, encrypted local SQLite storage, the code-based policy engine and system-event monitor, continuous enforcement, staggered fleet synchronization and bulk rollout control, patch/software lifecycle, performance data paths, signed updates, full Windows service lifecycle and real-host qualification. The policy language/runtime is deliberately undecided. macOS is deferred.
 
 ## Platform status
 
