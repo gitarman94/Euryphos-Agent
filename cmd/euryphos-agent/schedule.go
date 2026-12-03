@@ -69,9 +69,15 @@ func randomizedRetryDelayWithSource(base, stagger time.Duration, attempt uint32,
 }
 
 func randomizedRoutineDelay(interval, stagger time.Duration) (time.Duration, error) {
+	return randomizedRoutineDelayWithSource(interval, stagger, func(limit *big.Int) (*big.Int, error) {
+		return rand.Int(rand.Reader, limit)
+	})
+}
+
+func randomizedRoutineDelayWithSource(interval, stagger time.Duration, draw scheduleRandomInt) (time.Duration, error) {
 	if interval < 0 { return 0, errors.New("routine interval cannot be negative") }
 	if stagger <= 0 { return interval, nil }
-	offset, err := randomScheduleDelay(stagger)
+	offset, err := randomScheduleDelayWithSource(stagger, draw)
 	if err != nil { return 0, err }
 	return interval + offset, nil
 }
