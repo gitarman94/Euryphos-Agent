@@ -3,6 +3,7 @@ module github.com/gitarman94/euryphos-agent
 go 1.23.0
 
 require (
+	github.com/nats-io/nats.go v1.48.0
 	golang.org/x/sys v0.34.0
 	modernc.org/sqlite v1.36.3
 )
