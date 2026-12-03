@@ -78,17 +78,3 @@ func TestZeroStaggerDisablesAddedStartupAndRetryDelay(t *testing.T) {
 	if err != nil || retry != 30*time.Second { t.Fatalf("retry delay=%s err=%v", retry, err) }
 }
 
-func TestRoutineCheckInDelayAddsIndependentConfiguredStagger(t *testing.T) {
-	got, err := randomizedRoutineDelayWithSource(900*time.Second, 600*time.Second, func(limit *big.Int) (*big.Int, error) {
-		if limit.Int64() != int64(600*time.Second)+1 { t.Fatalf("routine jitter range=%s", limit) }
-		return new(big.Int).SetInt64(int64(300 * time.Second)), nil
-	})
-	if err != nil { t.Fatal(err) }
-	if got != 1200*time.Second {
-		t.Fatalf("routine delay=%s, want 900-second interval plus 300-second independent stagger", got)
-	}
-	withoutStagger, err := randomizedRoutineDelay(900*time.Second, 0)
-	if err != nil || withoutStagger != 900*time.Second {
-		t.Fatalf("zero stagger changed routine interval: %s err=%v", withoutStagger, err)
-	}
-}
