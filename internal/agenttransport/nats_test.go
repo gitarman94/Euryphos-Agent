@@ -75,8 +75,8 @@ func makeTestPKI(t *testing.T) testPKI {
 			BasicConstraintsValid: true,
 		}
 		if usage == x509.ExtKeyUsageServerAuth {
-			// Deliberately mismatched DNS SAN: the broker identity is pinned by
-			// its CA chain and SPIFFE URI, not by URL hostname matching.
+			// The client matches the destination IP SAN, never this DNS SAN.
+			template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
 			template.DNSNames = []string{"not-the-broker.example"}
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, caCert, &key.PublicKey, caKey)
@@ -128,7 +128,7 @@ func startMutualTLSServerWithCertificate(t *testing.T, pki testPKI, certificate 
 	return server, result
 }
 
-func TestTLSClientVerifiesCAAndSPIFFEIdentityWithoutHostnameMatch(t *testing.T) {
+func TestTLSClientVerifiesIPAndSPIFFEIdentityWithoutDNSNameMatch(t *testing.T) {
 	pki := makeTestPKI(t)
 	listener, serverResult := startMutualTLSServer(t, pki)
 	defer listener.Close()
@@ -156,10 +156,10 @@ func TestTLSClientVerifiesCAAndSPIFFEIdentityWithoutHostnameMatch(t *testing.T) 
 	if len(state.PeerCertificates[0].DNSNames) != 1 || state.PeerCertificates[0].DNSNames[0] != "not-the-broker.example" {
 		t.Fatal("test server certificate must carry a deliberately nonmatching DNS SAN")
 	}
-	if len(state.PeerCertificates[0].IPAddresses) != 0 {
-		t.Fatal("test server certificate must not contain an IP SAN")
+	if len(state.PeerCertificates[0].IPAddresses) != 1 || !state.PeerCertificates[0].IPAddresses[0].Equal(net.ParseIP("127.0.0.1")) {
+		t.Fatal("test server certificate must carry the destination IP SAN")
 	}
-	if dialer.config.ServerName != "" { t.Fatal("TLS ServerName must remain blank") }
+	if dialer.config.ServerName != "" { t.Fatal("base TLS config must not inherit a DNS ServerName") }
 	if dialer.config.InsecureSkipVerify { t.Fatal("InsecureSkipVerify must remain false") }
 	_ = conn.Close()
 	if err := <-serverResult; err != nil { t.Fatalf("server rejected device client certificate: %v", err) }
