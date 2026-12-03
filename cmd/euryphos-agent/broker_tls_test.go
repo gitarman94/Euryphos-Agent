@@ -2,11 +2,14 @@ package main
 
 import (
 	"crypto/ecdsa"
+	"crypto/tls"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
+	"net"
 	"net/url"
 	"strings"
 	"testing"
@@ -131,5 +134,183 @@ func TestValidateBrokerSPIFFEURIAllowlist(t *testing.T) {
 	}
 	if err := validateBrokerSPIFFEURIs([]string{valid, "spiffe://euryphos/deployment-01/node-02/nats"}); err != nil {
 		t.Fatalf("valid explicit broker SPIFFE allowlist rejected: %v", err)
+	}
+}
+
+
+func brokerTLSHandshakeFixture(t *testing.T, uri string) ([]byte, tls.Certificate, []byte, []byte, *x509.CertPool) {
+	t.Helper()
+	now := time.Now().UTC()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(101),
+		Subject: pkix.Name{CommonName: "Euryphos broker test root"},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(24 * time.Hour),
+		IsCA: true,
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+
+	makePair := func(serial int64, commonName, certURI string, usage x509.ExtKeyUsage) (tls.Certificate, []byte, []byte) {
+		t.Helper()
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(serial),
+			Subject: pkix.Name{CommonName: commonName},
+			NotBefore: now.Add(-time.Minute),
+			NotAfter: now.Add(12 * time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{usage},
+			BasicConstraintsValid: true,
+		}
+		if certURI != "" {
+			parsedURI, err := url.Parse(certURI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template.URIs = []*url.URL{parsedURI}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, root, &key.PublicKey, rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		privateKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		pair, err := tls.X509KeyPair(certificatePEM, privateKeyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pair, certificatePEM, privateKeyPEM
+	}
+
+	serverPair, _, _ := makePair(102, "Euryphos NATS broker", uri, x509.ExtKeyUsageServerAuth)
+	_, clientCertificatePEM, clientPrivateKeyPEM := makePair(103, "Euryphos device", "", x509.ExtKeyUsageClientAuth)
+	return rootPEM, serverPair, clientCertificatePEM, clientPrivateKeyPEM, roots
+}
+
+func TestNewBrokerTLSConfigVerifiesSPIFFEDuringRealTLSHandshake(t *testing.T) {
+	const brokerURI = "spiffe://euryphos/deployment-01/node-01/nats"
+	rootPEM, serverCertificate, clientCertificatePEM, clientPrivateKeyPEM, roots := brokerTLSHandshakeFixture(t, brokerURI)
+
+	runHandshake := func(expectedURIs []string) error {
+		t.Helper()
+		rawListener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := tls.NewListener(rawListener, &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			Certificates: []tls.Certificate{serverCertificate},
+			ClientAuth: tls.RequireAndVerifyClientCert,
+			ClientCAs: roots,
+		})
+		defer server.Close()
+		serverResult := make(chan error, 1)
+		go func() {
+			connection, acceptErr := server.Accept()
+			if acceptErr != nil {
+				serverResult <- acceptErr
+				return
+			}
+			defer connection.Close()
+			tlsConnection := connection.(*tls.Conn)
+			handshakeErr := tlsConnection.Handshake()
+			if handshakeErr == nil {
+				state := tlsConnection.ConnectionState()
+				if state.ServerName != "nats.example.test" {
+					handshakeErr = fmt.Errorf("server did not receive routing-only SNI: %q", state.ServerName)
+				} else if len(state.PeerCertificates) == 0 {
+					handshakeErr = errors.New("server did not receive the Agent client certificate")
+				} else if len(state.PeerCertificates[0].ExtKeyUsage) != 1 ||
+					state.PeerCertificates[0].ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+					handshakeErr = errors.New("server received an unexpected Agent certificate purpose")
+				}
+			}
+			serverResult <- handshakeErr
+		}()
+
+		clientConfig, err := newBrokerTLSConfig(rootPEM, expectedURIs, "nats.example.test", clientCertificatePEM, clientPrivateKeyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !clientConfig.InsecureSkipVerify || clientConfig.VerifyConnection == nil {
+			t.Fatal("custom TLS mode must always include the mandatory broker verifier")
+		}
+		clientConnection, dialErr := tls.DialWithDialer(
+			&net.Dialer{Timeout: 3 * time.Second},
+			"tcp",
+			rawListener.Addr().String(),
+			clientConfig,
+		)
+		if dialErr == nil {
+			state := clientConnection.ConnectionState()
+			if len(state.PeerCertificates) == 0 {
+				_ = clientConnection.Close()
+				t.Fatal("Agent did not receive the broker certificate")
+			}
+			if len(state.PeerCertificates[0].DNSNames) != 0 || len(state.PeerCertificates[0].IPAddresses) != 0 {
+				_ = clientConnection.Close()
+				t.Fatal("test broker certificate unexpectedly contains DNS or IP SANs")
+			}
+			_ = clientConnection.Close()
+		}
+		serverErr := <-serverResult
+		if dialErr != nil {
+			return dialErr
+		}
+		return serverErr
+	}
+
+	if err := runHandshake([]string{brokerURI}); err != nil {
+		t.Fatalf("valid SPIFFE broker certificate failed a real TLS/mTLS handshake: %v", err)
+	}
+	if err := runHandshake([]string{"spiffe://euryphos/deployment-01/node-02/nats"}); err == nil {
+		t.Fatal("TLS handshake accepted a broker URI outside the provisioned identity allowlist")
+	}
+}
+
+func TestValidateBrokerSPIFFEURIAllowlistRejectsCrossDeploymentTrust(t *testing.T) {
+	values := []string{
+		"spiffe://euryphos/deployment-01/node-01/nats",
+		"spiffe://euryphos/deployment-02/node-02/nats",
+	}
+	if err := validateBrokerSPIFFEURIs(values); err == nil {
+		t.Fatal("broker allowlist spanning multiple deployments was accepted")
+	}
+}
+
+func TestNewBrokerTLSConfigCopiesExpectedBrokerIdentityAllowlist(t *testing.T) {
+	const brokerURI = "spiffe://euryphos/deployment-01/node-01/nats"
+	rootPEM, _, clientCertificatePEM, clientPrivateKeyPEM, _ := brokerTLSHandshakeFixture(t, brokerURI)
+	expected := []string{brokerURI}
+	config, err := newBrokerTLSConfig(rootPEM, expected, "nats.example.test", clientCertificatePEM, clientPrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected[0] = "spiffe://euryphos/deployment-01/node-02/nats"
+	if err := config.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{}}); err == nil {
+		t.Fatal("broker verifier accepted a missing peer certificate after caller mutation")
 	}
 }
