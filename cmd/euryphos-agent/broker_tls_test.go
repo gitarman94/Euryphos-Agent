@@ -406,4 +406,7 @@ func TestBrokerVerifierTrustRootsCannotBeExpandedThroughReturnedTLSConfig(t *tes
 	if dialErr == nil {
 		t.Fatal("mutating tls.Config.RootCAs expanded the broker verifier's private trust roots")
 	}
+	if !strings.Contains(dialErr.Error(), "broker certificate chain or validity verification failed") {
+		t.Fatalf("handshake failed for an unexpected reason instead of private-root verification: %v", dialErr)
+	}
 }
