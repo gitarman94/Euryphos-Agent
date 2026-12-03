@@ -99,8 +99,8 @@ The following records separate confirmed direction from current implementation a
 | DEC-006 | **SUPERSEDED by DEC-053** | A separate Agent HTTP API hostname/listener/certificate is no longer the target. Agents use assigned NATS broker endpoints; administrator/Setup HTTPS is covered separately by DEC-018. | **RESOLVED — SUPERSEDED** |
 | DEC-007 | **SUPERSEDED by DEC-053** | The legacy Agent HTTP test exception is not an intended product transport. Normal Agent management uses NATS/TLS; retire legacy Agent HTTP routes. Browser, administrator and Setup HTTP surfaces remain HTTPS under DEC-052. | **RESOLVED — SUPERSEDED** |
 | DEC-008 | What formal assurance baseline applies: for example, CMMC 2.0 / NIST SP 800-171, NIST SP 800-53 controls, FIPS 140-3 validated cryptography, a customer-specific overlay, or a hardening target without a certification claim? | Drives crypto modules, evidence, access control, logging, development and release qualification. | **OPEN OWNER DECISION** |
-| DEC-009 | What administrator authentication is required at first release: local accounts with MFA, enterprise SSO/SAML/OIDC, smart-card/PIV/CAC integration, or staged support? | Changes the identity provider, session model and operator workflow. | **OPEN OWNER DECISION** |
-| DEC-010 | What privilege model should the Agent use for system-wide inventory and administrative actions: one elevated service, least-privilege service plus narrowly scoped privileged helper, or a platform-specific hybrid? | Affects service design, installers, threat surface and supported actions. | **OPEN OWNER DECISION** |
+| DEC-009 | Administrator authentication integration | Active Directory compatibility is owner-required; fine-grained RBAC is separately owner-approved under DEC-057. | Select the AD DS integration protocol and whether Entra ID, OIDC/SAML, MFA, smart-card/PIV/CAC, local break-glass and hybrid identity are required at first release. |
+| DEC-010 | **RESOLVED — OWNER-APPROVED BY DEC-056** | Agent service runs as Linux root / Windows SYSTEM without interactive prompts to perform full endpoint and hardware management. | Platform-specific service implementation and safeguards remain engineering work; do not re-open the product privilege requirement. |
 | DEC-011 | Should certificate renewal staging/activation be automatic under server policy, or should an administrator approve each device rotation (or only exceptions)? | The current server stages automatically when eligible, while parts of the roadmap describe operator approval. | **OPEN OWNER DECISION** |
 | DEC-012 | **SUPERSEDED by DEC-053** | NATS is the approved persistent Agent message switch, not merely an optional internal health-probe service. The current broker is loopback-only and only the Master health probe exists. | Implement Agent connections, business message subjects, remote broker topology, trust and operational recovery. |
 | DEC-013 | What customer control is required for inventory/telemetry retention, audit retention, data deletion/export and backup cadence? | Determines database growth, legal hold, reporting and restore behavior. | **OPEN OWNER DECISION** |
@@ -175,8 +175,10 @@ Euryphos-Agent is the independently installed endpoint client for the Euryphos e
 This repository owns endpoint code only. It must not contain the server, operator UI, SQLite server database, database migrations, or server deployment runtime.
 
 The target product outcomes are:
-- accurate, timestamped hardware, operating system, installed software, service, storage, and network inventory;
-- reliable enrollment, approval, heartbeat, inventory delivery, job receipt, execution, result reporting, reconnect and upgrade;
+- broad, timestamped OS-specific information collection; core device facts are stored separately from installed-software and performance data;
+- restricted authorized enrollment without a second manual device-approval step; reliable heartbeat/presence, inventory, policy, event, command/result delivery and reconnect recovery;
+- server-authored, group-targeted code policies with periodic and system-event-triggered evaluation and continuous desired-state enforcement;
+- encrypted local Agent database file(s) for persisted collected/exchanged information, policy state and pending work;
 - platform-native package/update, software, configuration, service and device actions;
 - safe offline operation and recovery;
 - signed installers and updates with rollback;
@@ -230,10 +232,10 @@ Do not maintain duplicate copies of agent code in the server repository. Server 
 
 - The server URL is supplied as `EURYPHOS_SERVER_URL` or with `--server-url URL`; it is the API base URL, not the browser UI URL. Current deployed defaults include a plaintext compatibility API listener on TCP 80 and a separate browser-console listener; this is a security gap against DEC-052 for HTTP-based surfaces. Agent HTTPS enrollment/request handling is legacy transitional code only; DEC-053 replaces normal Agent management with NATS/TLS. Non-interactive HTTP enrollment flags are not an approved product mode and must be removed during the legacy transport retirement.
 - Enrollment is performed by the one-shot `--enroll-once` process. The installer collects an active server `admin` or `enroller` username/password and sends them in the JSON body of `POST /api/v1/enrollment`.
-- Enrollment accepts no shared server-wide bearer token. The server issues a device UUID and a unique per-device bearer credential and creates a pending device record.
+- **CURRENT LEGACY IMPLEMENTATION:** enrollment accepts no shared server-wide bearer token. The legacy HTTP flow issues a device UUID and per-device bearer credential and creates a pending device record; this is not the DEC-053 target. The pending/approval workflow is an owner-direction mismatch to remove.
 - Only the legacy server URL, device ID, and current device credential are persisted to the Agent config. The approved target uses a unique revocable NATS identity with scoped subject permissions; the identity mechanism (TLS client certificate, NKey/credentials or a controlled combination) and bootstrap/recovery boundary remain open under DEC-005/DEC-015. The enrolling username/password are not written to disk, not retained for agent runtime, and not printed. The password is read from hidden terminal input or temporarily provided via `EURYPHOS_ENROLLMENT_PASSWORD` for unattended installation; there is deliberately no password CLI option.
 - Enrollment is one-shot and fails fast on network or authentication errors. Correct the issue and rerun the installer; it does not persist enrollment credentials for background retries. General retry/backoff for heartbeat, inventory, and result requests remains incomplete.
-- Server administrator approval is required before normal device-authenticated requests succeed.
+- **CURRENT LEGACY IMPLEMENTATION — OWNER MISMATCH:** Server administrator approval is required before normal device-authenticated requests succeed. DEC-016 requires removing this second approval after valid authorized enrollment.
 
 ### Configuration and defaults
 
@@ -252,7 +254,7 @@ Default config locations:
 - Windows: `%ProgramData%\Euryphos\agent.json`;
 - macOS currently falls through to the non-Windows path; this is not a native macOS service/config implementation and must be replaced in a future macOS phase.
 
-The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. The initial Linux systemd installer owns `/etc/euryphos` and `agent.json` as root and mode 0600. Its service currently runs as root because complete system inventory and the initial service-control executor need elevated access; this is an early integration compromise and must be replaced by a least-privilege design or a narrow privileged helper before production. Windows requires an explicit ACL hardening design in the installer/service implementation; do not assume Unix permissions translate to Windows ACLs.
+The agent creates the config directory with mode 0700 and writes the file with mode 0600 on Unix. The initial Linux systemd installer owns `/etc/euryphos` and `agent.json` as root and mode 0600. The Linux service currently runs as root, consistent with the owner-approved root/SYSTEM service requirement. Windows requires an explicit SYSTEM service and restrictive ACL/key-protection design; do not assume Unix permissions translate to Windows ACLs.
 
 Configuration contains server URL, device ID, device bearer token, heartbeat/poll interval, inventory interval, bounded job timeout, pending job journal, and privacy settings. It does not contain the enrolling account username/password. Treat config as a secret because it contains the device credential.
 
@@ -463,7 +465,7 @@ No stable protocol-version negotiation, common structured error schema, signed p
 - Support enterprise custom CAs and proxies before production release.
 - Protect device bearer token with OS-appropriate file/secret permissions. Windows requires explicit restrictive ACL and ideally DPAPI-backed secret storage; macOS future work requires Keychain.
 - Never log tokens, private keys, or secret enrollment values.
-- Use least-privilege service identities for normal inventory. Add narrowly scoped privileged helpers for actions only where necessary; do not run the whole agent permanently as root/LocalSystem without an explicit threat-model justification.
+- Run with the owner-required Linux root / Windows SYSTEM service identity. Harden the privileged service, installer, local database keys, IPC and update path without silently removing the full endpoint access the product requires.
 - Separate inventory collection from privileged actions where practical.
 - Bound child-process execution, output, payload size and collection time. Never interpolate untrusted values into a shell.
 - Verify signed update/package artifacts and checksums before install. Self-update must support atomic replacement and rollback.
@@ -477,19 +479,19 @@ All entries are roadmap targets, not certified support. A Go cross-build alone i
 
 | Family | Candidate platforms | Native provider direction | Current state |
 |---|---|---|---|
-| Arch | Arch Linux, CachyOS; later EndeavourOS/Manjaro | pacman, distro/repo-aware behavior | Initial pacman inventory; initial generic source-build installer path, not runtime-tested |
-| Debian | Debian 13/stable | dpkg/apt | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
+| Arch | Arch Linux and Arch-family derivatives, including CachyOS | pacman and derivative-aware behavior | Initial pacman inventory; initial generic source-build installer path, not runtime-tested |
+| Debian | Debian family, including Debian, Ubuntu, Mint and derivatives | dpkg/apt with derivative-specific detection | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
 | Ubuntu | Current and previous supported LTS | dpkg/apt | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
 | Mint | Ubuntu-based Mint and LMDE (separate validation) | dpkg/apt; identify LMDE as Debian family | Initial DPKG inventory; initial generic source-build installer path, not runtime-tested |
-| Fedora | Fedora Workstation/Server | RPM + dnf/dnf5 | Initial RPM inventory; initial generic source-build installer path, not runtime-tested |
+| Fedora | Fedora family, including Fedora and derivatives such as Nobara and Bazzite (Atomic/image behavior is a separate qualification gate) | RPM + dnf/dnf5 or native image-aware mechanisms | Initial RPM inventory; initial generic source-build installer path, not runtime-tested |
 | Fedora derivative | Nobara | RPM + dnf/dnf5, derivative-specific behavior | Initial RPM inventory; initial generic source-build installer path, not runtime-tested |
 | Atomic | Bazzite, later Silverblue/Kinoite | rpm-ostree/image model, reboot and rollback | Generic installer can use a local prebuilt binary when Go/jq requirements are met; no image-specific integration or runtime test |
-| Windows | Workstations and Server (supported version floor TBD) | CIM/WMI, registry, Windows Update, native service, signed installer | Initial inventory and service executor; no Windows installer/updater |
+| Windows | Windows 10 and later; Windows Server 2016 and later | CIM/WMI, registry, Windows Update, native service, signed installer | Initial inventory and service executor; no complete Windows service installer/updater |
 | macOS later | Intel and Apple Silicon | launchd, Keychain, Apple inventory/update APIs, signed/notarized PKG | Cross-compilation was previously tested; no native provider or support |
 
 ### Certification gates for each OS/release/architecture
 
-Prove install, silent install, re-install, service lifecycle, boot/reboot persistence, upgrade, repair, uninstall, rollback, permissions, enrollment, approval, TLS/CA/proxy, heartbeat, inventory, job delivery/result, disconnect/reconnect, update behavior, failure/recovery, signatures, resource usage, and clean VM acceptance. Do not infer derivative support from shared package manager.
+Prove install, silent install, re-install, service lifecycle (root/SYSTEM as required), boot/reboot persistence, upgrade, repair, uninstall, rollback, permissions, restricted authorized enrollment without a second manual device approval, NATS trust/identity, inventory, policy delivery/evaluation/enforcement, job/result reporting, disconnect/reconnect, update behavior, failure/recovery, signatures, resource usage and clean VM acceptance. Do not infer derivative support from a shared package manager.
 
 ## 11. Installers and releases
 
@@ -503,7 +505,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 - Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
 - Direct Debian/Ubuntu/Mint install command (run as root; no `sudo` or Git required): `apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install`. The bootstrap downloads the public `main` source archive and re-enters the full installer. Other supported Linux families must install curl/CA certificates with their package manager first.
 - CURRENT LEGACY INSTALLER: first install prompts for the HTTPS API URL, enrollment username and hidden password; old HTTP test exceptions remain in source but are not an approved deployment mode. This installer workflow is transitional and will be replaced by broker endpoint configuration, dedicated NATS trust and restricted bootstrap credential. The password is used for one request and never written to disk.
-- The service currently runs as root. This is not the final least-privilege design.
+- The Linux service runs as root in accordance with the owner-approved privileged Agent requirement. Windows SYSTEM service implementation and security hardening remain incomplete.
 - A pending device is created at enrollment and still requires server administrator approval.
 - `upgrade` preserves the config/device credential and the prior service active/enabled state. It installs into a new version directory and restores the old symlink if the new service cannot start. `repair` ensures the service is enabled/running. `uninstall` keeps the config; `uninstall --purge` deletes it after an exact typed confirmation.
 
@@ -514,7 +516,7 @@ A tag-triggered `.github/workflows/release.yml` now validates and packages Linux
 ### Still required
 
 - Run the installer on disposable Debian 13/Ubuntu, Arch/CachyOS, and Fedora/Nobara VMs and verify service startup, enrollment, permissions, data collection, upgrade, rollback, repair, uninstall, and reboot.
-- Design a least-privilege execution model instead of leaving the long-running agent as root.
+- Complete root/SYSTEM service hardening, protected local data/key handling, Windows service lifecycle and platform-specific recovery without weakening the required endpoint-management access.
 - Add image-aware Bazzite behavior and validate it on an Atomic host.
 - Signed/reproducible artifacts, provenance/SBOM, version compatibility policy, and release rollback.
 - Windows MSI/service installer, ACL/DPAPI credential protection, repair/upgrade/uninstall/rollback and runtime tests.
@@ -710,7 +712,7 @@ When continuing after loss of chat history:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public GitHub bootstrap command as root (no Git or GitHub account is required), point it at the test server, provide an active `admin` or `enroller` account when prompted, confirm enrollment creates a pending device, approve it in the server console, and verify heartbeat plus all five inventory uploads and timestamps.
+1. **Historical legacy-flow qualification only — not the approved target:** the old HTTP installer prompted for an `admin` or `enroller` account and the Server created a pending device for manual approval. This test documents the current code mismatch. The replacement qualification must test restricted NATS bootstrap and successful authorized enrollment without a second manual approval.
 2. Verify normalized device detail on the server, then run `inventory.refresh` and one safe service-control operation. Record endpoint OS/version, server and agent commits, journal logs, inventory category/status, and audit evidence.
 3. Test Linux agent restart, service boot/reboot persistence, upgrade with unchanged device ID/token, failed-upgrade rollback, repair, preserving uninstall, and purge only on a disposable VM.
 4. Repeat the server-agent vertical slice on a disposable Windows VM. The Windows installer/service lifecycle is not implemented; use a controlled development launch only and do not claim Windows support from cross-compilation.
@@ -719,7 +721,7 @@ When continuing after loss of chat history:
 
 ## 16. Product completion definition
 
-The agent is releasable only when it can be safely installed and upgraded on every declared supported OS, securely enroll and communicate with the real Euryphos Server, collect trustworthy inventory with freshness/error metadata, receive authorized typed jobs, survive offline/restart conditions, execute supported operations under least privilege, verify and report outcomes, protect credentials/privacy, and recover safely from update or execution failure. Each platform must pass recorded install, service, inventory, communication, update, rollback and security tests before being marked supported.
+The agent is releasable only when it can be safely installed and upgraded on every declared supported OS, securely enroll and communicate with the real Euryphos Server over NATS/TLS, collect trustworthy broad inventory with freshness/error metadata, persist local data in encrypted database file(s), receive and enforce authorized code-based policies, survive offline/restart conditions, execute required system changes as root/SYSTEM without user prompts, verify and report outcomes, protect credentials/privacy, and recover safely from update or execution failure. Each platform must pass recorded install, service, inventory, communication, update, rollback and security tests before being marked supported.
 
 
 ---
@@ -744,7 +746,7 @@ Open engineering work includes authenticated encryption and integrity, OS-backed
 
 ### Telemetry model
 
-Collect bounded system-performance data (CPU, memory pressure/utilization, disk I/O, network rates, process/service facts where enabled) plus boot/shutdown and operational events. Roll up metrics through live/current, second, minute, hour, day and month tiers. Aggregates must preserve count/min/max/average/first/last, not just average. Use rates/deltas for monotonic counters. Boot and other discrete events remain event records. Samples and rollups have explicit local retention limits from config; stale segments are removed in bounded cleanup. The client uploads encrypted segments/aggregates in batches and resumes after interruption without duplicate application.
+Collect bounded system-performance data (CPU, memory pressure/utilization, disk I/O, network rates, process/service facts where enabled) plus boot/shutdown and operational events. Roll up metrics through live/current, second, minute, hour, day and month tiers. Aggregates must preserve count/min/max/average/first/last, not just average. Use rates/deltas for monotonic counters. Boot and other discrete events remain event records. Samples and rollups are persisted within the Agent's encrypted local database file(s), with explicit retention and bounded cleanup. The client transfers required batches through the authenticated NATS message plane and resumes after interruption without duplicate application.
 
 ### Policy evaluation and enforcement
 
@@ -907,7 +909,7 @@ The repository was included in the Euryphos server/agent production-readiness re
 
 - Latest audit-revision main CI: run [#46779113073](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46779113073), commit `6f7a13665c42fbade178fb1933cc5ff57437e88e`, passed Go module tidy verification, Go tests/vet, Linux build, Windows amd64 and macOS arm64 cross-builds, and the signed-release workflow contract checks. The release workflow's tagged-release module metadata validation also passed in run [#46779234470](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46779234470). Earlier architecture-only validation is recorded in run #46304564469.
 - This is source/CI evidence only. It does not establish runtime support on a physical Linux or Windows endpoint, and a macOS cross-build is not macOS support.
-- The agent remains early development and is not production-ready. The initial Linux systemd service runs as root; a least-privilege design and service sandbox qualification remain open.
+- The Agent remains early development and is not production-ready. Linux root service behavior is consistent with the owner-approved service requirement; Windows SYSTEM implementation, privileged-service hardening and real-host qualification remain open.
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
 - The Agent currently contains an explicit HTTP test-lab exception in the legacy API path. This is transitional code and is not an approved deployment mode. DEC-052 requires HTTPS for browser/administrator/Setup HTTP surfaces; DEC-053 requires normal Agent management over NATS/TLS. Retire the legacy HTTP path and its test exception when NATS messaging is complete.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
