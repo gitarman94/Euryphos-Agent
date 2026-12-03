@@ -67,3 +67,11 @@ func randomizedRetryDelayWithSource(base, stagger time.Duration, attempt uint32,
 	if err != nil { return 0, err }
 	return minimum + extra, nil
 }
+
+func randomizedRoutineDelay(interval, stagger time.Duration) (time.Duration, error) {
+	if interval < 0 { return 0, errors.New("routine interval cannot be negative") }
+	if stagger <= 0 { return interval, nil }
+	offset, err := randomScheduleDelay(stagger)
+	if err != nil { return 0, err }
+	return interval + offset, nil
+}
