@@ -2,7 +2,7 @@
 
 **The privileged endpoint service behind Euryphos fleet management.**
 
-Collect system facts. Enforce group policies. Make controlled changes. Report what happened.
+Collect system facts. Enforce policies. Make controlled changes. Report what happened.
 
 Euryphos Agent is a separate Go service for managed Windows and Linux computers. The target service runs as root on Linux and SYSTEM on Windows, without interactive user prompts. It is being built to collect broad OS-specific information, monitor system events, enforce server-authored policies and perform endpoint management work.
 
@@ -11,9 +11,9 @@ Euryphos Agent is a separate Go service for managed Windows and Linux computers.
 ## What it brings to the fleet
 
 - **Endpoint visibility** — broad OS-specific system, registry, kernel, hardware, network, storage, service and software facts.
-- **Continuous policy enforcement** — the target Agent evaluates group policies on schedules and system events, then works to keep the endpoint in its required state.
+- **Continuous policy enforcement** — the Agent evaluates policies targeted to its device directly or through optional groups, and works to keep the endpoint in its required state.
 - **System-level management** — privileged background operation without interrupting the endpoint user.
-- **Protected state** — persisted collected/exchanged data and policy state belong in encrypted local database file(s); this is not implemented yet.
+- **Protected state** — the Agent has its own encrypted local SQLite store for persisted endpoint data, policy state and work that must survive disconnects or restarts.
 
 ## How it connects
 
@@ -45,7 +45,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 
 ## Agent operating model
 
-The Agent maintains its device identity, connects outbound to the assigned NATS broker, collects endpoint information and receives authorized work. Its local encrypted SQLite database retains the policy state and operational data that must survive disconnects and restarts. Policies can evaluate at service start and on system events, and can continuously enforce the desired state defined by the Server. The Agent supports privileged machine-level operation as Linux root or Windows SYSTEM, with policy actions able to use the logged-in user context where appropriate. The policy language/runtime remains an owner-deferred design choice. macOS remains outside the current endpoint platform scope.
+The Agent maintains its device identity, connects outbound to the assigned NATS broker, collects endpoint information and receives authorized work. The approved storage model uses a separate encrypted local SQLite database for policy state and operational data that must survive disconnects and restarts. Policies can evaluate at service start and on system events, and can continuously enforce the desired state defined by the Server. The Agent supports privileged machine-level operation as Linux root or Windows SYSTEM, with policy actions able to use the logged-in user context where appropriate. The policy language/runtime remains an owner-deferred design choice. macOS remains outside the current endpoint platform scope.
 
 ## Platform targets
 
@@ -82,7 +82,7 @@ apt-get update && apt-get install -y ca-certificates curl
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install
 ~~~
 
-The current installer still prompts for the legacy HTTPS API URL and enrollment account; current code creates a pending device requiring approval. This is transitional behavior, not the target. Replace it with the restricted package-shared NATS bootstrap flow and remove the manual approval gate.
+The development installer currently uses the legacy HTTPS enrollment configuration. The target installation provisions the NATS broker address, public broker trust chain, XML configuration and reusable shared bootstrap credential. Valid authorized enrollment connects the device to the fleet without a separate approval step.
 
 Legacy HTTPS trust options configure only the existing API path. The future NATS connection must use a dedicated broker trust root, validate chain/validity/server-auth purpose, and avoid DNS hostname matching without disabling certificate validation.
 
