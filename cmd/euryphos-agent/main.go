@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -21,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
 type PendingJob struct {
@@ -288,7 +289,7 @@ func main() {
 	if err := ensureEndpointDeviceIdentity(*configPath, &c.cfg); err != nil {
 		fatal("Endpoint device identity preparation failed: " + err.Error())
 	}
-	if err := saveConfig(*configPath, c.cfg); err != nil {
+	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
 	}
 	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
@@ -714,6 +715,15 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 	return true, nil
 }
 
+func (c *Client) persistAgentConfig() error {
+	if c.configPath == "" {
+		return nil
+	}
+	config := c.cfg
+	config.PendingJob = nil
+	return saveConfig(c.configPath, config)
+}
+
 func (c *Client) persistConfig() error {
 	if c.journal == nil {
 		if c.configPath == "" {
@@ -726,18 +736,13 @@ func (c *Client) persistConfig() error {
 		if err := c.journal.PutJSON("pending_job", c.cfg.PendingJob); err != nil {
 			return fmt.Errorf("persist pending job in encrypted SQLite: %w", err)
 		}
+		return nil
 	}
-	config := c.cfg
-	config.PendingJob = nil
-	if c.configPath != "" {
-		if err := saveConfig(c.configPath, config); err != nil {
-			return fmt.Errorf("persist Agent configuration without journal data: %w", err)
-		}
+	if err := c.persistAgentConfig(); err != nil {
+		return fmt.Errorf("persist Agent configuration without journal data: %w", err)
 	}
-	if c.cfg.PendingJob == nil {
-		if err := c.journal.Delete("pending_job"); err != nil {
-			return fmt.Errorf("retire pending job from encrypted SQLite: %w", err)
-		}
+	if err := c.journal.Delete("pending_job"); err != nil {
+		return fmt.Errorf("retire pending job from encrypted SQLite: %w", err)
 	}
 	return nil
 }
