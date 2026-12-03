@@ -647,7 +647,7 @@ Work in this order unless fresh CI evidence reveals another blocker. The current
 - Replace the current username/password enrollment and pending-approval path with the restricted shared-bootstrap enrollment, Server-assigned permanent device UUID and unique revocable device certificate. A valid authorized bootstrap must not require a second manual device approval.
 - Implement the approved Core NATS/JetStream split: transient presence/events on Core NATS; durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results on JetStream; chunked package content through JetStream Object Store.
 - Move the single PendingJob journal out of JSON configuration into the required encrypted local SQLite database. Persist per-instruction execution state, result output, delivery deadline and cancellation reconciliation state crash-safely.
-- Implement delivery TTL validation: reject work expired before Agent receipt/acceptance; do not interrupt an instruction already accepted and running merely because its delivery TTL expires; preserve and return its result.
+- Implement delivery TTL validation: reject work expired before Agent receipt/acceptance; do not invalidate an instruction received/accepted before its deadline merely because it is still locally queued when delivery TTL expires; preserve and return its result.
 - Implement fleet-wide force cancellation by instruction ID. Connected Agents stop matching running work where possible; offline Agents may continue until reconnect. On reconnect, reconcile outstanding cancellations before accepting or starting ordinary queued work.
 - Prevent canceled pending work from starting; preserve/report work that completed while disconnected without rerunning it. Implement process-tree management and per-OS cancellation outcomes.
 - Keep the execution timeout separate from delivery TTL. Add explicit timeout semantics only where approved.
@@ -667,7 +667,7 @@ After P0, in disposable Linux and Windows VMs, prove:
 3. synchronize heartbeat/presence and upload inventory; verify normalized records and timestamps in the Server;
 4. deliver a durable Question, Action and Task to the intended target, receive acknowledgements and return structured results;
 5. verify delivery TTL expiration before Agent receipt rejects the instruction and expired pending work is not delivered later;
-6. verify an instruction already running at delivery-TTL expiry completes and returns its output;
+6. verify an instruction received before delivery-TTL expiry remains eligible even if not yet started, then completes and returns its output;
 7. force-cancel an active instruction on connected Agents and verify process/child-process termination outcomes;
 8. disconnect an Agent during execution, issue force cancel, reconnect it, and verify cancellation reconciliation occurs before ordinary queued work; report already-completed work without rerunning it;
 9. restart Agent and Server during each durable execution/cancellation state and verify no unsafe duplicate execution;
