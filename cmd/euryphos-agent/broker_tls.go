@@ -6,7 +6,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -16,12 +18,15 @@ import (
 // with a mandatory VerifyConnection callback that performs full PKIX path,
 // validity, ServerAuth EKU and exact SPIFFE URI verification. No connection
 // can proceed when that callback cannot establish every check.
-func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
+func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI, brokerSNIName string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
 	roots, err := parseBrokerTrustRoots(trustedRootsPEM)
 	if err != nil {
 		return nil, err
 	}
 	if err := validateBrokerSPIFFEURI(expectedBrokerURI); err != nil {
+		return nil, err
+	}
+	if err := validateBrokerSNIName(brokerSNIName); err != nil {
 		return nil, err
 	}
 	if len(clientCertificatePEM) == 0 || len(clientPrivateKeyPEM) == 0 {
@@ -34,12 +39,41 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI string, client
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		RootCAs: roots,
+		// ServerName sends the SNI routing name. Because InsecureSkipVerify
+		// is paired with the mandatory verifier below, this name is not used
+		// for DNS/IP certificate identity matching; the exact SPIFFE URI is
+		// the broker identity contract.
+		ServerName: brokerSNIName,
 		Certificates: []tls.Certificate{clientCertificate},
 		InsecureSkipVerify: true, // Verification is mandatory in VerifyConnection below.
 		VerifyConnection: func(state tls.ConnectionState) error {
 			return verifyBrokerServerCertificate(state.PeerCertificates, roots, expectedBrokerURI, time.Now().UTC())
 		},
 	}, nil
+}
+
+// validateBrokerSNIName accepts a canonical DNS hostname for TLS SNI routing.
+// It deliberately does not bind that hostname to the broker certificate;
+// verifyBrokerServerCertificate validates the provisioned SPIFFE identity.
+func validateBrokerSNIName(name string) error {
+	if name == "" || len(name) > 253 || name != strings.ToLower(name) || net.ParseIP(name) != nil {
+		return errors.New("broker SNI name must be a canonical DNS hostname")
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 {
+		return errors.New("broker SNI name must be a fully qualified DNS hostname")
+	}
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return errors.New("broker SNI name contains an invalid DNS label")
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return errors.New("broker SNI name contains a non-DNS character")
+			}
+		}
+	}
+	return nil
 }
 
 func parseBrokerTrustRoots(bundle []byte) (*x509.CertPool, error) {
