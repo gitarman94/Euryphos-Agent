@@ -70,7 +70,7 @@ for tool in syft grant; do
     echo "Pinned release checksum manifest does not contain $asset" >&2
     exit 1
   }
-  printf '%s  %s\\n' "$expected" "$ARTIFACT_DIR/$asset" | sha256sum --check --status || {
+  printf '%s  %s\n' "$expected" "$ARTIFACT_DIR/$asset" | sha256sum --check --status || {
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
