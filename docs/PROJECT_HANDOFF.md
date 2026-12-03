@@ -171,7 +171,7 @@ The entries below are **OPEN OWNER DECISION** unless explicitly labelled otherwi
 | DEC-078 | Encrypted local SQLite implementation | Local encrypted SQLite is required for Agent state and policy tables. | Choose encryption/key management and OS protection for Linux/Windows, key rotation/recovery, integrity, crash consistency, retention, backup/restore and the realistic trust boundary against local root/SYSTEM. |
 | DEC-079 | **OWNER-APPROVED POLICY SYNCHRONIZATION SEQUENCE; TRIGGER SEMANTICS OPEN** | On check-in, compare assigned policy revisions. If a policy is new/changed, download and validate it, store/activate the revision in encrypted local SQLite, then execute it immediately. If none changed, loop through policies already stored locally for evaluation. | Decide whether this loop evaluates each policy's triggers and runs only due policies or executes every active policy on each check-in. Define interaction with service-start/system-event triggers and duplicate/concurrent-run suppression. |
 
-Decision order: resolve secure bootstrap/recovery and per-device broker identity (DEC-015/DEC-019), then implement the DEC-053 Agent message plane, broker topology and measured capacity.
+Current open design priorities: per-machine token provisioning and recovery (DEC-071/015), hardware identity fallback and CA purpose separation (DEC-072/080), the final XML/broker endpoint contract (DEC-073), check-in stagger and bulk rollout limits (DEC-081/082), and policy trigger/execution semantics (DEC-083/079). The code language/runtime remains explicitly deferred. Continue dependency-ready NATS and certificate implementation without converting unresolved details into defaults.
 
 
 
