@@ -40,7 +40,7 @@ These are implementation foundations, not a claim that every operating system, i
 
 ## Not yet complete
 
-- Production HTTPS-only enforcement across the server and Agent, including removal of HTTP test exceptions.
+- Implement the NATS/TLS Agent transport, including authenticated bootstrap, broker trust, per-device subject permissions, durable delivery/reconnect and removal of legacy HTTP polling. Enforce HTTPS-only on browser, administrator and Setup web surfaces.
 - Complete end-to-end enrollment, identity and certificate rotation/recovery qualification.
 - Patch assessment and deployment.
 - Software installation and removal.
