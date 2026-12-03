@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,5 +87,24 @@ func TestValidateBrokerSPIFFEURIRejectsAmbiguousIdentities(t *testing.T) {
 		if err := validateBrokerSPIFFEURI(value); err == nil {
 			t.Errorf("invalid broker identity %q was accepted", value)
 		}
+	}
+}
+
+func TestValidateBrokerSNIServerName(t *testing.T) {
+	for _, name := range []string{"nats.example.test", "nats-01.eu.example.test", "a1.example.test"} {
+		if err := validateBrokerSNIName(name); err != nil {
+			t.Errorf("valid SNI hostname %q rejected: %v", name, err)
+		}
+	}
+	invalid := []string{"", "127.0.0.1", "NATS.example.test", "nats", ".example.test",
+		"nats..example.test", "-nats.example.test", "nats-.example.test",
+		"nats_example.test", "nats.example.test."}
+	for _, name := range invalid {
+		if err := validateBrokerSNIName(name); err == nil {
+			t.Errorf("invalid SNI hostname %q was accepted", name)
+		}
+	}
+	if err := validateBrokerSNIName(strings.Repeat("a", 64) + ".example.test"); err == nil {
+		t.Fatal("SNI hostname with an overlong DNS label was accepted")
 	}
 }
