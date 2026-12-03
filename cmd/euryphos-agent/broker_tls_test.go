@@ -348,3 +348,62 @@ func TestParseBrokerTrustRootsRejectsDataOutsidePEMBlocks(t *testing.T) {
 		t.Fatal("broker trust bundle accepted non-PEM data after its last certificate")
 	}
 }
+
+
+func TestBrokerVerifierTrustRootsCannotBeExpandedThroughReturnedTLSConfig(t *testing.T) {
+	const brokerURI = "spiffe://euryphos/deployment-01/node-01/nats"
+	rootPEM, _, clientCertificatePEM, clientPrivateKeyPEM, trustedRoots := brokerTLSHandshakeFixture(t, brokerURI)
+	otherRootPEM, otherServerCertificate, _, _, _ := brokerTLSHandshakeFixture(t, brokerURI)
+	rootBlock, _ := pem.Decode(otherRootPEM)
+	if rootBlock == nil {
+		t.Fatal("second test root PEM is invalid")
+	}
+	otherRoot, err := x509.ParseCertificate(rootBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clientConfig, err := newBrokerTLSConfig(rootPEM, []string{brokerURI}, "nats.example.test", clientCertificatePEM, clientPrivateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RootCAs is exported on tls.Config. Mutating it must not mutate the
+	// private root pool captured by VerifyConnection.
+	clientConfig.RootCAs.AddCert(otherRoot)
+
+	rawListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := tls.NewListener(rawListener, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{otherServerCertificate},
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs: trustedRoots,
+	})
+	defer server.Close()
+	serverResult := make(chan error, 1)
+	go func() {
+		connection, acceptErr := server.Accept()
+		if acceptErr != nil {
+			serverResult <- acceptErr
+			return
+		}
+		defer connection.Close()
+		serverResult <- connection.(*tls.Conn).Handshake()
+	}()
+
+	connection, dialErr := tls.DialWithDialer(
+		&net.Dialer{Timeout: 3 * time.Second},
+		"tcp",
+		rawListener.Addr().String(),
+		clientConfig,
+	)
+	if connection != nil {
+		_ = connection.Close()
+	}
+	_ = <-serverResult
+	if dialErr == nil {
+		t.Fatal("mutating tls.Config.RootCAs expanded the broker verifier's private trust roots")
+	}
+}
