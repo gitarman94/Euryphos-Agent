@@ -1,0 +1,91 @@
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"net/url"
+	"testing"
+	"time"
+)
+
+func brokerCertificateFixture(t *testing.T, uri string, eku []x509.ExtKeyUsage, notBefore, notAfter time.Time) (*x509.Certificate, *x509.CertPool) {
+	t.Helper()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil { t.Fatal(err) }
+	rootTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Euryphos test root"},
+		NotBefore: notBefore.Add(-time.Hour), NotAfter: notAfter.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+	if err != nil { t.Fatal(err) }
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil { t.Fatal(err) }
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil { t.Fatal(err) }
+	parsedURI, err := url.Parse(uri)
+	if err != nil { t.Fatal(err) }
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Euryphos nats"},
+		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: eku, URIs: []*url.URL{parsedURI}, BasicConstraintsValid: true,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, &leafKey.PublicKey, rootKey)
+	if err != nil { t.Fatal(err) }
+	leaf, err := x509.ParseCertificate(leafDER)
+	if err != nil { t.Fatal(err) }
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	return leaf, roots
+}
+
+func TestVerifyBrokerServerCertificateUsesSPIFFEWithoutDNSName(t *testing.T) {
+	now := time.Now().UTC()
+	uri := "spiffe://euryphos/deployment-01/node-01/nats"
+	leaf, roots := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
+	if err := verifyBrokerServerCertificate([]*x509.Certificate{leaf}, roots, uri, now); err != nil {
+		t.Fatalf("valid URI-identified broker certificate rejected: %v", err)
+	}
+}
+
+func TestVerifyBrokerServerCertificateRejectsInvalidIdentityAndTrust(t *testing.T) {
+	now := time.Now().UTC()
+	uri := "spiffe://euryphos/deployment-01/node-01/nats"
+	otherURI := "spiffe://euryphos/deployment-01/node-02/nats"
+	leaf, roots := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
+	otherLeaf, otherRoots := brokerCertificateFixture(t, otherURI, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
+	expiredLeaf, _ := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-2*time.Hour), now.Add(-time.Hour))
+	wrongEKULeaf, _ := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, now.Add(-time.Minute), now.Add(time.Hour))
+	cases := []struct{name string; cert *x509.Certificate; pool *x509.CertPool; identity string}{
+		{"wrong SPIFFE URI", otherLeaf, otherRoots, uri},
+		{"untrusted issuer", leaf, otherRoots, uri},
+		{"expired certificate", expiredLeaf, roots, uri},
+		{"wrong EKU", wrongEKULeaf, roots, uri},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := verifyBrokerServerCertificate([]*x509.Certificate{tc.cert}, tc.pool, tc.identity, now); err == nil {
+				t.Fatal("invalid broker certificate was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateBrokerSPIFFEURIRejectsAmbiguousIdentities(t *testing.T) {
+	for _, value := range []string{
+		"", "https://euryphos/deployment-01/node-01/nats",
+		"spiffe://euryphos/deployment-01/node-01/agent",
+		"spiffe://other/deployment-01/node-01/nats",
+		"spiffe://euryphos/deployment-01/node-01/nats?x=1",
+		"spiffe://euryphos/deployment-01/node-01/nats/extra",
+	} {
+		if err := validateBrokerSPIFFEURI(value); err == nil {
+			t.Errorf("invalid broker identity %q was accepted", value)
+		}
+	}
+}
