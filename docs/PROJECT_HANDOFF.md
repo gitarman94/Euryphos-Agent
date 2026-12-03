@@ -667,7 +667,7 @@ After P0, in disposable Linux and Windows VMs, prove:
 3. synchronize heartbeat/presence and upload inventory; verify normalized records and timestamps in the Server;
 4. deliver a durable Question, Action and Task to the intended target, receive acknowledgements and return structured results;
 5. verify delivery TTL expiration before Agent receipt rejects the instruction and expired pending work is not delivered later;
-6. verify an instruction received before delivery-TTL expiry remains eligible even if not yet started, then completes and returns its output;
+6. verify an instruction received before delivery-TTL expiry remains eligible even if not yet started, then completes and returns its output; verify retries do not extend the original deadline;
 7. force-cancel an active instruction on connected Agents and verify process/child-process termination outcomes;
 8. disconnect an Agent during execution, issue force cancel, reconnect it, and verify cancellation reconciliation occurs before ordinary queued work; report already-completed work without rerunning it;
 9. restart Agent and Server during each durable execution/cancellation state and verify no unsafe duplicate execution;
