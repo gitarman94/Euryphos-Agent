@@ -1217,3 +1217,12 @@ Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary arch
 ## Startup/enrollment staggering follow-up (2026-12-03)
 
 The random startup offset is applied once before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. It establishes a stable per-Agent routine-check-in phase; successful check-ins then wait exactly the configured interval. An earlier per-cycle jitter implementation was removed because adding up to 600 seconds to every interval would violate customer-configured cadence. The cadence-preserving correction passed Agent CI [47202873093](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202873093), including tests, vet and Linux/Windows/macOS builds.
+
+
+## DEC-085 Go TLS compatibility blocker — verified against real NATS WSS (2026-12-03)
+
+- A focused Agent WSS client experiment used the pinned `nats.go v1.48.0` custom dialer, a blank TLS `ServerName`, explicit trusted roots, client certificate, `VerifyConnection` URI identity pinning and `InsecureSkipVerify=false`.
+- Go `crypto/tls` rejects the handshake before the custom verification callback with: `tls: either ServerName or InsecureSkipVerify must be specified in the tls.Config`. The same failure occurred in a real NATS Server v2.15.3 WSS integration test; see Agent CI [run 47205041234](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47205041234).
+- This confirms the candidate custom dialer in DEC-085 cannot meet the owner-approved combination using the current Go TLS API. The experimental client and NATS dependency were removed from Agent main so the branch does not retain a broken transport or red CI.
+- Do not work around this by adding DNS/IP SAN matching or enabling `InsecureSkipVerify`; both violate the recorded owner decision. Agent runtime remains on its transitional HTTPS path until the owner resolves the trust-model conflict. Server-side WSS/auth-callout work must not be represented as end-to-end Agent transport completion.
+- Owner decision required: either permit standard IP-SAN verification against the dedicated WSS public IP (no DNS hostname matching, no `InsecureSkipVerify`), or permit a custom verifier that manually validates chain, validity, serverAuth EKU and exact SPIFFE URI while setting `InsecureSkipVerify=true`. No option is implemented pending explicit selection.
