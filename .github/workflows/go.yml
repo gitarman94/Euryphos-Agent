@@ -34,10 +34,12 @@ jobs:
       - name: Verify agent transport security contract
         shell: bash
         run: |
-          grep -Fq 'allow_insecure_http: $allow_insecure_http' scripts/install.sh
+          ! grep -Fq -- '--allow-http' scripts/install.sh
+          ! grep -Fq 'EURYPHOS_ALLOW_INSECURE_HTTP' scripts/install.sh
           grep -Fq 'validate_existing_config_transport' scripts/install.sh
           grep -Fq 'validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP)' cmd/euryphos-agent/main.go
-          grep -Fq 'unencrypted HTTP is disabled' cmd/euryphos-agent/main.go
+          grep -Fq 'unencrypted HTTP is not supported' cmd/euryphos-agent/main.go
+          grep -Fq 'must start with https://' scripts/install.sh
           grep -Fq 'http.ErrUseLastResponse' cmd/euryphos-agent/main.go
           grep -Fq -- '--server-ca-file PATH' scripts/install.sh
           grep -Fq 'EURYPHOS_SERVER_CA_FILE' scripts/install.sh
