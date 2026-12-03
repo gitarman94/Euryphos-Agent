@@ -254,6 +254,8 @@ Do not maintain duplicate copies of Agent code in the Server repository. **Targe
 
 **OWNER-APPROVED TARGET:** the installer provisions the XML Agent configuration, dedicated public NATS broker trust chain and reusable shared bootstrap credential. The same package/config works for Configuration Manager deployment, manual installation and non-domain-joined endpoints. No CM-to-Euryphos API call, per-machine token injection or domain membership is required.
 
+**Implementation tracker:** the first cross-repository implementation slice is [Euryphos issue #53 — restricted shared-credential NATS enrollment](https://github.com/gitarman94/Euryphos/issues/53).
+
 1. Agent starts locally as root (Linux) or SYSTEM (Windows) with no interactive user prompt.
 2. Agent opens outbound TLS to its configured NATS broker and validates the broker chain, validity and server-authentication purpose against the dedicated NATS trust root.
 3. Agent presents the shared credential only on the restricted bootstrap path. It can submit a new enrollment request and receive only the response correlated to that request; it has no ordinary device-subject, fleet-query, cross-device command or relay/proxy permissions.
