@@ -85,7 +85,7 @@ printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-mo
 # module cache also contains Go toolchains and download archives, so do not
 # scan it directly: stage only the selected module source directories.
 go mod download all
-go list -m -json all | jq -r 'select(.Version != null and .Version != "") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
+go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
 cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
 LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
 mkdir -p "$LICENSE_SCAN_DIR"
