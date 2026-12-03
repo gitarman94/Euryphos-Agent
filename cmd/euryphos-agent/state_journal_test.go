@@ -9,8 +9,15 @@ import (
 	"testing"
 )
 
+func privateAgentStateTestDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(dir, 0700); err != nil { t.Fatal(err) }
+	return dir
+}
+
 func TestLegacyPendingJobMigratesToEncryptedSQLiteAndSurvivesRestart(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateAgentStateTestDir(t)
 	configPath := filepath.Join(dir, "agent.json")
 	legacy := Config{
 		ServerURL: "https://server.example",
@@ -69,7 +76,7 @@ func TestLegacyPendingJobMigratesToEncryptedSQLiteAndSurvivesRestart(t *testing.
 }
 
 func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := filepath.Join(privateAgentStateTestDir(t), "agent.json")
 	if err := saveConfig(configPath, Config{ServerURL: "https://server.example", DeviceID: "device-123", DeviceToken: "token"}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +109,7 @@ func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
 }
 
 func TestAgentStateDatabaseWithoutKeyFailsClosed(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := filepath.Join(privateAgentStateTestDir(t), "agent.json")
 	databasePath, _, err := agentStatePaths(configPath)
 	if err != nil { t.Fatal(err) }
 	if err := os.WriteFile(databasePath, []byte("existing database"), 0600); err != nil { t.Fatal(err) }
