@@ -1111,7 +1111,7 @@ Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, d
 - The in-flight PendingJob journal is stored in the JSON configuration file, not the required encrypted local SQLite database. The handoff already identifies migration of this journal as incomplete.
 - The Agent has no force-cancel message handler, durable cancellation tombstones or process-tree cancellation implementation.
 - The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
-- Current executable actions include inventory refresh and typed service control. Patch scan/install, configuration apply, reboot, shutdown and Agent update are recognized but return executor-not-implemented. General software install/uninstall is rejected by the Server and classified as unsupported by the Agent.
+- Current executable actions include inventory refresh and typed service control. Linux patch scan/install now use native apt-get, dnf and pacman commands without shell interpolation; installation requires root. Non-Linux patch execution remains explicitly unsupported. Configuration apply, reboot, shutdown and Agent update remain recognized but return executor-not-implemented. General software install/uninstall is rejected by the Server and classified as unsupported by the Agent.
 - Device-specific certificate and mTLS HTTP foundations exist, but they do not constitute the approved Agent-to-NATS WSS/TLS messaging implementation.
 - The Agent README and handoff describe NATS as the approved target and HTTP polling as transitional. These are consistent with the source reviewed.
 
@@ -1171,3 +1171,14 @@ Implement Agent-configurable intervals in seconds and a configurable random-stag
 - This closes the Agent-side plaintext-transport opt-in. It does **not** complete the overall HTTPS/NATS transport milestone: the Server still exposes a compatibility HTTP API listener and the Agent still uses the transitional HTTPS request/response path rather than approved NATS WSS/TLS messaging. Those are separate cross-repository corrections and remain open.
 
 **Validation:** source and regression tests have been committed. GitHub Actions results must be checked before treating the correction as test-verified. No overall transport backlog item is closed by this bounded Agent-side change.
+
+
+## Linux patch execution — implemented, CI qualification pending (2026-12-03)
+
+- `patch.scan` maps to `apt-get -s upgrade`, `dnf check-update` or `pacman -Qu`.
+- `patch.install` maps to `apt-get upgrade -y`, `dnf upgrade --refresh -y` or `pacman -Syu --noconfirm`.
+- Commands are invoked directly with `exec.CommandContext`; no shell interpolation or administrator-supplied command string is accepted.
+- Patch installation is rejected unless the Agent runs as root. Command output is capped at 64 KiB. DNF and pacman scan exit codes that indicate available updates are treated as successful scans.
+- Tests cover package-manager command selection, unsupported manager/action rejection, executor dispatch and error propagation without actually running system updates.
+- Windows and macOS patch execution are not implemented. This is a bounded Linux capability, not cross-platform patch-management completion.
+- CI run: [47201029445](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201029445) (check final conclusion before treating as validated).
