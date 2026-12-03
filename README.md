@@ -39,7 +39,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 - Linux and Windows inventory-provider foundations.
 - Systemd service install/upgrade/repair/uninstall foundations for selected Linux distributions.
 - Device-specific credential and Linux certificate/CSR foundations.
-- Heartbeat, periodic inventory, job polling and result reporting (legacy HTTP path).
+- Heartbeat, periodic inventory, job polling and result reporting (legacy HTTP path; transitional, not the approved target).
 - Initial typed service-control actions.
 - Protected local configuration and a client-side GPS collection setting.
 
@@ -103,3 +103,12 @@ Legacy HTTPS trust options configure only the existing API path. The future NATS
 ## Licensing
 
 Euryphos-Agent is source-available under the custom **Euryphos Personal Use License (EPUL) 1.0** only for material the applicable rights holder is authorized to license. It is not OSI-approved open source. Prior GPL-3.0 and third-party rights remain in force; see [LICENSE](LICENSE).
+
+
+## Instruction expiry and force cancellation — approved target
+
+Delivery TTL applies only before an instruction is received/accepted by the Agent. If the deadline passes before receipt, the Agent rejects the instruction. Once accepted and running, the instruction may finish after delivery TTL expiry and must return its output; result retention has a separate TTL.
+
+The Server provides fleet-wide Force cancel for an instruction. Connected Agents attempt to stop matching running processes and report the outcome. An offline Agent may continue running because it cannot receive the request. On reconnect, the Agent checks outstanding cancellations before ordinary queued work, stops matching work still running, prevents canceled pending work from starting, and reports already-completed work without rerunning it.
+
+**Not implemented in the current Agent:** NATS/TLS business messaging, JetStream delivery, delivery TTL validation, force-cancel handling, reconnect-priority cancellation reconciliation, encrypted local SQLite execution journaling and process-tree termination. The current single PendingJob JSON-config journal and HTTP polling path are transitional foundations only.
