@@ -5,6 +5,7 @@
 package agenttransport
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -17,11 +18,17 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+const (
+	HealthProbeSubject = "euryphos.v1.health.probe"
+	defaultHandshakeTimeout = 10 * time.Second
+)
+
 type Config struct {
 	URL                   string
 	TrustedRootsPEM       []byte
 	ClientCertificatePEM  []byte
 	ClientPrivateKeyPEM   []byte
+	HandshakeTimeout      time.Duration
 	ReconnectDelay        func(attempt int) time.Duration
 	OnDisconnect          func(error)
 	OnReconnect           func()
@@ -35,10 +42,16 @@ type Transport struct {
 type tlsDialer struct {
 	dialer *net.Dialer
 	config *tls.Config
+	handshakeTimeout time.Duration
 }
 
 func Connect(cfg Config) (*Transport, error) {
-	if err := validateConfig(cfg); err != nil { return nil, err }
+	return connect(cfg, false)
+}
+
+func connect(cfg Config, allowNon443ForIntegration bool) (*Transport, error) {
+	if err := validateConfigWithPort(cfg, allowNon443ForIntegration); err != nil { return nil, err }
+	if cfg.HandshakeTimeout <= 0 { cfg.HandshakeTimeout = defaultHandshakeTimeout }
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(cfg.TrustedRootsPEM) {
 		return nil, errors.New("NATS trusted-root bundle contains no usable certificates")
@@ -52,8 +65,9 @@ func Connect(cfg Config) (*Transport, error) {
 		ServerName: "",
 	}
 	dialer := &tlsDialer{
-		dialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
+		dialer: &net.Dialer{Timeout: cfg.HandshakeTimeout, KeepAlive: 30 * time.Second},
 		config: tlsConfig,
+		handshakeTimeout: cfg.HandshakeTimeout,
 	}
 	reconnectDelay := cfg.ReconnectDelay
 	options := []nats.Option{
@@ -67,6 +81,7 @@ func Connect(cfg Config) (*Transport, error) {
 			return delay
 		}),
 		nats.Name("Euryphos Agent"),
+		nats.Timeout(cfg.HandshakeTimeout),
 	}
 	if cfg.OnDisconnect != nil {
 		options = append(options, nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
@@ -89,13 +104,17 @@ func Connect(cfg Config) (*Transport, error) {
 }
 
 func validateConfig(cfg Config) error {
+	return validateConfigWithPort(cfg, false)
+}
+
+func validateConfigWithPort(cfg Config, allowNon443 bool) error {
 	parsed, err := url.Parse(strings.TrimSpace(cfg.URL))
 	if err != nil { return fmt.Errorf("parse NATS endpoint URL: %w", err) }
 	if parsed.Scheme != "wss" || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return errors.New("NATS endpoint must be a plain wss:// URL without user info, path, query or fragment")
 	}
-	if port := parsed.Port(); port != "" && port != "443" {
+	if port := parsed.Port(); !allowNon443 && port != "" && port != "443" {
 		return errors.New("Euryphos Agent NATS/WSS transport must use TCP port 443")
 	}
 	if len(cfg.TrustedRootsPEM) == 0 {
@@ -111,7 +130,7 @@ func validateConfig(cfg Config) error {
 }
 
 func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
-	if d == nil || d.dialer == nil || d.config == nil {
+	if d == nil || d.dialer == nil || d.config == nil || d.handshakeTimeout <= 0 {
 		return nil, errors.New("NATS TLS dialer is not configured")
 	}
 	if d.config.InsecureSkipVerify || d.config.ServerName != "" {
@@ -119,8 +138,17 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 	}
 	raw, err := d.dialer.Dial(network, address)
 	if err != nil { return nil, err }
+	deadline := time.Now().Add(d.handshakeTimeout)
+	if err := raw.SetDeadline(deadline); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("set NATS TLS handshake deadline: %w", err)
+	}
 	secure := tls.Client(raw, d.config.Clone())
-	if err := secure.Handshake(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), d.handshakeTimeout)
+	err = secure.HandshakeContext(ctx)
+	cancel()
+	_ = raw.SetDeadline(time.Time{})
+	if err != nil {
 		_ = raw.Close()
 		return nil, fmt.Errorf("verify NATS server TLS identity: %w", err)
 	}
