@@ -90,7 +90,7 @@ syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.j
 
 MODULE_CACHE="$(go env GOMODCACHE)"
 syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" > "$ARTIFACT_DIR/module-license-report.txt"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
 
