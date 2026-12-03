@@ -31,11 +31,11 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 |---|---|
 | Owner decisions and open identity choices | [Decision register](#owner-decision-register) |
 | Agent purpose and repository boundaries | [Project direction](#1-purpose-and-project-direction) · [Non-negotiable decisions](#2-non-negotiable-project-decisions) |
-| Code layout and current behavior | [Source map](#3-source-layout-and-ownership) · [Current implementation](#9-security-and-privacy-requirements) |
+| Code layout and current behavior | [Source map](#3-source-layout-and-ownership) · [Runtime lifecycle](#4-runtime-lifecycle-and-configuration) |
 | Enrollment, identity and trust | [Enrollment and identity](#remaining-p51-device-identity-sequence) · [Certificate lifecycle](#certificate-lifecycle-flow) |
 | Agent communication and NATS target | [Persistent outbound connections](#persistent-outbound-connections) |
-| Current validation evidence | [Validation and CI](#13-validation-state--do-not-overstate-it) |
-| Remaining work and scale | [Remaining P5.1 sequence](#remaining-p51-device-identity-sequence) · [Scalability objective](#owner-approved-scalability-objective--no-fixed-endpoint-ceiling) |
+| Current validation evidence | [Validation and CI](#13-validation-state-do-not-overstate-it) |
+| Remaining work and scale | [Remaining P5.1 sequence](#remaining-p51-device-identity-sequence) · [Scalability objective](#owner-approved-scalability-objective-no-fixed-endpoint-ceiling) |
 
 ## Owner approval and decision-status rules
 
