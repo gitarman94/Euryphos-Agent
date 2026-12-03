@@ -101,6 +101,9 @@ syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 MODULE_CACHE="$(go env GOMODCACHE)"
+if [[ -d "$MODULE_CACHE/golang.org" ]]; then
+  find "$MODULE_CACHE/golang.org" -mindepth 1 -maxdepth 1 -type d -name 'toolchain@*' -prune -exec rm -rf -- {} +
+fi
 syft "dir:$MODULE_CACHE" --exclude "cache/**" --exclude "golang.org/toolchain@*" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
