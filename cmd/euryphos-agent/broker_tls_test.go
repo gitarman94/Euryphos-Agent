@@ -320,3 +320,31 @@ func TestNewBrokerTLSConfigCopiesExpectedBrokerIdentityAllowlist(t *testing.T) {
 		t.Fatalf("caller mutation changed the captured broker trust allowlist: %v", err)
 	}
 }
+
+
+func TestValidateBrokerSPIFFEURIRejectsEmptyQueryAndFragmentDelimiters(t *testing.T) {
+	for _, uri := range []string{
+		"spiffe://euryphos/deployment-01/node-01/nats?",
+		"spiffe://euryphos/deployment-01/node-01/nats#",
+	} {
+		if err := validateBrokerSPIFFEURI(uri); err == nil {
+			t.Errorf("noncanonical SPIFFE URI was accepted: %q", uri)
+		}
+	}
+}
+
+func TestParseBrokerTrustRootsRejectsDataOutsidePEMBlocks(t *testing.T) {
+	const brokerURI = "spiffe://euryphos/deployment-01/node-01/nats"
+	rootPEM, _, _, _, _ := brokerTLSHandshakeFixture(t, brokerURI)
+	if _, err := parseBrokerTrustRoots(rootPEM); err != nil {
+		t.Fatalf("valid broker CA bundle rejected: %v", err)
+	}
+	withLeadingGarbage := append([]byte("unexpected text\n"), rootPEM...)
+	if _, err := parseBrokerTrustRoots(withLeadingGarbage); err == nil {
+		t.Fatal("broker trust bundle accepted non-PEM data before its first certificate")
+	}
+	withTrailingGarbage := append(append([]byte(nil), rootPEM...), []byte("\nunexpected text")...)
+	if _, err := parseBrokerTrustRoots(withTrailingGarbage); err == nil {
+		t.Fatal("broker trust bundle accepted non-PEM data after its last certificate")
+	}
+}
