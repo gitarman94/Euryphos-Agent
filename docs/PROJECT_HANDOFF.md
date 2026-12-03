@@ -1117,3 +1117,20 @@ Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, d
 - The Agent README and handoff describe NATS as the approved target and HTTP polling as transitional. These are consistent with the source reviewed.
 
 These are first-pass findings, not a complete audit of every Agent source file, installer, platform provider or CI workflow.
+
+# Owner-approved Agent scheduling and compliance-first refactoring — 2026-12-03
+
+## Heartbeat, check-in and randomized staggering
+
+- Heartbeat and other check-in intervals are configured by the customer in the Agent configuration file and expressed in seconds.
+- The Agent configuration includes a random-stagger window defaulting to **600 seconds (10 minutes)**. Recommend **900 seconds (15 minutes) or greater** for larger deployments.
+- Each Agent independently randomizes initial startup/connection, periodic check-in timing and reconnect attempts. A fleet-wide outage, Server/broker restart or service restart must not cause synchronized reconnection bursts.
+- Use bounded randomized retry backoff/jitter. Apply the same load-spreading principle to inventory synchronization and policy synchronization, not only heartbeat traffic.
+- Keep liveness heartbeat, full inventory refresh and policy synchronization as distinct schedules. Urgent instructions/notifications arrive over the persistent NATS/WSS/TLS connection without waiting for a periodic check-in.
+- Do not invent additional cadence defaults. Exact configuration key names, heartbeat/inventory defaults, randomization distribution and retry bounds must be specified, documented and tested before release.
+
+## Immediate work priority: fix existing implementation before new development
+
+Audit the existing Agent source and classify findings as **FIX**, **COMPLETE**, **VALIDATE**, **DEVELOP** or **DECISION**. The first three categories concern existing code and take priority over absent capabilities. Identify the exact source evidence, owner requirement, severity, dependencies, corrective change and regression/acceptance test for every finding. Continue the audit across the runtime, configuration, durable local state, transport, platform inventory providers, service lifecycle, installers, release pipeline and CI. Do not equate a file or stub existing with a completed capability. Preserve useful foundations and existing device data; do not delete or replace behavior until dependencies and recovery/security properties have been traced.
+
+The current source-review gap list is preliminary. Correct approved architecture/security contradictions first, then remaining functional and platform compliance gaps. Validate fixes before opening the separate new-development phase. Keep genuinely missing capabilities in a distinct DEVELOPs list, ordered by dependency, and do not silently promote open DECISION items into implementation.
