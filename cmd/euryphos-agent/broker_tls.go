@@ -19,19 +19,16 @@ import (
 // validity, ServerAuth EKU and exact SPIFFE URI verification. No connection
 // can proceed when that callback cannot establish every check.
 func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, brokerSNIName string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
-	// Copy caller-owned slices before capturing them in the long-lived TLS
-	// callback. Later mutation of the configuration input must not expand trust.
-	expectedBrokerURIs = append([]string(nil), expectedBrokerURIs...)
+	// Copy caller-owned slices before validation and before capturing them in
+	// the long-lived TLS callback. Later mutation must not expand broker trust.
+	allowedBrokerURIs := append([]string(nil), expectedBrokerURIs...)
 	roots, err := parseBrokerTrustRoots(trustedRootsPEM)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBrokerSPIFFEURIs(expectedBrokerURIs); err != nil {
+	if err := validateBrokerSPIFFEURIs(allowedBrokerURIs); err != nil {
 		return nil, err
 	}
-	// Keep the trust set immutable after configuration creation. A caller
-	// retaining the input slice must not be able to expand broker trust.
-	allowedBrokerURIs := append([]string(nil), expectedBrokerURIs...)
 	if err := validateBrokerSNIName(brokerSNIName); err != nil {
 		return nil, err
 	}
