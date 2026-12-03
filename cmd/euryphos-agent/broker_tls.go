@@ -18,12 +18,12 @@ import (
 // with a mandatory VerifyConnection callback that performs full PKIX path,
 // validity, ServerAuth EKU and exact SPIFFE URI verification. No connection
 // can proceed when that callback cannot establish every check.
-func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI, brokerSNIName string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
+func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, brokerSNIName string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
 	roots, err := parseBrokerTrustRoots(trustedRootsPEM)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBrokerSPIFFEURI(expectedBrokerURI); err != nil {
+	if err := validateBrokerSPIFFEURIs(expectedBrokerURIs); err != nil {
 		return nil, err
 	}
 	if err := validateBrokerSNIName(brokerSNIName); err != nil {
@@ -47,7 +47,7 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI, brokerSNIName
 		Certificates: []tls.Certificate{clientCertificate},
 		InsecureSkipVerify: true, // Verification is mandatory in VerifyConnection below.
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyBrokerServerCertificate(state.PeerCertificates, roots, expectedBrokerURI, time.Now().UTC())
+			return verifyBrokerServerCertificate(state.PeerCertificates, roots, expectedBrokerURIs, time.Now().UTC())
 		},
 	}, nil
 }
@@ -139,6 +139,23 @@ func validateBrokerSPIFFEURI(raw string) error {
 	return nil
 }
 
+func validateBrokerSPIFFEURIs(values []string) error {
+	if len(values) == 0 || len(values) > 256 {
+		return errors.New("broker SPIFFE identity allowlist must contain between 1 and 256 identities")
+	}
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if err := validateBrokerSPIFFEURI(value); err != nil {
+			return err
+		}
+		if _, exists := seen[value]; exists {
+			return errors.New("broker SPIFFE identity allowlist contains a duplicate identity")
+		}
+		seen[value] = struct{}{}
+	}
+	return nil
+}
+
 func splitBrokerIdentityPath(path string) []string {
 	if len(path) < 2 || path[0] != '/' {
 		return nil
@@ -154,11 +171,11 @@ func splitBrokerIdentityPath(path string) []string {
 	return parts
 }
 
-func verifyBrokerServerCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, expectedURI string, now time.Time) error {
+func verifyBrokerServerCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, expectedURIs []string, now time.Time) error {
 	if roots == nil || len(peerCertificates) == 0 || now.IsZero() {
 		return errors.New("broker certificate verification inputs are incomplete")
 	}
-	if err := validateBrokerSPIFFEURI(expectedURI); err != nil {
+	if err := validateBrokerSPIFFEURIs(expectedURIs); err != nil {
 		return err
 	}
 	leaf := peerCertificates[0]
@@ -168,8 +185,18 @@ func verifyBrokerServerCertificate(peerCertificates []*x509.Certificate, roots *
 		len(leaf.UnknownExtKeyUsage) != 0 {
 		return errors.New("broker leaf must be a non-CA digital-signature certificate with ServerAuth-only EKU")
 	}
-	if len(leaf.URIs) != 1 || leaf.URIs[0] == nil || leaf.URIs[0].String() != expectedURI {
-		return errors.New("broker certificate URI SAN does not exactly match the provisioned SPIFFE identity")
+	if len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return errors.New("broker certificate must contain exactly one SPIFFE URI SAN")
+	}
+	identityAllowed := false
+	for _, expectedURI := range expectedURIs {
+		if leaf.URIs[0].String() == expectedURI {
+			identityAllowed = true
+			break
+		}
+	}
+	if !identityAllowed {
+		return errors.New("broker certificate SPIFFE URI is not in the provisioned identity allowlist")
 	}
 	intermediates := x509.NewCertPool()
 	for _, certificate := range peerCertificates[1:] {
