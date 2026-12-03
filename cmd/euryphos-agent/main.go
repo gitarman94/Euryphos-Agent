@@ -56,6 +56,7 @@ type Config struct {
 	DeviceCertificateFile    string        `json:"device_certificate_file,omitempty"`
 	IntervalSeconds          int           `json:"interval_seconds"`
 	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
+	RandomStaggerSeconds      int           `json:"random_stagger_seconds"`
 	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
 	Privacy                  PrivacyConfig `json:"privacy"`
 	PendingJob               *PendingJob   `json:"pending_job,omitempty"`
@@ -233,7 +234,7 @@ func main() {
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
 	flag.Parse()
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
-		IntervalSeconds: 30, InventoryIntervalSeconds: 900, JobTimeoutSeconds: 4 * 60 * 60}
+		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
@@ -258,6 +259,9 @@ func main() {
 	}
 	if cfg.InventoryIntervalSeconds < 60 {
 		cfg.InventoryIntervalSeconds = 900
+	}
+	if cfg.RandomStaggerSeconds < 0 || cfg.RandomStaggerSeconds > maxRandomStaggerSeconds {
+		fatal("random_stagger_seconds must be between 0 and the maximum representable duration in seconds")
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
 	httpClient, err := newHTTPClientWithCAFile(cfg.ServerCAFile)
@@ -292,15 +296,35 @@ func main() {
 	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
 	}
-	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
-	defer ticker.Stop()
+	staggerWindow := time.Duration(c.cfg.RandomStaggerSeconds) * time.Second
+	initialDelay, err := randomScheduleDelay(staggerWindow)
+	if err != nil {
+		fatal("Could not generate randomized Agent startup delay: " + err.Error())
+	}
+	if initialDelay > 0 {
+		time.Sleep(initialDelay)
+	}
+	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
+	var consecutiveFailures uint32
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.cfg.JobTimeoutSeconds)*time.Second)
-		if err := c.cycle(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "Euryphos agent:", err)
-		}
+		cycleErr := c.cycle(ctx)
 		cancel()
-		<-ticker.C
+		if cycleErr == nil {
+			consecutiveFailures = 0
+			time.Sleep(interval)
+			continue
+		}
+		fmt.Fprintln(os.Stderr, "Euryphos agent:", cycleErr)
+		retryDelay, delayErr := randomizedRetryDelay(interval, staggerWindow, consecutiveFailures)
+		if delayErr != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos agent: secure retry jitter unavailable:", delayErr)
+			retryDelay = interval
+		}
+		if consecutiveFailures < ^uint32(0) {
+			consecutiveFailures++
+		}
+		time.Sleep(retryDelay)
 	}
 }
 func (c *Client) enroll(path string) error {
