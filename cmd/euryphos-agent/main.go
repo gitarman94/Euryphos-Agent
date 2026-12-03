@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -69,6 +70,7 @@ type Client struct {
 	http                       *http.Client
 	agentHTTP                  *http.Client
 	configPath                 string
+	journal                    *agentstate.Journal
 	lastInventoryAt            time.Time
 	lastDeviceCertificateAttempt time.Time
 	heartbeatPayload           map[string]any
@@ -273,6 +275,15 @@ func main() {
 	}
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
 		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
+	}
+	journal, err := openAgentStateJournal(*configPath)
+	if err != nil {
+		fatal("Could not open encrypted local Agent state: " + err.Error())
+	}
+	c.journal = journal
+	defer c.journal.Close()
+	if err := loadPendingJobFromJournal(c); err != nil {
+		fatal("Could not recover encrypted local Agent state: " + err.Error())
 	}
 	if err := ensureEndpointDeviceIdentity(*configPath, &c.cfg); err != nil {
 		fatal("Endpoint device identity preparation failed: " + err.Error())
@@ -704,12 +715,31 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 }
 
 func (c *Client) persistConfig() error {
-	if c.configPath == "" {
-		// Unit tests may construct a Client without a configuration path. The
-		// installed agent always supplies one from its -config argument.
-		return nil
+	if c.journal == nil {
+		if c.configPath == "" {
+			// Unit tests may construct a Client without a configuration path.
+			return nil
+		}
+		return saveConfig(c.configPath, c.cfg)
 	}
-	return saveConfig(c.configPath, c.cfg)
+	if c.cfg.PendingJob != nil {
+		if err := c.journal.PutJSON("pending_job", c.cfg.PendingJob); err != nil {
+			return fmt.Errorf("persist pending job in encrypted SQLite: %w", err)
+		}
+	}
+	config := c.cfg
+	config.PendingJob = nil
+	if c.configPath != "" {
+		if err := saveConfig(c.configPath, config); err != nil {
+			return fmt.Errorf("persist Agent configuration without journal data: %w", err)
+		}
+	}
+	if c.cfg.PendingJob == nil {
+		if err := c.journal.Delete("pending_job"); err != nil {
+			return fmt.Errorf("retire pending job from encrypted SQLite: %w", err)
+		}
+	}
+	return nil
 }
 
 func validateServiceControl(serviceName, operation string) error {
