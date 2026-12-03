@@ -210,7 +210,7 @@ The Agent is not a general network relay or unrestricted remote shell. It may re
 
 ### Owner-confirmed Agent requirements — 2026-12-03
 
-Devices become connected fleet records when authorized enrollment completes. Groups are optional collections for targeting policies, information queries/questions and tasks/actions; group membership does not determine connection state or grant permissions.
+Devices become connected fleet records when authorized enrollment completes. Groups are optional collections for targeting policies, information queries/questions and tasks/actions; group membership does not determine connection state or grant permissions. The shared targeting implementation is tracked in [Euryphos issue #54](https://github.com/gitarman94/Euryphos/issues/54).
 
 The Agent is not merely an inventory uploader or a small fixed-action runner. It is the privileged endpoint component of a full corporate device-management system. It must collect broad OS-specific facts, observe relevant system events, execute server-authored group policies and management tasks, and continually enforce configured desired state. Policies can evaluate periodically or in response to system events and must have minimal CPU, memory, network and user-visible impact. The Agent receives its assigned work over persistent outbound NATS/TLS, never by polling the Master API or accepting inbound Server connections.
 
