@@ -437,6 +437,10 @@ func (c *Client) execute(ctx context.Context, id, claimID, action string, payloa
 }
 
 func executeAction(ctx context.Context, action string, payload map[string]any) (string, map[string]any, string) {
+	return executeActionWithPatchExecutor(ctx, action, payload, patchAction)
+}
+
+func executeActionWithPatchExecutor(ctx context.Context, action string, payload map[string]any, runPatch func(context.Context, string) (map[string]any, error)) (string, map[string]any, string) {
 	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
 	state := "failed"
 	failureCode := "executor_not_implemented"
@@ -454,7 +458,7 @@ func executeAction(ctx context.Context, action string, payload map[string]any) (
 			state = "succeeded"
 		}
 	case "patch.scan", "patch.install":
-		patchResult, err := patchAction(ctx, action)
+		patchResult, err := runPatch(ctx, action)
 		if err != nil {
 			result = map[string]any{"message": err.Error()}
 			failureCode = "patch_action_failed"
