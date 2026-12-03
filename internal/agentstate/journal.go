@@ -128,6 +128,29 @@ func (j *Journal) GetJSON(key string, destination any) (bool, error) {
 	return true, nil
 }
 
+func (j *Journal) KeysWithPrefix(prefix string) ([]string, error) {
+	if j == nil || j.db == nil {
+		return nil, errors.New("agent state journal is not open")
+	}
+	if err := validateKey(prefix); err != nil {
+		return nil, err
+	}
+	rows, err := j.db.Query(
+		"SELECT state_key FROM encrypted_state WHERE substr(state_key,1,?)=? ORDER BY state_key",
+		len(prefix), prefix,
+	)
+	if err != nil { return nil, fmt.Errorf("list encrypted agent state keys: %w", err) }
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil { return nil, fmt.Errorf("read encrypted agent state key: %w", err) }
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil { return nil, fmt.Errorf("iterate encrypted agent state keys: %w", err) }
+	return keys, nil
+}
+
 func (j *Journal) Delete(key string) error {
 	if j == nil || j.db == nil {
 		return errors.New("agent state journal is not open")
