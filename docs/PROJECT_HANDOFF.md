@@ -141,7 +141,7 @@ The entries below are **OPEN OWNER DECISION** unless explicitly labelled otherwi
 | DEC-030 | **OWNER-APPROVED — PRIVILEGED AGENT SERVICE** | Agent runs as root on Linux and SYSTEM on Windows, without interactive user prompts, for broad OS/hardware inspection and management. Current Linux service runs as root; Windows service lifecycle is incomplete. | Define exact service configuration, protected identity/data handling, installer/update/recovery and platform safeguards that preserve the required management access. Do not replace the product requirement with an unprivileged service model. |
 | DEC-031 | Policy code and endpoint execution surface | Owner direction is for code-based policies capable of carrying out the system changes required by the policy; this goes beyond current typed inventory/service-control executors. | Choose supported languages/runtimes and artifact types (for example PowerShell, shell or signed portable modules), policy author/publisher permissions, signature/trust model, parameters, audit/output, resource limits, cancellation and whether one-off scripts are also a first-class feature. |
 | DEC-032 | Patch lifecycle | Patch scan/install is not implemented. Roadmap text proposes OS/package-manager-aware discovery, approval, staged deployment, verification and rollback. | Define patch sources and behavior for Windows Update, apt, dnf, pacman and atomic systems; patch rings, approval levels, deadlines, reboot rules, maintenance windows, rollback and emergency security updates. |
-| DEC-033 | Software deployment | Install/uninstall executors and software catalog are not implemented. Prior design text proposes signed artifacts and hash/provenance validation. | Define catalog ownership, supported package types, approved repositories, internal artifact hosting, signature/hash requirements, install context, uninstall rules, detection and rollback. |
+| DEC-033 | General software distribution | **OWNER-APPROVED — OUT OF SCOPE.** Euryphos does not provide general application installation/removal or a software deployment catalog. Installed-software inventory remains in scope. OS patch management is a separate capability under DEC-032. | Do not add generic software install/uninstall actions or an application artifact catalog. Continue OS patch-management design and implementation separately. |
 | DEC-034 | Configuration management | Desired-state configuration, drift detection and remediation are not implemented. Prior proposal describes versioned signed policies and conflict/precedence handling. | Define what configuration domains are controlled, how profiles/policies are assigned, precedence, exceptions, compliance reporting, remediation cadence and whether users can override settings locally. |
 | DEC-035 | Agent inventory scope | Owner-approved: broad OS-specific information collection is required; core device facts belong in the server devices record, while installed software and performance data are separate data domains. | Define complete field/API collection coverage, full versus incremental collection, event-triggered collection, stale/unsupported/permission-denied reporting, privacy exclusions and per-platform coverage. |
 | DEC-036 | Performance telemetry | Performance facts are not fields on the core devices record. Whether/which continuous performance counters are collected, and their storage cadence, remains open. | Define counters, event triggers, sampling/rollups, retention, collection overhead and whether process-level facts are in scope. |
@@ -417,12 +417,12 @@ This initial executor needs further security/runtime review. Real privilege beha
 
 - `patch.scan` — no Linux or Windows patch/update discovery executor.
 - `patch.install` — no update installation executor.
-- `software.install`, `software.uninstall` — no approved software install/remove executor.
+- `software.install`, `software.uninstall` — not supported by product scope; the Server action allow-list rejects them and the Agent returns `unsupported_action` if it receives one.
 - `configuration.apply` — no desired-state enforcement executor.
 - `device.reboot`, `device.shutdown` — no executor.
 - `agent.update` — no signed self-update, artifact verification, staged replacement or rollback.
 
-The server may allow action names to be queued. That server allowlist is not evidence that this agent executes the action. Unsupported actions currently report `executor_not_implemented`.
+The Server allow-list now rejects general software install/remove actions. Patch scan/install remain distinct, approved OS patch-management actions, but their Agent executors are still unimplemented and return `executor_not_implemented`. An action being accepted by the Server is never evidence that this Agent can execute it.
 
 ## 7. Job delivery and reliability contract
 
@@ -446,7 +446,7 @@ The current journal intentionally does not persist the entire action payload or 
 
 A stale-claim HTTP 409 never clears the journal by itself. After a 409 on start acknowledgement or result reporting, the agent calls the device-authenticated `GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}` endpoint. It retires only the exact persisted claim when the server returns `journal_action=retire`, which is tied to an explicit administrator resolution of that claim (`mark_indeterminate` or `retry`). Without that decision, it preserves the journal. The server can also return `retire_if_not_started` when a received claim was reclaimed by the 10-minute receive lease; the agent honors that response only when its local phase is `received` or `starting`, never for `executing` or `reporting`. Retiring a journal does not replay the old action.
 
-The server's persistent administrator queue is keyed by `(job_id, device_id, claim_id)`. Acknowledging an alert records review but does not change target execution state. Marking indeterminate does not terminate the endpoint process or prove whether the action took effect; when the agent later encounters the resulting 409, it may retire that exact local journal under the server's resolution response, but never repeats the action. Manual retry is only permitted by the server for `inventory.refresh` and service desired-state operations `start`, `stop`, `enable`, or `disable`, and requires the administrator to confirm that the old execution has stopped. Restart, install/remove, patch, configuration, reboot/shutdown, update, and unclassified actions are not retryable.
+The server's persistent administrator queue is keyed by `(job_id, device_id, claim_id)`. Acknowledging an alert records review but does not change target execution state. Marking indeterminate does not terminate the endpoint process or prove whether the action took effect; when the agent later encounters the resulting 409, it may retire that exact local journal under the server's resolution response, but never repeats the action. Manual retry is only permitted by the server for `inventory.refresh` and service desired-state operations `start`, `stop`, `enable`, or `disable`, and requires the administrator to confirm that the old execution has stopped. Restart, patch installation, configuration, reboot/shutdown, update, and unclassified actions are not retryable. General software install/remove is outside product scope.
 
 Still not implemented:
 - a push or interrupt channel to deliver administrator decisions immediately to a connected/running action; decisions are discovered when the agent reports a conflict and queries its claim resolution, so they do not terminate an action in progress;
@@ -721,7 +721,6 @@ Only after discovery and job lifecycle are reliable:
 - preconditions/dependencies, maintenance window, reboot policy, concurrency/rate limits;
 - post-action verification and reboot-required state;
 - failure classification, bounded retry and rollback/compensating action where platform supports it;
-- approved software install/uninstall/catalog with signed artifact and hash/provenance validation;
 - prevent arbitrary package URLs or unsigned arbitrary binaries from running without approved policy.
 
 ### P5 — Configuration and device actions
@@ -743,7 +742,7 @@ Prioritize high-value fleet searches and reliable data:
 - logged-in/interactive sessions and local users under permissions;
 - scheduled tasks, cron and systemd timers;
 - firewall, encryption, AV/EDR and other posture facts;
-- software scope/source/architecture, AppX/MSIX and additional app ecosystems;
+- installed-software inventory coverage, including AppX/MSIX and additional application registration ecosystems;
 - performance telemetry sampling for CPU, memory/swap, load/pressure, disk I/O, and network counters, with freshness/error metadata and bounded local overhead;
 - macOS native providers in the later phase.
 
@@ -779,7 +778,7 @@ When continuing after loss of chat history:
 2. Verify normalized device detail on the server, then run `inventory.refresh` and one safe service-control operation. Record endpoint OS/version, server and agent commits, journal logs, inventory category/status, and audit evidence.
 3. Test Linux agent restart, service boot/reboot persistence, upgrade with unchanged device ID/token, failed-upgrade rollback, repair, preserving uninstall, and purge only on a disposable VM.
 4. Repeat the server-agent vertical slice on a disposable Windows VM. The Windows installer/service lifecycle is not implemented; use a controlled development launch only and do not claim Windows support from cross-compilation.
-5. Fix runtime failures demonstrated by those tests. Then add the performance-sampling pipeline and coordinate its sample/API/retention design with the server project. Keep patch/software execution disabled until the real Linux/Windows job lifecycle is verified.
+5. Fix runtime failures demonstrated by those tests. Then add the performance-sampling pipeline and coordinate its sample/API/retention design with the server project. Keep OS patch execution disabled until the real Linux/Windows job lifecycle is verified; do not add general software install/remove.
 ---
 
 ## 16. Product completion definition
@@ -994,7 +993,7 @@ The repository was included in the Euryphos server/agent production-readiness re
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
 - The Agent currently contains an explicit HTTP test-lab exception in the legacy API path. This is transitional code and is not an approved deployment mode. DEC-052 requires HTTPS for browser/administrator/Setup HTTP surfaces; DEC-053 requires normal Agent management over NATS WSS/TLS. Retire the legacy HTTP path and its test exception when NATS messaging is complete.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
-- Persistent NATS Agent transport remains unimplemented; DEC-053 now approves it as the target. Durable offline queue/telemetry, patch/software/configuration deployment and signed self-update also remain incomplete.
+- Persistent NATS Agent transport remains unimplemented; DEC-053 now approves it as the target. Durable offline queue/telemetry, patch/configuration execution and signed self-update also remain incomplete; general software distribution is out of scope.
 - GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
 - No complete server-to-agent NATS bootstrap, certificate-authenticated check-in, inventory, policy execution, task/result, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
@@ -1045,7 +1044,7 @@ The repository was included in the Euryphos server/agent production-readiness re
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
 - HTTP is allowed only through explicit opt-in for isolated test LAN use. Production deployments require HTTPS and the planned transport identity/mTLS work.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
-- Persistent NATS transport, durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
+- Persistent NATS transport, durable offline queue/telemetry, patch/configuration execution and signed self-update remain incomplete; general software distribution is out of scope.
 - GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
 - No complete server-to-agent NATS bootstrap, certificate-authenticated check-in, inventory, policy execution, task/result, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
@@ -1112,7 +1111,7 @@ Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, d
 - The in-flight PendingJob journal is stored in the JSON configuration file, not the required encrypted local SQLite database. The handoff already identifies migration of this journal as incomplete.
 - The Agent has no force-cancel message handler, durable cancellation tombstones or process-tree cancellation implementation.
 - The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
-- Current executable actions include inventory refresh and typed service control. Patch scan/install, software install/uninstall, configuration apply, reboot, shutdown and Agent update are recognized but return executor-not-implemented.
+- Current executable actions include inventory refresh and typed service control. Patch scan/install, configuration apply, reboot, shutdown and Agent update are recognized but return executor-not-implemented. General software install/uninstall is rejected by the Server and classified as unsupported by the Agent.
 - Device-specific certificate and mTLS HTTP foundations exist, but they do not constitute the approved Agent-to-NATS WSS/TLS messaging implementation.
 - The Agent README and handoff describe NATS as the approved target and HTTP polling as transitional. These are consistent with the source reviewed.
 
