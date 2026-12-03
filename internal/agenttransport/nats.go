@@ -56,9 +56,6 @@ func Connect(cfg Config) (*Transport, error) {
 		config: tlsConfig,
 	}
 	reconnectDelay := cfg.ReconnectDelay
-	if reconnectDelay == nil {
-		reconnectDelay = func(int) time.Duration { return 30 * time.Second }
-	}
 	options := []nats.Option{
 		nats.Secure(tlsConfig),
 		nats.SetCustomDialer(dialer),
@@ -106,6 +103,9 @@ func validateConfig(cfg Config) error {
 	}
 	if len(cfg.ClientCertificatePEM) == 0 || len(cfg.ClientPrivateKeyPEM) == 0 {
 		return errors.New("NATS device client certificate and private key are required")
+	}
+	if cfg.ReconnectDelay == nil {
+		return errors.New("NATS reconnect delay policy must be supplied by the Agent scheduler")
 	}
 	return nil
 }
