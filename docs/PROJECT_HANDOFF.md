@@ -132,7 +132,7 @@ The entries below are **OPEN OWNER DECISION** unless explicitly labelled otherwi
 | DEC-024 | Code-based policy delivery | Owner-approved: Server-authored policies can target individual devices or optional groups, arrive via NATS and persist in encrypted Agent DB file(s); they continuously enforce desired state through periodic and system-event-triggered evaluation. | Define policy runtime/language, signed package format, versioning, trust, activation/rollback, conflict precedence, expiry and policy status/result reporting. |
 | DEC-025 | Offline policy behavior | Policies persist locally and are intended to continue their configured enforcement when disconnected, within authorization and expiry rules that are not yet decided. | Define offline-safe policy/action types, validity window, handling of revoked policies/devices, clock drift, server-side policy changes and reconciliation after reconnect. |
 | DEC-026 | Agent timing defaults | Current code has 30-second HTTP heartbeat/job-poll and 15-minute inventory intervals. Job polling is superseded; transport keepalive and business heartbeat are separate. | Define liveness/heartbeat cadence, inventory refresh, telemetry sampling, retry/backoff and maintenance windows. |
-| DEC-027 | Job timeouts and recovery | Current Agent job deadline defaults to four hours (configurable 60 seconds–24 hours in the handoff); a server receive lease is ten minutes. Agent journals in-flight jobs and does not blindly replay uncertain work. | Are these values acceptable? Define per-action timeout policy, job expiry, cancellation, retry limits, pause/resume, offline duration, and how an operator resolves an indeterminate outcome. |
+| DEC-027 | **PARTIALLY SUPERSEDED — delivery TTL and force-cancel behavior owner-approved** | Current Agent job deadline defaults to four hours (configurable 60 seconds–24 hours); a Server receive lease is ten minutes. Current Agent journals one in-flight job in its JSON config. | Implement owner-approved delivery TTL semantics and fleet-wide force cancellation. Per-action execution timeout policy, process-tree termination guarantees, cancellation retry/acknowledgment, and tombstone retention remain engineering details. An Agent offline during cancellation may continue running until it reconnects; it must reconcile outstanding cancellations before ordinary queued work. |
 | DEC-028 | Agent configuration authority | Current implementation uses local JSON; owner target is an installation-provisioned XML configuration file including Server URL and logical check-in interval. | Define the full XML schema, which fields can be changed locally or by Server policy, secret/trust material rotation, authenticated update/reload, precedence, versioning and rollback. |
 | DEC-029 | Local configuration and encrypted data store | Current implementation stores settings in JSON. Owner target specifies installation-provisioned XML configuration and encrypted local SQLite file(s) for persistent collected/exchanged data and policy state. | Define exact XML and SQLite paths, OS ACLs, encryption/key management, tamper detection, backup/restore and the boundary against local root/SYSTEM. |
 | DEC-030 | **OWNER-APPROVED — PRIVILEGED AGENT SERVICE** | Agent runs as root on Linux and SYSTEM on Windows, without interactive user prompts, for broad OS/hardware inspection and management. Current Linux service runs as root; Windows service lifecycle is incomplete. | Define exact service configuration, protected identity/data handling, installer/update/recovery and platform safeguards that preserve the required management access. Do not replace the product requirement with an unprivileged service model. |
@@ -1045,3 +1045,43 @@ Required future design/validation:
 ## Standing owner working instructions
 
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+
+
+---
+
+# Owner decision update — instruction TTL and force cancellation (2026-12-03)
+
+The following behavior is approved for the Agent and supersedes the earlier open wording in DEC-027 where the two conflict.
+
+## Delivery TTL
+
+- Delivery TTL applies only before the Agent has received/accepted an instruction for execution.
+- If the delivery deadline expires before Agent receipt/acceptance, the Agent must reject the stale instruction even if a broker or local queue presents it.
+- Once the Agent has accepted and started an instruction, delivery TTL expiry does not interrupt it. The Agent may finish and must durably preserve and return its output/result to the Server.
+- Result retention is governed by its separate result TTL.
+- Delivery TTL is not an execution timeout. Any separate execution-time limit must be explicitly defined and must not be silently conflated with delivery TTL.
+
+## Fleet-wide force cancellation
+
+- An authorized Force cancel request applies to the instruction ID across every target device executing it.
+- Connected Agents attempt to terminate the matching process and its managed child-process tree and report the actual outcome.
+- An offline Agent cannot receive the request and may continue executing until it reconnects. This is an unavoidable distributed connectivity limitation.
+- On reconnect, outstanding force-cancellation requests are checked as a top-priority operation before the Agent accepts or starts ordinary queued work.
+- The Agent must persist cancellation/execution state locally, stop matching work still running, prevent matching pending work from starting, and report work that completed while disconnected without rerunning it.
+- A cancellation request or broker acknowledgment is not proof of process termination. The Agent's confirmed outcome is authoritative for that endpoint.
+- The Server retains cancellation controls until the affected Agents reconcile them. Exact tombstone retention and OS-specific process-tree semantics remain to be designed.
+
+## Source review — confirmed current implementation gaps
+
+Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, device_identity.go and the repository README.
+
+- The Agent currently uses direct HTTP(S) request/response for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet maintain the approved outbound NATS/TLS connection.
+- The current cycle posts heartbeat, resumes a single persisted PendingJob if present, otherwise polls the Server's HTTP jobs/next endpoint. There is no reconnect-priority cancellation reconciliation.
+- The in-flight PendingJob journal is stored in the JSON configuration file, not the required encrypted local SQLite database. The handoff already identifies migration of this journal as incomplete.
+- The Agent has no force-cancel message handler, durable cancellation tombstones or process-tree cancellation implementation.
+- The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
+- Current executable actions include inventory refresh and typed service control. Patch scan/install, software install/uninstall, configuration apply, reboot, shutdown and Agent update are recognized but return executor-not-implemented.
+- Device-specific certificate and mTLS HTTP foundations exist, but they do not constitute the approved Agent-to-NATS/TLS messaging implementation.
+- The Agent README and handoff describe NATS as the approved target and HTTP polling as transitional. These are consistent with the source reviewed.
+
+These are first-pass findings, not a complete audit of every Agent source file, installer, platform provider or CI workflow.
