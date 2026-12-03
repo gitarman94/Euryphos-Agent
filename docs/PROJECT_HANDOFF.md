@@ -865,7 +865,7 @@ The repository was included in the Euryphos server/agent production-readiness re
 - The source-bootstrap installer retrieves the current public `main` source archive and builds locally; that bootstrap is not protected by signed release provenance. The release workflow now generates provenance attestations for archives/checksums, but the installer does not yet verify them and a signed agent update/rollback path remains required.
 - The Agent currently contains an explicit HTTP test-lab exception. The owner-approved target is HTTPS for all Agent communications; plaintext HTTP is not an approved production transport. Whether the test-only exception should be removed altogether is open under DEC-007.
 - Windows inventory code and a Windows cross-build exist, but no Windows service installer/lifecycle exists. macOS is not implemented.
-- Persistent NATS Agent transport is not approved; durable offline queue/telemetry, patch/software/configuration deployment, and signed self-update remain incomplete.
+- Persistent NATS Agent transport remains unimplemented; DEC-053 now approves it as the target. Durable offline queue/telemetry, patch/software/configuration deployment and signed self-update also remain incomplete.
 - GPS collection remains locally disabled by default. Remote policy must not override local privacy settings.
 - No complete server-to-agent enrollment, approval, inventory, job execution, service-control, upgrade, rollback or reboot-recovery drill has been completed on real endpoints.
 
@@ -876,7 +876,7 @@ Do not promote a platform to supported or label a release production-ready until
 The test is skipped in ordinary CI unless the environment variable is explicitly set. It deliberately updates the test device's last-seen/hostname metadata; never point it at a production endpoint. Actual Debian 13 CT execution remains outstanding. The server-side `TestDeviceMTLSListenerPerformsRealTLSClientAuthentication` also needs current-head execution.
 
 - **P5.1.3d — Renewal, rotation and revocation:** implement overlap, staged activation, operator approval, CRL enforcement and explicit recovery.
-- **PROPOSED — NOT OWNER-APPROVED:** persistent NATS/WSS Agent transport. It is not a required milestone. Direct HTTPS machine API communication is the confirmed direction unless the owner explicitly changes it.
+- **OWNER-APPROVED TARGET (DEC-053):** persistent Agent NATS/TLS transport. The current implementation still polls the HTTPS API; implement the broker connection, per-device authentication/ACLs, durable message flow and reconnect recovery before treating the target as available.
 
 ## P5.1.3c2 — Agent-side dedicated mTLS transport (merged)
 
