@@ -289,11 +289,6 @@ func main() {
 		if cfg.DeviceID != "" {
 			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
 		}
-		enrollmentDelay, err := randomScheduleDelay(time.Duration(cfg.RandomStaggerSeconds) * time.Second)
-		if err != nil {
-			fatal("Could not generate randomized initial enrollment delay: " + err.Error())
-		}
-		if enrollmentDelay > 0 { time.Sleep(enrollmentDelay) }
 		if err := c.enroll(*configPath); err != nil {
 			fatal("Initial enrollment failed: " + err.Error())
 		}
@@ -325,12 +320,10 @@ func main() {
 		cancel()
 		if cycleErr == nil {
 			consecutiveFailures = 0
-			routineDelay, delayErr := randomizedRoutineDelay(interval, staggerWindow)
-			if delayErr != nil {
-				fmt.Fprintln(os.Stderr, "Euryphos agent: routine check-in jitter unavailable:", delayErr)
-				routineDelay = interval
-			}
-			time.Sleep(routineDelay)
+			// The random startup offset establishes a per-Agent phase. Keep
+			// the configured cadence intact rather than adding up to 10 minutes
+			// to every successful check-in.
+			time.Sleep(interval)
 			continue
 		}
 		fmt.Fprintln(os.Stderr, "Euryphos agent:", cycleErr)
