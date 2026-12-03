@@ -20,7 +20,7 @@ The Agent is not a second server. It does not need a local database or browser. 
 
 **OWNER-APPROVED TARGET (DEC-053):** the Agent uses a persistent outbound NATS connection secured by TLS. Normal endpoint management traffic does not use the Master HTTPS listener. The Agent never accepts inbound connections and does not poll the Master API for jobs.
 
-The Agent validates the NATS broker certificate against a dedicated, locally provisioned NATS trust root: certificate chain, validity and server-authentication purpose are checked; DNS hostname matching is intentionally not performed. Do not reuse the browser HTTPS CA as the NATS broker root. The broker authenticates each Agent using a unique revocable device identity and enforces per-device publish/subscribe permissions.
+The Agent validates the NATS broker certificate against a dedicated, locally provisioned NATS trust root: certificate chain, validity and server-authentication purpose are checked; DNS hostname matching is intentionally not performed. Do not bypass chain validation or use Go's `InsecureSkipVerify`. Do not reuse the browser HTTPS CA as the NATS broker root. The broker authenticates each Agent using a unique revocable device identity and enforces per-device publish/subscribe permissions.
 
 **CURRENT IMPLEMENTATION:** this Agent branch still uses HTTPS enrollment and request/response polling. Persistent NATS transport, bootstrap, device-to-subject mapping, broker trust distribution and reconnect delivery are not implemented. The current HTTPS transport is transitional; it is not the target architecture. The old HTTP test exception and server port-80 paths remain security defects under DEC-052 for the web/HTTP surfaces.
 
