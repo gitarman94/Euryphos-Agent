@@ -25,6 +25,7 @@ const (
 
 type Config struct {
 	URL                   string
+	ExpectedServerURI     string
 	TrustedRootsPEM       []byte
 	ClientCertificatePEM  []byte
 	ClientPrivateKeyPEM   []byte
@@ -58,11 +59,24 @@ func connect(cfg Config, allowNon443ForIntegration bool) (*Transport, error) {
 	}
 	clientCertificate, err := tls.X509KeyPair(cfg.ClientCertificatePEM, cfg.ClientPrivateKeyPEM)
 	if err != nil { return nil, fmt.Errorf("load NATS device client identity: %w", err) }
+	parsedURL, _ := url.Parse(cfg.URL)
+	serverIP := net.ParseIP(parsedURL.Hostname())
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		RootCAs: roots,
 		Certificates: []tls.Certificate{clientCertificate},
-		ServerName: "",
+		ServerName: serverIP.String(),
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return errors.New("NATS server did not present a certificate")
+			}
+			for _, uri := range state.PeerCertificates[0].URIs {
+				if uri.String() == cfg.ExpectedServerURI {
+					return nil
+				}
+			}
+			return fmt.Errorf("NATS server certificate does not contain expected service identity %q", cfg.ExpectedServerURI)
+		},
 	}
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: cfg.HandshakeTimeout, KeepAlive: 30 * time.Second},
@@ -110,12 +124,22 @@ func validateConfig(cfg Config) error {
 func validateConfigWithPort(cfg Config, allowNon443 bool) error {
 	parsed, err := url.Parse(strings.TrimSpace(cfg.URL))
 	if err != nil { return fmt.Errorf("parse NATS endpoint URL: %w", err) }
-	if parsed.Scheme != "wss" || parsed.Hostname() == "" || parsed.User != nil ||
+	serverIP := net.ParseIP(parsed.Hostname())
+	if parsed.Scheme != "wss" || serverIP == nil || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return errors.New("NATS endpoint must be a plain wss:// URL without user info, path, query or fragment")
 	}
 	if port := parsed.Port(); !allowNon443 && port != "" && port != "443" {
 		return errors.New("Euryphos Agent NATS/WSS transport must use TCP port 443")
+	}
+	expectedURI, err := url.Parse(cfg.ExpectedServerURI)
+	if err != nil || expectedURI.Scheme != "spiffe" || expectedURI.Host != "euryphos" ||
+		expectedURI.RawQuery != "" || expectedURI.Fragment != "" {
+		return errors.New("expected NATS service identity must be a spiffe://euryphos URI")
+	}
+	identityParts := strings.Split(strings.Trim(expectedURI.Path, "/"), "/")
+	if len(identityParts) != 3 || identityParts[0] == "" || identityParts[1] == "" || identityParts[2] != "nats" {
+		return errors.New("expected NATS service identity must identify a deployment, node and nats service")
 	}
 	if len(cfg.TrustedRootsPEM) == 0 {
 		return errors.New("NATS trusted-root bundle is required")
@@ -133,8 +157,8 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 	if d == nil || d.dialer == nil || d.config == nil || d.handshakeTimeout <= 0 {
 		return nil, errors.New("NATS TLS dialer is not configured")
 	}
-	if d.config.InsecureSkipVerify || d.config.ServerName != "" {
-		return nil, errors.New("NATS TLS dialer must use normal chain verification without DNS-name matching")
+	if d.config.InsecureSkipVerify || net.ParseIP(d.config.ServerName) == nil {
+		return nil, errors.New("NATS TLS dialer must use normal chain verification with a dedicated IP SAN and no DNS-name matching")
 	}
 	raw, err := d.dialer.Dial(network, address)
 	if err != nil { return nil, err }
