@@ -643,7 +643,7 @@ The tag-triggered release workflow is present but has not been exercised by publ
 - No Windows installer/service integration, signed release, self-update, custom CA or proxy test.
 - No actual macOS provider/runtime support. Cross-build does not certify it.
 - No fleet-scale load or performance evidence.
-- No patch scan or patch install on any platform.
+- Linux patch scan/install is implemented for apt-get, dnf and pacman. Windows/macOS patch execution remains unimplemented and Atomic/image-based Linux variants are not yet qualified.
 
 Always distinguish source existence, unit tests, CI pass, cross-build, named-OS runtime test, end-to-end test, and production release qualification.
 
@@ -657,7 +657,8 @@ Work in this order unless fresh CI evidence reveals another blocker. The current
 - Replace direct HTTP enrollment/heartbeat/inventory/job polling/result reporting with the approved persistent outbound native NATS WSS/TLS connection. The Agent must not poll or accept inbound Server connections.
 - Replace the current username/password enrollment and pending-approval path with the restricted shared-bootstrap enrollment, Server-assigned permanent device UUID and unique revocable device certificate. A valid authorized bootstrap must not require a second manual device approval.
 - Implement the approved Core NATS/JetStream split: transient presence/events on Core NATS; durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results on JetStream; chunked package content through JetStream Object Store.
-- Move the single PendingJob journal out of JSON configuration into the required encrypted local SQLite database. Persist per-instruction execution state, result output, delivery deadline and cancellation reconciliation state crash-safely.
+- **COMPLETE (bounded):** Move the single PendingJob journal out of JSON configuration into encrypted local SQLite. The journal uses AES-256-GCM with logical-key AAD; Unix keys are owner-only files and Windows keys are DPAPI-protected. Legacy PendingJob data is migrated, conflicts/missing keys fail closed, and restart recovery is tested.
+- **REMAINING:** Extend the journal to per-instruction execution/result records, delivery deadlines and cancellation tombstones/reconciliation state; the current SQLite increment only covers PendingJob.
 - Implement delivery TTL validation: reject work expired before Agent receipt/acceptance; do not invalidate an instruction received/accepted before its deadline merely because it is still locally queued when delivery TTL expires; preserve and return its result.
 - Implement fleet-wide force cancellation by instruction ID. Connected Agents stop matching running work where possible; offline Agents may continue until reconnect. On reconnect, reconcile outstanding cancellations before accepting or starting ordinary queued work.
 - Prevent canceled pending work from starting; preserve/report work that completed while disconnected without rerunning it. Implement process-tree management and per-OS cancellation outcomes.
@@ -1108,7 +1109,7 @@ Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, d
 
 - The Agent currently uses direct HTTP(S) request/response for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet maintain the approved outbound NATS WSS/TLS connection.
 - The current cycle posts heartbeat, resumes a single persisted PendingJob if present, otherwise polls the Server's HTTP jobs/next endpoint. There is no reconnect-priority cancellation reconciliation.
-- The in-flight PendingJob journal is stored in the JSON configuration file, not the required encrypted local SQLite database. The handoff already identifies migration of this journal as incomplete.
+- The in-flight PendingJob journal has since been migrated from JSON configuration into encrypted local SQLite. Per-instruction result retention, delivery-deadline and cancellation state remain outstanding.
 - The Agent has no force-cancel message handler, durable cancellation tombstones or process-tree cancellation implementation.
 - The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
 - Current executable actions include inventory refresh and typed service control. Linux patch scan/install now use native apt-get, dnf and pacman commands without shell interpolation; installation requires root. Non-Linux patch execution remains explicitly unsupported. Configuration apply, reboot, shutdown and Agent update remain recognized but return executor-not-implemented. General software install/uninstall is rejected by the Server and classified as unsupported by the Agent.
@@ -1182,3 +1183,24 @@ Implement Agent-configurable intervals in seconds and a configurable random-stag
 - Tests cover package-manager command selection, unsupported manager/action rejection, executor dispatch and error propagation without actually running system updates.
 - Windows and macOS patch execution are not implemented. This is a bounded Linux capability, not cross-platform patch-management completion.
 - CI run: [47201029445](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201029445) (check final conclusion before treating as validated).
+
+
+## Agent implementation increment — Linux patch actions and encrypted PendingJob journal (2026-12-03)
+
+**Validated on main:** [Agent CI run 47201581587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201581587) passed module tidy, release provenance checks, installer syntax, HTTPS transport contract, all Go tests, vet, Linux build, Windows cross-build and macOS cross-build.
+
+### Linux patch executor
+- `patch.scan`: apt-get simulation, DNF check-update or pacman query.
+- `patch.install`: apt-get upgrade, DNF upgrade or pacman full system upgrade; requires root.
+- Direct process invocation only; no shell interpolation or caller-supplied command string. Output is capped at 64 KiB.
+- General application install/uninstall remains unsupported. Windows/macOS patch executors and Atomic/image-based Linux qualification remain open.
+
+### Encrypted local execution journal
+- PendingJob is stored in SQLite with AES-256-GCM authenticated encryption and per-key associated data.
+- Unix encryption key file is created exclusively with owner-only permissions; Windows key material is protected with DPAPI.
+- Legacy JSON PendingJob state migrates to SQLite. Conflicting records, missing keys, malformed keys and unreadable encrypted state fail closed rather than silently discarding execution state.
+- Restart recovery, plaintext absence, wrong-key rejection, ciphertext tampering and journal key-binding tests are included.
+- This increment does not yet implement the full durable instruction/result/TTL/cancellation model.
+
+### Remaining P0 Agent work
+Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary architecture blocker. Delivery TTL, force cancellation, reconnect-priority reconciliation and process-tree termination remain unimplemented. The existing HTTP polling path is transitional.
