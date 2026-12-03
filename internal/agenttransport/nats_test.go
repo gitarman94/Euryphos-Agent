@@ -245,7 +245,7 @@ func TestTLSClientRejectsWrongEKUExpiredAndNotYetValidServerCertificates(t *test
 			dialer := &tlsDialer{
 				dialer: &net.Dialer{Timeout: 3*time.Second},
 				handshakeTimeout: 3*time.Second,
-				config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, Certificates: []tls.Certificate{pki.client}, ServerName: "127.0.0.1"},
+				config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, Certificates: []tls.Certificate{pki.client}, ServerName: ""},
 			}
 			if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
 				t.Fatalf("server certificate with %s validity/purpose was accepted", test.name)
