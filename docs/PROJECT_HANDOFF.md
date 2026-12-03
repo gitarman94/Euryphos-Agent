@@ -1216,4 +1216,4 @@ Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary arch
 
 ## Startup/enrollment staggering follow-up (2026-12-03)
 
-The random startup offset is now applied before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. The previous scheduling CI validated the initial implementation; the follow-up change is awaiting its own CI run.
+The random startup offset is applied once before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. It establishes a stable per-Agent routine-check-in phase; successful check-ins then wait exactly the configured interval. An earlier per-cycle jitter implementation was removed because adding up to 600 seconds to every interval would violate customer-configured cadence. The cadence-preserving correction is awaiting CI.
