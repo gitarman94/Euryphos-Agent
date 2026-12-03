@@ -1137,21 +1137,21 @@ The current source-review gap list is preliminary. Correct approved architecture
 
 ## Focused source audit — Agent scheduling and cadence (2026-12-03)
 
-**Audit status: source-confirmed FIX required; implementation not yet changed or qualified.** Reviewed `cmd/euryphos-agent/main.go` configuration, startup loop, `Client.cycle`, inventory scheduling and execution heartbeat.
+**Implementation status: startup staggering and bounded reconnect backoff implemented; CI qualification pending.** Reviewed and changed `cmd/euryphos-agent/main.go` configuration/startup loop and added `cmd/euryphos-agent/schedule.go` with deterministic unit tests.
 
 ### Current source behavior
 
 - `Config.IntervalSeconds` is the single periodic cycle interval; its default is 30 seconds and values below 5 are silently replaced with 30.
 - `Config.InventoryIntervalSeconds` defaults to 900 seconds; values below 60 are silently replaced with 900.
-- The main loop uses one fixed `time.NewTicker(IntervalSeconds)`. There is no randomized initial startup offset, per-Agent periodic jitter, or randomized reconnect backoff. A shared restart therefore produces synchronized periodic cycles when Agents start together.
+- The main loop now draws an independent cryptographically random initial offset in `[0, random_stagger_seconds]`. The default stagger window is 600 seconds; 900 seconds or greater is recommended for large deployments. The routine cycle interval remains customer-configurable in seconds.
 - Each cycle performs heartbeat and HTTP job polling sequentially; inventory is uploaded when the in-memory elapsed-time check reaches its interval. This is the transitional HTTP polling path, not the approved persistent NATS/WSS connection.
 - Execution heartbeat uses a separate fixed 30-second ticker in `startJobHeartbeat`.
-- There is no explicit configurable random-stagger window, no approved 600-second default in the source configuration, and no bounded randomized retry schedule.
+- Failed cycles now use bounded exponential retry backoff with equal jitter, capped by the configured stagger window (and never below the configured base interval). A zero stagger setting disables the added startup delay and retry jitter.
 - `lastInventoryAt` is in-memory only; a service restart causes inventory to be considered due immediately. Fleet staggering must account for this so restart does not create a synchronized full-inventory burst.
 
 ### Required correction
 
-Implement Agent-configurable intervals in seconds and a configurable random-stagger window defaulting to 600 seconds. Recommend 900 seconds or greater for large deployments. Independently randomize startup/initial connection, routine scheduled work and reconnect/retry attempts; use bounded randomized backoff. Keep liveness, full inventory and policy synchronization as separate schedules. Urgent instructions must use the persistent NATS/WSS/TLS connection rather than wait for a timer. Preserve existing customer configuration compatibility and explicitly validate malformed, zero, negative and excessive values.
+**Implemented in this increment:** configurable `random_stagger_seconds` with 600-second default, independently randomized startup offset, bounded exponential retry with equal jitter, and validation of negative/unrepresentable values. Existing seconds-based cycle and inventory intervals remain compatible. **Still required:** apply independent scheduling to the persistent NATS connection, separate liveness/inventory/policy schedules, inventory restart spreading, and fleet simulation under 100,000-agent startup/outage conditions.
 
 ### Tests required before closure
 
@@ -1161,7 +1161,7 @@ Implement Agent-configurable intervals in seconds and a configurable random-stag
 - Tests proving inventory scheduling remains separate from liveness and is not synchronized after restart.
 - Integration/load qualification on the approved NATS/WSS/TLS transport before claiming the scheduling behavior is production-ready.
 
-**Classification:** FIX (missing randomized startup/check-in/reconnect behavior against approved scheduling requirements), plus COMPLETE/VALIDATE when integrated with the NATS transport. No backlog item is closed by this source review.
+**Classification:** COMPLETE for the bounded legacy-cycle startup/retry correction after CI passes; COMPLETE/VALIDATE remains open for NATS reconnect, independent inventory/policy schedules and fleet-scale simulation.
 
 
 ## Corrected security bypass — HTTPS-only Agent URL enforcement (2026-12-03)
@@ -1204,3 +1204,14 @@ Implement Agent-configurable intervals in seconds and a configurable random-stag
 
 ### Remaining P0 Agent work
 Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary architecture blocker. Delivery TTL, force cancellation, reconnect-priority reconciliation and process-tree termination remain unimplemented. The existing HTTP polling path is transitional.
+
+
+## Agent scheduling correction — startup staggering and bounded retry (2026-12-03)
+
+- Added `random_stagger_seconds`, default **600 seconds**; recommend **900 seconds or greater** for larger deployments.
+- Each Agent draws an independent cryptographic random startup offset from zero through the configured window.
+- Failed cycle attempts use exponential backoff with equal jitter, capped by the configured stagger window and never below the existing configured base interval.
+- Setting the stagger window to zero disables added startup delay and retry jitter. Negative or duration-overflowing values are rejected.
+- Unit tests use injected random sources to verify bounds, exponential caps, error handling and independent draws.
+- The current periodic interval and inventory interval remain separate existing settings. The legacy HTTP cycle still combines heartbeat/job polling; the final NATS transport must separate liveness, inventory and policy schedules.
+- Fleet-scale simulation, NATS reconnect behavior and inventory restart staggering remain open.
