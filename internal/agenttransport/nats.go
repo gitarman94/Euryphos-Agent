@@ -85,7 +85,9 @@ func connect(cfg Config, allowNon443ForIntegration bool) (*Transport, error) {
 	options := []nats.Option{
 		nats.Secure(tlsConfig),
 		nats.SetCustomDialer(dialer),
-		nats.RetryOnFailedConnect(true),
+		// Fail a first connection attempt promptly; the Agent scheduler owns
+		// bounded initial retries. Once connected, nats.go reconnects forever
+		// using the supplied randomized delay policy.
 		nats.MaxReconnects(-1),
 		nats.CustomReconnectDelay(func(attempt int) time.Duration {
 			delay := reconnectDelay(attempt)
