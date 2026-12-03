@@ -44,9 +44,12 @@ func openAgentStateJournal(configPath string) (*agentstate.Journal, error) {
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("agent state directory must not be accessible by group or other users")
 	}
-	if err := ensureAgentStateDatabaseFile(databasePath); err != nil { return nil, err }
 	key, err := loadOrCreateAgentStateKey(keyPath, databasePath)
 	if err != nil { return nil, err }
+	if err := ensureAgentStateDatabaseFile(databasePath); err != nil {
+		for i := range key { key[i] = 0 }
+		return nil, err
+	}
 	journal, err := agentstate.Open(databasePath, key)
 	for i := range key { key[i] = 0 }
 	if err != nil { return nil, err }
