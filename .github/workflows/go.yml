@@ -19,10 +19,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Install pinned NATS server for WSS integration tests
-        run: |
-          go install github.com/nats-io/nats-server/v2@v2.15.3
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
       - name: Verify signed release provenance contract
