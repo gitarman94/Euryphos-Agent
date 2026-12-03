@@ -16,12 +16,12 @@ import (
 // with a mandatory VerifyConnection callback that performs full PKIX path,
 // validity, ServerAuth EKU and exact SPIFFE URI verification. No connection
 // can proceed when that callback cannot establish every check.
-func newBrokerTLSConfig(trustedRootsPEM, expectedBrokerURI, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
+func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURI string, clientCertificatePEM, clientPrivateKeyPEM []byte) (*tls.Config, error) {
 	roots, err := parseBrokerTrustRoots(trustedRootsPEM)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBrokerSPIFFEURI(string(expectedBrokerURI)); err != nil {
+	if err := validateBrokerSPIFFEURI(expectedBrokerURI); err != nil {
 		return nil, err
 	}
 	if len(clientCertificatePEM) == 0 || len(clientPrivateKeyPEM) == 0 {
@@ -37,7 +37,7 @@ func newBrokerTLSConfig(trustedRootsPEM, expectedBrokerURI, clientCertificatePEM
 		Certificates: []tls.Certificate{clientCertificate},
 		InsecureSkipVerify: true, // Verification is mandatory in VerifyConnection below.
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyBrokerServerCertificate(state.PeerCertificates, roots, string(expectedBrokerURI), time.Now().UTC())
+			return verifyBrokerServerCertificate(state.PeerCertificates, roots, expectedBrokerURI, time.Now().UTC())
 		},
 	}, nil
 }
