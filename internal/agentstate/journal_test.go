@@ -1,0 +1,97 @@
+package agentstate
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestJournalPersistsEncryptedJSONAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-state.db")
+	key := bytes.Repeat([]byte{0x5a}, keyBytes)
+	first, err := Open(path, key)
+	if err != nil { t.Fatal(err) }
+	value := map[string]any{
+		"id": "sensitive-job-id",
+		"claim_id": "sensitive-claim-id",
+		"result": map[string]any{"private_output": "do-not-store-in-plaintext"},
+	}
+	if err := first.PutJSON("pending_job", value); err != nil { t.Fatal(err) }
+	if err := first.Close(); err != nil { t.Fatal(err) }
+
+	raw, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	for _, secret := range []string{"sensitive-job-id", "sensitive-claim-id", "do-not-store-in-plaintext"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("SQLite database contains plaintext secret %q", secret)
+		}
+	}
+
+	second, err := Open(path, key)
+	if err != nil { t.Fatal(err) }
+	defer second.Close()
+	var restored map[string]any
+	found, err := second.GetJSON("pending_job", &restored)
+	if err != nil { t.Fatal(err) }
+	if !found { t.Fatal("persisted pending job was not found after restart") }
+	if restored["id"] != value["id"] || restored["claim_id"] != value["claim_id"] {
+		t.Fatalf("restored state = %#v, want %#v", restored, value)
+	}
+}
+
+func TestJournalRejectsWrongKeyAndTampering(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-state.db")
+	key := bytes.Repeat([]byte{0x11}, keyBytes)
+	journal, err := Open(path, key)
+	if err != nil { t.Fatal(err) }
+	if err := journal.PutJSON("pending_job", map[string]string{"id":"job-1"}); err != nil { t.Fatal(err) }
+
+	var wrong map[string]string
+	wrongKey, err := Open(path, bytes.Repeat([]byte{0x22}, keyBytes))
+	if err != nil { t.Fatal(err) }
+	if _, err := wrongKey.GetJSON("pending_job", &wrong); err == nil || !strings.Contains(err.Error(), "authenticate") {
+		t.Fatalf("wrong encryption key was not rejected: %v", err)
+	}
+	_ = wrongKey.Close()
+
+	if _, err := journal.db.Exec("UPDATE encrypted_state SET ciphertext=? WHERE state_key=?", []byte("tampered"), "pending_job"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.GetJSON("pending_job", &wrong); err == nil || !strings.Contains(err.Error(), "authenticate") {
+		t.Fatalf("modified ciphertext was not rejected: %v", err)
+	}
+	_ = journal.Close()
+}
+
+func TestJournalBindsCiphertextToLogicalStateKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-state.db")
+	journal, err := Open(path, bytes.Repeat([]byte{0x33}, keyBytes))
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+	if err := journal.PutJSON("pending_job", map[string]string{"id":"job-1"}); err != nil { t.Fatal(err) }
+	if _, err := journal.db.Exec("UPDATE encrypted_state SET state_key=? WHERE state_key=?", "other_state", "pending_job"); err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]string
+	if _, err := journal.GetJSON("other_state", &value); err == nil || !strings.Contains(err.Error(), "authenticate") {
+		t.Fatalf("ciphertext was not bound to its logical state key: %v", err)
+	}
+}
+
+func TestJournalValidatesKeysAndEncryptionKeyLength(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-state.db")
+	if _, err := Open(path, []byte("short")); err == nil {
+		t.Fatal("short encryption key was accepted")
+	}
+	journal, err := Open(path, bytes.Repeat([]byte{0x44}, keyBytes))
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+	if err := journal.PutJSON("../pending", map[string]string{"id":"job-1"}); err == nil {
+		t.Fatal("path-like state key was accepted")
+	}
+	if err := journal.Delete("missing"); err != nil {
+		t.Fatalf("deleting a missing key should be idempotent: %v", err)
+	}
+}
