@@ -48,7 +48,7 @@ func TestVerifyBrokerServerCertificateUsesSPIFFEWithoutDNSName(t *testing.T) {
 	now := time.Now().UTC()
 	uri := "spiffe://euryphos/deployment-01/node-01/nats"
 	leaf, roots := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
-	if err := verifyBrokerServerCertificate([]*x509.Certificate{leaf}, roots, uri, now); err != nil {
+	if err := verifyBrokerServerCertificate([]*x509.Certificate{leaf}, roots, []string{uri}, now); err != nil {
 		t.Fatalf("valid URI-identified broker certificate rejected: %v", err)
 	}
 }
@@ -61,11 +61,11 @@ func TestVerifyBrokerServerCertificateRejectsInvalidIdentityAndTrust(t *testing.
 	otherLeaf, otherRoots := brokerCertificateFixture(t, otherURI, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
 	expiredLeaf, _ := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-2*time.Hour), now.Add(-time.Hour))
 	wrongEKULeaf, _ := brokerCertificateFixture(t, uri, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, now.Add(-time.Minute), now.Add(time.Hour))
-	cases := []struct{name string; cert *x509.Certificate; pool *x509.CertPool; identity string}{
-		{"wrong SPIFFE URI", otherLeaf, otherRoots, uri},
-		{"untrusted issuer", leaf, otherRoots, uri},
-		{"expired certificate", expiredLeaf, roots, uri},
-		{"wrong EKU", wrongEKULeaf, roots, uri},
+	cases := []struct{name string; cert *x509.Certificate; pool *x509.CertPool; identity []string}{
+		{"wrong SPIFFE URI", otherLeaf, otherRoots, []string{uri}},
+		{"untrusted issuer", leaf, otherRoots, []string{uri}},
+		{"expired certificate", expiredLeaf, roots, []string{uri}},
+		{"wrong EKU", wrongEKULeaf, roots, []string{uri}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,5 +106,30 @@ func TestValidateBrokerSNIServerName(t *testing.T) {
 	}
 	if err := validateBrokerSNIName(strings.Repeat("a", 64) + ".example.test"); err == nil {
 		t.Fatal("SNI hostname with an overlong DNS label was accepted")
+	}
+}
+
+func TestVerifyBrokerServerCertificateAllowsOnlyProvisionedClusterNodes(t *testing.T) {
+	now := time.Now().UTC()
+	nodeOne := "spiffe://euryphos/deployment-01/node-01/nats"
+	nodeTwo := "spiffe://euryphos/deployment-01/node-02/nats"
+	leaf, roots := brokerCertificateFixture(t, nodeTwo, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, now.Add(-time.Minute), now.Add(time.Hour))
+	if err := verifyBrokerServerCertificate([]*x509.Certificate{leaf}, roots, []string{nodeOne, nodeTwo}, now); err != nil {
+		t.Fatalf("provisioned cluster node identity rejected: %v", err)
+	}
+	if err := verifyBrokerServerCertificate([]*x509.Certificate{leaf}, roots, []string{nodeOne}, now); err == nil {
+		t.Fatal("unprovisioned cluster node identity was accepted")
+	}
+}
+
+func TestValidateBrokerSPIFFEURIAllowlist(t *testing.T) {
+	valid := "spiffe://euryphos/deployment-01/node-01/nats"
+	for _, values := range [][]string{nil, {}, {valid, valid}, {valid, "https://euryphos/deployment-01/node-02/nats"}} {
+		if err := validateBrokerSPIFFEURIs(values); err == nil {
+			t.Errorf("invalid broker SPIFFE allowlist %q was accepted", values)
+		}
+	}
+	if err := validateBrokerSPIFFEURIs([]string{valid, "spiffe://euryphos/deployment-01/node-02/nats"}); err != nil {
+		t.Fatalf("valid explicit broker SPIFFE allowlist rejected: %v", err)
 	}
 }
