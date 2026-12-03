@@ -638,32 +638,51 @@ Always distinguish source existence, unit tests, CI pass, cross-build, named-OS 
 
 ## 14. Prioritized remaining work
 
-Work in this order unless fresh CI evidence reveals another blocker. Do not expand inventory/UI endlessly while job delivery and protocol reliability are weak.
+Work in this order unless fresh CI evidence reveals another blocker. The current job/HTTP implementation is transitional. Rework it against the approved NATS/JetStream and instruction model before adding more executors.
 
-### P0 — CI verification completed
+### P0 — Rework existing Agent code against current requirements (highest priority)
+
+- Audit every Agent source file, platform provider, installer, service definition, test and release workflow against the current Server Owner Decision Register and Agent handoff.
+- Replace direct HTTP enrollment/heartbeat/inventory/job polling/result reporting with the approved persistent outbound native NATS/TLS connection. The Agent must not poll or accept inbound Server connections.
+- Replace the current username/password enrollment and pending-approval path with the restricted shared-bootstrap enrollment, Server-assigned permanent device UUID and unique revocable device certificate. A valid authorized bootstrap must not require a second manual device approval.
+- Implement the approved Core NATS/JetStream split: transient presence/events on Core NATS; durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results on JetStream; chunked package content through JetStream Object Store.
+- Move the single PendingJob journal out of JSON configuration into the required encrypted local SQLite database. Persist per-instruction execution state, result output, delivery deadline and cancellation reconciliation state crash-safely.
+- Implement delivery TTL validation: reject work expired before Agent receipt/acceptance; do not interrupt an instruction already accepted and running merely because its delivery TTL expires; preserve and return its result.
+- Implement fleet-wide force cancellation by instruction ID. Connected Agents stop matching running work where possible; offline Agents may continue until reconnect. On reconnect, reconcile outstanding cancellations before accepting or starting ordinary queued work.
+- Prevent canceled pending work from starting; preserve/report work that completed while disconnected without rerunning it. Implement process-tree management and per-OS cancellation outcomes.
+- Keep the execution timeout separate from delivery TTL. Add explicit timeout semantics only where approved.
+- Preserve and adapt inventory, device identity, certificate validation and platform-specific providers where they meet requirements. Do not add general software installation/distribution; Euryphos is not a general software distribution platform.
+
+**Exit criteria:** Agent transport and local state model match the approved architecture; TTL/cancel behavior is covered by unit and integration tests; no legacy HTTP polling or manual-approval behavior remains in the normal runtime path; Linux and Windows runtime qualification is planned against the updated Server.
+
+### P0.1 — CI verification completed
 
 The current server main head has passing CI for tests, vet, build, and installer syntax; see the server project handoff for exact run evidence. Agent source/installer revision `60b7364705e8a68fe376a11536d0a023c6f5f334` passed [run 45667491352](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667491352), including Go tests, vet, Linux build, Windows/macOS cross-builds, and Linux installer Bash syntax. The README-only head's CI run is still pending. This closes CI-only verification for the installer source; it does not certify an endpoint install or live server/agent deployment.
 
-### P1 — Prove real agent/server vertical slice on Linux and Windows
+### P1 — Prove the approved Agent/Server vertical slice on Linux and Windows
 
-In disposable Linux and Windows VMs, prove:
-1. enroll using an authorized named account (`admin` or `enroller`) and approve the endpoint;
-2. heartbeat and upload all five inventory categories; verify normalized records and timestamps in the server;
-3. queue a harmless typed action, receive it, execute it and report the actual result;
-4. exercise same-claim heartbeat, heartbeat loss, lost result response and result retry;
-5. restart agent during each persisted journal phase and restart server while a target is running;
-6. trigger an overdue alert; acknowledge it; verify recovery on a resumed heartbeat; mark an outcome indeterminate and verify the journal remains; verify late result gets HTTP 409;
-7. manually retry only after independently proving the old operation has stopped, and verify a new claim ID/attempt;
-8. revoke the endpoint and prove the old credential fails; test duplicate merge and token continuity.
+After P0, in disposable Linux and Windows VMs, prove:
+1. install with provisioned broker trust, XML configuration and restricted shared bootstrap credential; enroll without a second manual approval;
+2. obtain a permanent Server-assigned device UUID and unique X.509 identity, then establish the outbound NATS/TLS connection with device-scoped authorization;
+3. synchronize heartbeat/presence and upload inventory; verify normalized records and timestamps in the Server;
+4. deliver a durable Question, Action and Task to the intended target, receive acknowledgements and return structured results;
+5. verify delivery TTL expiration before Agent receipt rejects the instruction and expired pending work is not delivered later;
+6. verify an instruction already running at delivery-TTL expiry completes and returns its output;
+7. force-cancel an active instruction on connected Agents and verify process/child-process termination outcomes;
+8. disconnect an Agent during execution, issue force cancel, reconnect it, and verify cancellation reconciliation occurs before ordinary queued work; report already-completed work without rerunning it;
+9. restart Agent and Server during each durable execution/cancellation state and verify no unsafe duplicate execution;
+10. revoke the endpoint identity and prove the old certificate/identity is rejected; test duplicate-device handling and identity continuity.
 
 Add shared protocol/schema validation. Use controlled disposable services and safe targets. Record OS edition/version, commits, logs and audit evidence; cross-builds do not replace runtime tests.
 
-### P2 — Finish job reliability/security
+### P2 — Finish instruction reliability/security
 
-- Delivery attempts, claim IDs, expiry, lease renewal/progress and persistent receipt state.
-- At-least-once delivery with explicit idempotency keys and duplicate suppression.
-- bounded retry/backoff/jitter and per-action retry policy;
-- timeout, cancel, expire, stale job and manual-review/dead-letter behavior;
+- Per-target delivery attempts, unique instruction/execution IDs, explicit acceptance/start/completion acknowledgements and durable Agent journal state.
+- At-least-once JetStream delivery with deduplication, idempotency and no unsafe duplicate execution.
+- bounded retry/backoff/jitter, durable cancellation tombstones and cancellation acknowledgment/reconciliation;
+- delivery TTL, separate result TTL and separate per-action execution-time limits;
+- process-tree cancellation behavior and failure reporting on each supported OS;
+- stale execution/manual-review behavior for genuinely indeterminate outcomes;
 - recovery for endpoint and server restart/network partition;
 - no duplicate unsafe action execution;
 - structured error contract and protocol version negotiation.
@@ -683,7 +702,7 @@ Implement only read-only update discovery and persist truthful per-device result
 
 Record provider, observed time, package/update identity, applicable/current state, version, severity/source where available, reboot requirement, and collection errors. Test offline, unsupported, permission-denied, stale metadata and provider failure.
 
-### P4 — Patch and software deployment
+### P4 — OS patch management
 
 Only after discovery and job lifecycle are reliable:
 - selected-update install;
