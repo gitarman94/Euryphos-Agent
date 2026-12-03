@@ -28,7 +28,7 @@ flowchart LR
 
 **Current implementation:** the Agent still uses legacy HTTPS enrollment, heartbeat, inventory upload and job polling. Persistent NATS transport, broker trust distribution, per-device subject permissions and reconnect delivery are not implemented yet.
 
-**Target identity and synchronization:** installation supplies the public broker trust chain, XML Agent configuration and a reusable shared bootstrap credential (recommended to be unique to that Euryphos Server deployment). The same enrollment path supports Configuration Manager deployment, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. The credential is extractable from the package and authorizes only creation of a new Server-assigned Euryphos device UUID and issuance of that endpoint's individual certificate. Subsequent NATS/TLS uses the unique certificate with per-device permissions. Newly assigned policies and Server requests are pushed immediately. Logical check-in reconciles requests, policy revisions, renewal status, device facts and queued results.
+**Target identity and synchronization:** installation supplies the public NATS broker trust chain, XML Agent configuration and a reusable shared bootstrap credential. Its exact scope (recommended: one credential per Euryphos Server deployment) remains an owner decision. The same package supports Configuration Manager distribution, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. Treat the credential as extractable: it can create a new Server-assigned device UUID only and is not a normal Agent credential. The Agent creates its private key locally, submits a CSR for that UUID and receives an individual Server-issued certificate. Normal NATS/TLS then uses that certificate with per-device permissions: the Agent can report its own data and receive work assigned to itself, but cannot query fleet data, access or command other endpoints, communicate Agent-to-Agent or act as a network relay/proxy. Newly assigned policies and Server requests are pushed immediately; logical check-in reconciles requests, policy revisions, renewal status, device facts and queued results.
 
 ## Current capabilities
 
@@ -76,7 +76,7 @@ apt-get update && apt-get install -y ca-certificates curl
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install
 ~~~
 
-The current installer still prompts for the legacy HTTPS API URL and enrollment account; current code creates a pending device requiring approval. Both the HTTP polling transport and the manual approval gate conflict with the approved target and will be replaced by authenticated NATS bootstrap.
+The current installer still prompts for the legacy HTTPS API URL and enrollment account; current code creates a pending device requiring approval. This is transitional behavior, not the target. Replace it with the restricted package-shared NATS bootstrap flow and remove the manual approval gate.
 
 Legacy HTTPS trust options configure only the existing API path. The future NATS connection must use a dedicated broker trust root, validate chain/validity/server-auth purpose, and avoid DNS hostname matching without disabling certificate validation.
 
