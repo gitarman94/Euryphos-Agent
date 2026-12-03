@@ -74,15 +74,23 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/$asset" > "$ARTIFACT_DIR/$tool-license-report.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
+
+go mod download all
+sort -u "$ARTIFACT_DIR/tool-modules.txt" -o "$ARTIFACT_DIR/tool-modules.txt"
+while IFS= read -r module_version; do
+  [[ -n "$module_version" ]] || continue
+  go mod download "$module_version"
+done < "$ARTIFACT_DIR/tool-modules.txt"
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-agent.spdx.json" > "$ARTIFACT_DIR/project-license-report.txt"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" > "$ARTIFACT_DIR/govulncheck-license-report.txt"
+MODULE_CACHE="$(go env GOMODCACHE)"
+syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" > "$ARTIFACT_DIR/module-license-report.txt"
 
 govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
 
