@@ -164,14 +164,14 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 	if network != "tcp" {
 		return nil, fmt.Errorf("NATS WSS dialer only supports TCP, got %q", network)
 	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil { return nil, fmt.Errorf("parse NATS broker dial address: %w", err) }
-	serverIP := net.ParseIP(host)
-	if serverIP == nil {
-		return nil, fmt.Errorf("NATS broker dial address %q did not resolve to an IP address", address)
-	}
 	raw, err := d.dialer.Dial(network, address)
 	if err != nil { return nil, err }
+	remote, ok := raw.RemoteAddr().(*net.TCPAddr)
+	if !ok || remote.IP == nil {
+		_ = raw.Close()
+		return nil, errors.New("NATS broker connection did not resolve to a TCP IP address")
+	}
+	serverIP := remote.IP
 	deadline := time.Now().Add(d.handshakeTimeout)
 	if err := raw.SetDeadline(deadline); err != nil {
 		_ = raw.Close()
