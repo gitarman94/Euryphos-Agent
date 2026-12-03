@@ -45,13 +45,30 @@ func TestRetryBackoffIsBoundedAndExponential(t *testing.T) {
 }
 
 func TestRandomizedRetryDelayStaysWithinEqualJitterBounds(t *testing.T) {
-	delay, err := randomScheduleDelayWithSource(15*time.Second, func(limit *big.Int) (*big.Int, error) {
+	delay, err := randomizedRetryDelayWithSource(30*time.Second, 600*time.Second, 1, func(limit *big.Int) (*big.Int, error) {
+		if limit.Int64() != int64(30*time.Second)+1 { t.Fatalf("jitter range=%s", limit) }
 		return new(big.Int).Sub(limit, big.NewInt(1)), nil
 	})
 	if err != nil { t.Fatal(err) }
-	if delay != 15*time.Second { t.Fatalf("delay=%s", delay) }
+	if delay != 60*time.Second { t.Fatalf("delay=%s, want upper equal-jitter bound", delay) }
 	minimum := retryBackoffLimit(30*time.Second, 600*time.Second, 1) / 2
 	if delay < minimum { t.Fatalf("delay=%s is below equal-jitter minimum %s", delay, minimum) }
+}
+
+func TestIndependentScheduleDrawsCanProduceDifferentOffsets(t *testing.T) {
+	values := []int64{10, 20}
+	index := 0
+	draw := func(limit *big.Int) (*big.Int, error) {
+		value := values[index]
+		index++
+		if big.NewInt(value).Cmp(limit) >= 0 { t.Fatalf("test value %d exceeds limit %s", value, limit) }
+		return big.NewInt(value), nil
+	}
+	first, err := randomScheduleDelayWithSource(time.Minute, draw)
+	if err != nil { t.Fatal(err) }
+	second, err := randomScheduleDelayWithSource(time.Minute, draw)
+	if err != nil { t.Fatal(err) }
+	if first == second { t.Fatalf("independent random draws produced identical offsets: %s", first) }
 }
 
 func TestZeroStaggerDisablesAddedStartupAndRetryDelay(t *testing.T) {
