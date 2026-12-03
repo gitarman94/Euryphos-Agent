@@ -91,6 +91,9 @@ func parseBrokerTrustRoots(bundle []byte) (*x509.CertPool, error) {
 		if len(remaining) == 0 {
 			break
 		}
+		if !strings.HasPrefix(string(remaining), "-----BEGIN CERTIFICATE-----") {
+			return nil, errors.New("broker trust bundle contains data outside certificate PEM blocks")
+		}
 		block, rest := pem.Decode(remaining)
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
 			return nil, errors.New("broker trust bundle contains malformed or unsupported PEM")
@@ -126,7 +129,7 @@ func validateBrokerSPIFFEURI(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "spiffe" || parsed.Host != "euryphos" ||
 		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
-		parsed.Opaque != "" || parsed.Path == "" || parsed.Path == "/" ||
+		strings.ContainsAny(raw, "?#") || parsed.Opaque != "" || parsed.Path == "" || parsed.Path == "/" ||
 		len(parsed.Path) > 512 || parsed.RawPath != "" {
 		return errors.New("expected broker identity must be an exact spiffe://euryphos/<deployment>/<node>/nats URI")
 	}
