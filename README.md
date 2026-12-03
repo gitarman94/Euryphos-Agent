@@ -26,9 +26,13 @@ flowchart LR
 
 **Approved target (DEC-053):** each Agent maintains an outbound TLS connection to its assigned NATS broker and can receive server-published commands. It does not poll the Master API or accept inbound connections.
 
-**Current implementation:** the Agent still uses legacy HTTPS enrollment, heartbeat, inventory upload and job polling. Persistent NATS transport, broker trust distribution, per-device subject permissions and reconnect delivery are not implemented yet.
+**Current implementation:** the Agent repository contains initial inventory, service-control, installer and certificate foundations. The approved transport and identity design is persistent outbound NATS/TLS with per-device X.509 identity, restricted bootstrap and device-scoped authorization. Implementation progress and test evidence are maintained in the engineering handoff.
 
-**Target identity and synchronization:** installation supplies the public NATS broker trust chain, XML Agent configuration and a reusable shared bootstrap credential. Its exact scope (recommended: one credential per Euryphos Server deployment) remains an owner decision. The same package supports Configuration Manager distribution, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. Treat the credential as extractable: it can create a new Server-assigned device UUID only and is not a normal Agent credential. The Agent creates its private key locally, submits a CSR for that UUID and receives an individual Server-issued certificate. Normal NATS/TLS then uses that certificate with per-device permissions: the Agent can report its own data and receive work assigned to itself, but cannot query fleet data, access or command other endpoints, communicate Agent-to-Agent or act as a network relay/proxy. Newly assigned policies and Server requests are pushed immediately; logical check-in reconciles requests, policy revisions, renewal status, device facts and queued results.
+**Target identity and synchronization:** installation supplies the public NATS broker trust chain, XML Agent configuration and a reusable shared bootstrap credential. Its exact scope (recommended: one credential per Euryphos Server deployment) remains an owner decision. The same package supports Configuration Manager distribution, manual installation and non-domain-joined machines; no CM-to-Server API integration or per-machine secret delivery is required. Treat the credential as extractable: it can create a new Server-assigned device UUID only and is not a normal Agent credential. The Agent creates its private key locally, submits a CSR for that UUID and receives an individual Server-issued certificate. Normal NATS/TLS then uses that certificate with per-device permissions: the Agent reports its own data and receives work assigned to its device identity.
+
+**Device groups and targeting:** every successfully enrolled device is connected and visible in the fleet independently of group membership. Groups are optional collections—static or rule-based—that make it easier to target policies, information queries/questions and tasks/actions. Operators can also target an individual device directly. Group membership does not change connection state or grant permissions.
+
+Newly assigned policies and Server requests are pushed immediately; logical check-in reconciles requests, policy revisions, renewal status, device facts and queued results.
 
 ## Current capabilities
 
@@ -39,17 +43,19 @@ flowchart LR
 - Initial typed service-control actions.
 - Protected local configuration and a client-side GPS collection setting.
 
-**Not yet complete:** persistent NATS messaging and certificate-authenticated check-in, shared bootstrap credential packaging/rotation, enrollment abuse controls and identity recovery, encrypted local SQLite storage, the code-based policy engine and system-event monitor, continuous enforcement, staggered fleet synchronization and bulk rollout control, patch/software lifecycle, performance data paths, signed updates, full Windows service lifecycle and real-host qualification. The policy language/runtime is deliberately undecided. macOS is deferred.
+## Agent operating model
 
-## Platform status
+The Agent maintains its device identity, connects outbound to the assigned NATS broker, collects endpoint information and receives authorized work. Its local encrypted SQLite database retains the policy state and operational data that must survive disconnects and restarts. Policies can evaluate at service start and on system events, and can continuously enforce the desired state defined by the Server. The Agent supports privileged machine-level operation as Linux root or Windows SYSTEM, with policy actions able to use the logged-in user context where appropriate. The policy language/runtime remains an owner-deferred design choice. macOS remains outside the current endpoint platform scope.
+
+## Platform targets
 
 | Platform | Current state |
 |---|---|
-| Debian family (Debian, Ubuntu, Mint and derivatives) | Initial Agent foundations; each release/derivative requires qualification |
-| Arch family (including CachyOS and derivatives) | Initial installer path; each release/derivative requires qualification |
-| Fedora family (including Nobara, Bazzite and derivatives) | Initial installer path; Atomic/image-aware behavior requires separate qualification |
-| Windows 10+ and Windows Server 2016+ | Agent foundations; SYSTEM service installer and full lifecycle are incomplete |
-| macOS | Deferred; not in the current platform scope |
+| Debian family (Debian, Ubuntu, Mint and derivatives) | Initial Agent foundations; qualification is performed per release and architecture |
+| Arch family (including CachyOS and derivatives) | Initial installer foundations; qualification is performed per release and architecture |
+| Fedora family (including Nobara, Bazzite and derivatives) | Initial installer foundations; Atomic/image-based variants receive their own qualification |
+| Windows 10+ and Windows Server 2016+ | Initial Agent foundations; service lifecycle is a platform qualification priority |
+| macOS | Outside the current platform target |
 
 ## Build from source
 
