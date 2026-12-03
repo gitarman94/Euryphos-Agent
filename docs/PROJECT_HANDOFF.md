@@ -1076,7 +1076,7 @@ The following behavior is approved for the Agent and supersedes the earlier open
 
 - Delivery TTL applies only before the Agent has received/accepted an instruction for execution.
 - If the delivery deadline expires before Agent receipt/acceptance, the Agent must reject the stale instruction even if a broker or local queue presents it.
-- Once the Agent has accepted and started an instruction, delivery TTL expiry does not interrupt it. The Agent may finish and must durably preserve and return its output/result to the Server.
+- Once the Agent has received/accepted an instruction before the deadline, delivery TTL expiry does not invalidate it, even if it has not started and remains locally queued. The Agent may execute/finish it and must durably preserve and return its output/result to the Server.
 - Result retention is governed by its separate result TTL.
 - Delivery TTL is not an execution timeout. Any separate execution-time limit must be explicitly defined and must not be silently conflated with delivery TTL.
 
