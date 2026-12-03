@@ -272,6 +272,14 @@ func main() {
 		fatal("random_stagger_seconds must be between 0 and the maximum representable duration in seconds")
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
+	staggerWindow := time.Duration(cfg.RandomStaggerSeconds) * time.Second
+	initialDelay, err := randomScheduleDelay(staggerWindow)
+	if err != nil {
+		fatal("Could not generate randomized Agent startup/enrollment delay: " + err.Error())
+	}
+	if initialDelay > 0 {
+		time.Sleep(initialDelay)
+	}
 	httpClient, err := newHTTPClientWithCAFile(cfg.ServerCAFile)
 	if err != nil {
 		fatal("Invalid server CA trust configuration: " + err.Error())
@@ -308,14 +316,6 @@ func main() {
 	}
 	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
-	}
-	staggerWindow := time.Duration(c.cfg.RandomStaggerSeconds) * time.Second
-	initialDelay, err := randomScheduleDelay(staggerWindow)
-	if err != nil {
-		fatal("Could not generate randomized Agent startup delay: " + err.Error())
-	}
-	if initialDelay > 0 {
-		time.Sleep(initialDelay)
 	}
 	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
 	var consecutiveFailures uint32
