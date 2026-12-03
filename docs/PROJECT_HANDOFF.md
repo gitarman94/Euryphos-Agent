@@ -305,7 +305,7 @@ The current lifecycle is:
 4. Otherwise, upload scheduled full inventory when the configured inventory interval elapsed.
 5. Execute the received typed job and report its result.
 
-The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). One-shot enrollment and routine cycles now use independent random staggering; failed runtime cycles use bounded exponential retry with equal jitter. Enrollment remains a one-shot installer operation and fails fast if the server is unreachable; it does not retain a password for unattended retries. Custom CA/proxy configuration, persistent NATS push, protocol version negotiation, device certificate identity and request replay protection remain incomplete. The pending-job journal is stored in encrypted SQLite; the JSON config contains operating settings only.
+The current network client uses ordinary outbound HTTP requests and validates normal HTTPS certificates by default (it does not disable verification). One-shot enrollment and Agent startup use an independent random offset that establishes the phase for subsequent routine cycles without changing their configured interval; failed runtime cycles use bounded exponential retry with equal jitter. Enrollment remains a one-shot installer operation and fails fast if the server is unreachable; it does not retain a password for unattended retries. Custom CA/proxy configuration, persistent NATS push, protocol version negotiation, device certificate identity and request replay protection remain incomplete. The pending-job journal is stored in encrypted SQLite; the JSON config contains operating settings only.
 
 ## 5. Current implemented inventory
 
@@ -1108,7 +1108,7 @@ The following behavior is approved for the Agent and supersedes the earlier open
 Reviewed source files include cmd/euryphos-agent/main.go, device_transport.go, device_identity.go and the repository README.
 
 - The Agent currently uses direct HTTP(S) request/response for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet maintain the approved outbound NATS WSS/TLS connection.
-- The current cycle posts heartbeat, resumes a single persisted PendingJob if present, otherwise polls the Server's HTTP jobs/next endpoint. There is no reconnect-priority cancellation reconciliation.
+- The current cycle posts heartbeat, reconciles claim-retirement tombstones, resumes a single persisted PendingJob if present, otherwise polls the Server's HTTP jobs/next endpoint. Force-cancel reconciliation is not implemented.
 - The in-flight PendingJob journal has since been migrated from JSON configuration into encrypted local SQLite. Per-instruction result retention, delivery-deadline and cancellation state remain outstanding.
 - The Agent has durable claim-retirement tombstones, but no Force-cancel message handler, Force-cancel tombstones or process-tree cancellation implementation.
 - The current execution context uses a configured job timeout. This timeout is separate from delivery TTL and must remain conceptually separate in the redesign.
@@ -1137,7 +1137,7 @@ The current source-review gap list is preliminary. Correct approved architecture
 
 ## Focused source audit — Agent scheduling and cadence (2026-12-03)
 
-**Implementation status: startup staggering and bounded reconnect backoff implemented and CI-validated in run [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587).** Reviewed and changed `cmd/euryphos-agent/main.go` configuration/startup loop and added `cmd/euryphos-agent/schedule.go` with deterministic unit tests.
+**Implementation status: startup staggering and bounded reconnect backoff implemented and CI-validated in run [47202873093](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202873093).** Reviewed and changed `cmd/euryphos-agent/main.go` configuration/startup loop and added `cmd/euryphos-agent/schedule.go` with deterministic unit tests.
 
 ### Current source behavior
 
@@ -1151,11 +1151,11 @@ The current source-review gap list is preliminary. Correct approved architecture
 
 ### Required correction
 
-**Implemented in this increment:** configurable `random_stagger_seconds` with 600-second default, independent uniform offsets before enrollment/startup/every routine cycle, bounded exponential retry with equal jitter, and validation of negative/unrepresentable values. Existing seconds-based cycle and inventory intervals remain compatible. **Still required:** apply equivalent scheduling to persistent NATS reconnect, separate liveness/inventory/policy schedules, separate the fixed job-execution heartbeat, and fleet simulation under 100,000-agent startup/outage conditions.
+**Implemented in this increment:** configurable `random_stagger_seconds` with 600-second default, one independent uniform offset before enrollment/startup establishing the per-Agent routine phase, bounded exponential retry with equal jitter, and validation of negative/unrepresentable values. Existing seconds-based cycle and inventory intervals remain compatible. **Still required:** apply equivalent scheduling to persistent NATS reconnect, separate liveness/inventory/policy schedules, separate the fixed job-execution heartbeat, and fleet simulation under 100,000-agent startup/outage conditions.
 
 ### Validation completed and remaining
 
-- Unit tests cover the 600-second default constant, inclusive startup delay bounds, independent draws, bounded exponential retry caps, equal-jitter range and zero-stagger behavior. These tests passed in Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587).
+- Unit tests cover the 600-second default constant, inclusive startup delay bounds, independent draws, bounded exponential retry caps, equal-jitter range and zero-stagger behavior. These tests passed in Agent CI [47202873093](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202873093).
 - Remaining: fleet simulation for simultaneous enrollment/startup, service restart, network/broker outage and repeated reconnect failures; verify inventory is not synchronized after restart; integrate the schedule with NATS reconnect and separate liveness/inventory/policy schedules.
 
 **Classification:** COMPLETE for the bounded startup/retry correction. COMPLETE/VALIDATE remains open for fleet simulation, NATS reconnect, independent inventory/policy schedules and inventory restart staggering.
@@ -1216,4 +1216,4 @@ Persistent NATS WSS/TLS messaging and JetStream delivery remain the primary arch
 
 ## Startup/enrollment staggering follow-up (2026-12-03)
 
-The random startup offset is applied once before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. It establishes a stable per-Agent routine-check-in phase; successful check-ins then wait exactly the configured interval. An earlier per-cycle jitter implementation was removed because adding up to 600 seconds to every interval would violate customer-configured cadence. The cadence-preserving correction is awaiting CI.
+The random startup offset is applied once before either one-shot enrollment or the first normal Agent check-in, so mass enrollment deployments are spread as well as service restarts. It establishes a stable per-Agent routine-check-in phase; successful check-ins then wait exactly the configured interval. An earlier per-cycle jitter implementation was removed because adding up to 600 seconds to every interval would violate customer-configured cadence. The cadence-preserving correction passed Agent CI [47202873093](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202873093), including tests, vet and Linux/Windows/macOS builds.
