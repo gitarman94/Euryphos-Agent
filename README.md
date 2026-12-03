@@ -2,37 +2,35 @@
 
 **The headless endpoint service for [Euryphos](https://github.com/gitarman94/Euryphos).**
 
-Euryphos-Agent runs on managed computers, collects inventory and performs supported management actions. It runs as an operating-system service and communicates directly with the Euryphos Server. It does not use a browser, browser session or administrator console.
+Euryphos-Agent runs on managed computers, collects inventory and performs supported management actions. It runs as an operating-system service and communicates through the Euryphos NATS broker tier. It does not use a browser, browser session or administrator console.
 
 > **Development status: early development — not production-ready.** Linux and Windows code exists, but end-to-end host qualification and several essential management and recovery capabilities remain incomplete.
 
 ## How it fits into Euryphos
 
-1. Install the Euryphos Server once.
-2. Configure the server's HTTPS certificate and establish trust.
-3. Install this Agent on each endpoint, using the server's HTTPS address.
-4. Approve the pending device in the Server Console.
+1. Install Euryphos Server and configure its NATS broker endpoint(s).
+2. Provision the Agent's restricted enrollment bootstrap credential and dedicated NATS trust root.
+3. Deploy this Agent independently on each endpoint.
+4. The Agent establishes its outbound persistent NATS/TLS connection and completes authenticated enrollment.
 5. View inventory and manage the device from the Server Console.
 
 The Agent is not a second server. It does not need a local database or browser. Its job is to collect endpoint information, check in with the server, execute supported authorized actions and report results.
 
 ## Security and connection requirements
 
-**OWNER-APPROVED:** Agent-to-server communication must use HTTPS from enrollment onward. Euryphos must not expose port 80 or provide a plaintext HTTP fallback.
+**OWNER-APPROVED TARGET (DEC-053):** the Agent uses a persistent outbound NATS connection secured by TLS. Normal endpoint management traffic does not use the Master HTTPS listener. The Agent never accepts inbound connections and does not poll the Master API for jobs.
 
-The current code still contains a persisted HTTP testing exception. This is an implementation gap against the approved requirement; do not use HTTP for deployment or production testing. The exception must be removed from production builds and server-side plaintext listeners must be removed.
+The Agent validates the NATS broker certificate against a dedicated, locally provisioned NATS trust root: certificate chain, validity and server-authentication purpose are checked; DNS hostname matching is intentionally not performed. Do not reuse the browser HTTPS CA as the NATS broker root. The broker authenticates each Agent using a unique revocable device identity and enforces per-device publish/subscribe permissions.
 
-For a server using a private or self-signed certificate, provision the trust material produced by Setup through an administrator-controlled channel. The exact self-signed trust-distribution format and workflow are still being designed. The Agent must continue validating the server identity and hostname. Do not disable verification or accept certificate warnings as a workaround.
-
-The current Agent mTLS transport exists but is optional and depends on matching server configuration. Whether mTLS becomes mandatory for normal device traffic remains an owner decision. HTTPS is mandatory regardless of that decision.
+**CURRENT IMPLEMENTATION:** this Agent branch still uses HTTPS enrollment and request/response polling. Persistent NATS transport, bootstrap, device-to-subject mapping, broker trust distribution and reconnect delivery are not implemented. The current HTTPS transport is transitional; it is not the target architecture. The old HTTP test exception and server port-80 paths remain security defects under DEC-052 for the web/HTTP surfaces.
 
 ## Current capabilities
 
 The current Go Agent includes:
 - Linux and Windows inventory-provider foundations for system, network, storage, services and installed software.
-- HTTPS enrollment and direct machine-API communication.
+- Current HTTPS enrollment and direct machine-API communication (transitional; target NATS transport is not implemented).
 - Device-specific credentials and Linux endpoint key/CSR/certificate foundations.
-- Heartbeat and job polling, with result reporting.
+- Heartbeat, periodic job polling and result reporting (current behavior; target is broker-pushed delivery).
 - Initial typed service-control actions (start, stop, restart, enable and disable).
 - Linux systemd installation, upgrade, repair and uninstall foundations.
 - A local configuration file protected by operating-system permissions.
@@ -81,7 +79,7 @@ apt-get update && apt-get install -y ca-certificates curl
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install
 ~~~
 
-The installer prompts for the Euryphos Server HTTPS address and an enrollment account. Use an account with the enroller role where available. The server creates a pending device; an administrator must approve it before normal device operations are accepted.
+The current installer prompts for the legacy Euryphos Server HTTPS address and enrollment account. Current code creates a pending device and requires approval; this conflicts with the owner-directed no-manual-approval policy and will be removed with the NATS bootstrap implementation. This is not the final installation flow.
 
 For a private/self-signed server certificate, provision the trusted CA certificate on the endpoint first, then supply its path during installation:
 
@@ -89,7 +87,7 @@ For a private/self-signed server certificate, provision the trusted CA certifica
 sudo ./scripts/install.sh install --server-url https://euryphos.example.com --server-ca-file /etc/euryphos/pki/server-roots.pem
 ~~~
 
-The CA file must already exist and be provisioned through a trusted administrative channel. The Agent validates the server certificate and hostname; it must not be configured to skip verification.
+This option configures the legacy HTTPS API's CA trust and retains normal hostname/chain verification. It is not the trust configuration for the target NATS connection. The future NATS client must use a dedicated NATS server trust root and validate chain, validity and server-auth purpose without hostname matching.
 
 The installer also has initial paths for selected Arch- and Fedora-family distributions. Bazzite/Atomic systems require separate image-aware validation. Treat all distribution paths as development/testing paths until real-host qualification is complete.
 
