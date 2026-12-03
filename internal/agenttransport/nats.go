@@ -59,13 +59,11 @@ func connect(cfg Config, allowNon443ForIntegration bool) (*Transport, error) {
 	}
 	clientCertificate, err := tls.X509KeyPair(cfg.ClientCertificatePEM, cfg.ClientPrivateKeyPEM)
 	if err != nil { return nil, fmt.Errorf("load NATS device client identity: %w", err) }
-	parsedURL, _ := url.Parse(cfg.URL)
-	serverIP := net.ParseIP(parsedURL.Hostname())
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		RootCAs: roots,
 		Certificates: []tls.Certificate{clientCertificate},
-		ServerName: serverIP.String(),
+		ServerName: "",
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return errors.New("NATS server did not present a certificate")
@@ -124,8 +122,7 @@ func validateConfig(cfg Config) error {
 func validateConfigWithPort(cfg Config, allowNon443 bool) error {
 	parsed, err := url.Parse(strings.TrimSpace(cfg.URL))
 	if err != nil { return fmt.Errorf("parse NATS endpoint URL: %w", err) }
-	serverIP := net.ParseIP(parsed.Hostname())
-	if parsed.Scheme != "wss" || serverIP == nil || parsed.User != nil ||
+	if parsed.Scheme != "wss" || parsed.Hostname() == "" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return errors.New("NATS endpoint must be a plain wss:// URL without user info, path, query or fragment")
 	}
@@ -157,8 +154,8 @@ func (d *tlsDialer) Dial(network, address string) (net.Conn, error) {
 	if d == nil || d.dialer == nil || d.config == nil || d.handshakeTimeout <= 0 {
 		return nil, errors.New("NATS TLS dialer is not configured")
 	}
-	if d.config.InsecureSkipVerify || net.ParseIP(d.config.ServerName) == nil {
-		return nil, errors.New("NATS TLS dialer must use normal chain verification with a dedicated IP SAN and no DNS-name matching")
+	if d.config.InsecureSkipVerify || d.config.ServerName != "" {
+		return nil, errors.New("NATS TLS dialer must use normal chain verification with blank ServerName and no hostname/SAN matching")
 	}
 	raw, err := d.dialer.Dial(network, address)
 	if err != nil { return nil, err }
