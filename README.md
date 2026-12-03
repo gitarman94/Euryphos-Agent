@@ -88,7 +88,7 @@ The development installer currently uses the legacy HTTPS enrollment configurati
 
 Legacy HTTPS trust options configure only the existing API path and retain normal hostname verification. The selected NATS WSS/TLS connection uses a separate, dedicated NATS broker trust root and validates the certificate chain, validity and server-authentication purpose without DNS hostname/SAN matching. Chain validation remains enabled; InsecureSkipVerify is prohibited.
 
-**Check-in cadence:** the normal lightweight heartbeat/check-in interval and full inventory refresh interval have not been approved. Existing legacy intervals are not product defaults; full inventory must remain separate from lightweight presence traffic.
+**Check-in cadence:** heartbeat/check-in intervals are customer-configurable in the Agent configuration file and expressed in seconds. The configurable random-stagger window defaults to 600 seconds (10 minutes); recommend 900 seconds (15 minutes) or greater for larger deployments. Agents must independently randomize startup, scheduled activity and reconnect attempts, with bounded randomized retry backoff. Lightweight liveness, full inventory refresh and policy synchronization remain separate schedules. Urgent instructions use the persistent NATS/WSS/TLS connection and do not wait for periodic check-in. The current legacy HTTP implementation still uses a fixed 30-second cycle and 900-second inventory interval without random staggering; these are source facts, not approved fleet-wide cadence defaults.
 
 ## Supply-chain tooling
 
