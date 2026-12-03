@@ -1134,3 +1134,31 @@ These are first-pass findings, not a complete audit of every Agent source file, 
 Audit the existing Agent source and classify findings as **FIX**, **COMPLETE**, **VALIDATE**, **DEVELOP** or **DECISION**. The first three categories concern existing code and take priority over absent capabilities. Identify the exact source evidence, owner requirement, severity, dependencies, corrective change and regression/acceptance test for every finding. Continue the audit across the runtime, configuration, durable local state, transport, platform inventory providers, service lifecycle, installers, release pipeline and CI. Do not equate a file or stub existing with a completed capability. Preserve useful foundations and existing device data; do not delete or replace behavior until dependencies and recovery/security properties have been traced.
 
 The current source-review gap list is preliminary. Correct approved architecture/security contradictions first, then remaining functional and platform compliance gaps. Validate fixes before opening the separate new-development phase. Keep genuinely missing capabilities in a distinct DEVELOPs list, ordered by dependency, and do not silently promote open DECISION items into implementation.
+
+## Focused source audit — Agent scheduling and cadence (2026-12-03)
+
+**Audit status: source-confirmed FIX required; implementation not yet changed or qualified.** Reviewed `cmd/euryphos-agent/main.go` configuration, startup loop, `Client.cycle`, inventory scheduling and execution heartbeat.
+
+### Current source behavior
+
+- `Config.IntervalSeconds` is the single periodic cycle interval; its default is 30 seconds and values below 5 are silently replaced with 30.
+- `Config.InventoryIntervalSeconds` defaults to 900 seconds; values below 60 are silently replaced with 900.
+- The main loop uses one fixed `time.NewTicker(IntervalSeconds)`. There is no randomized initial startup offset, per-Agent periodic jitter, or randomized reconnect backoff. A shared restart therefore produces synchronized periodic cycles when Agents start together.
+- Each cycle performs heartbeat and HTTP job polling sequentially; inventory is uploaded when the in-memory elapsed-time check reaches its interval. This is the transitional HTTP polling path, not the approved persistent NATS/WSS connection.
+- Execution heartbeat uses a separate fixed 30-second ticker in `startJobHeartbeat`.
+- There is no explicit configurable random-stagger window, no approved 600-second default in the source configuration, and no bounded randomized retry schedule.
+- `lastInventoryAt` is in-memory only; a service restart causes inventory to be considered due immediately. Fleet staggering must account for this so restart does not create a synchronized full-inventory burst.
+
+### Required correction
+
+Implement Agent-configurable intervals in seconds and a configurable random-stagger window defaulting to 600 seconds. Recommend 900 seconds or greater for large deployments. Independently randomize startup/initial connection, routine scheduled work and reconnect/retry attempts; use bounded randomized backoff. Keep liveness, full inventory and policy synchronization as separate schedules. Urgent instructions must use the persistent NATS/WSS/TLS connection rather than wait for a timer. Preserve existing customer configuration compatibility and explicitly validate malformed, zero, negative and excessive values.
+
+### Tests required before closure
+
+- Configuration default/override/validation tests for interval units and the 600-second stagger default.
+- Deterministic tests using an injectable random source/clock to prove delay bounds and that each Agent draws independently.
+- Fleet simulation tests for simultaneous startup, service restart, network/broker outage and repeated reconnect failures; assert attempts are distributed and retry bounds are respected.
+- Tests proving inventory scheduling remains separate from liveness and is not synchronized after restart.
+- Integration/load qualification on the approved NATS/WSS/TLS transport before claiming the scheduling behavior is production-ready.
+
+**Classification:** FIX (missing randomized startup/check-in/reconnect behavior against approved scheduling requirements), plus COMPLETE/VALIDATE when integrated with the NATS transport. No backlog item is closed by this source review.
