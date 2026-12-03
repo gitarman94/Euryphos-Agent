@@ -24,7 +24,7 @@ flowchart LR
     Server <--> DB[("Server-owned database")]
 ~~~
 
-**Approved target (DEC-053):** each Agent maintains an outbound TLS connection to its assigned NATS broker and can receive server-published commands. It does not poll the Master API or accept inbound connections.
+**Approved target (DEC-053/DEC-085):** each Agent maintains a persistent outbound NATS WSS/TLS connection to its assigned broker on TCP 443 and can receive server-published commands. NATS remains the connection switch; the Agent does not poll the Master API or accept inbound connections.
 
 **Selected transport:** the Agent maintains a persistent outbound NATS WSS/TLS connection to its assigned broker on TCP 443 under DEC-085. WSS starts with an HTTPS-style HTTP Upgrade and then carries the NATS protocol over an encrypted, full-duplex WebSocket; it is not ordinary HTTPS request/response traffic. NATS remains the connection switch; the Agent does not poll the Master API or accept inbound connections. The Agent validates the broker certificate chain, validity and server-authentication purpose against its provisioned NATS root CA without DNS hostname/SAN matching, and presents its unique device certificate for mutual TLS.
 
@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scri
 
 The development installer currently uses the legacy HTTPS enrollment configuration. The target installation provisions the NATS broker address, public broker trust chain, XML configuration and reusable shared bootstrap credential. Valid authorized enrollment connects the device to the fleet without a separate approval step.
 
-Legacy HTTPS trust options configure only the existing API path. The selected NATS WSS/TLS connection must use a dedicated broker trust root and validate chain, validity, server-auth purpose and the provisioned NATS trust root without DNS hostname/SAN matching, while keeping certificate verification enabled.
+Legacy HTTPS trust options configure only the existing API path and retain normal hostname verification. The selected NATS WSS/TLS connection uses a separate, dedicated NATS broker trust root and validates the certificate chain, validity and server-authentication purpose without DNS hostname/SAN matching. Chain validation remains enabled; InsecureSkipVerify is prohibited.
 
 **Check-in cadence:** the normal lightweight heartbeat/check-in interval and full inventory refresh interval have not been approved. Existing legacy intervals are not product defaults; full inventory must remain separate from lightweight presence traffic.
 
