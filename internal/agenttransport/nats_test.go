@@ -366,7 +366,7 @@ authorization {
     }
   ]
 }
-`, port, strconv.Quote(serverCertPath), strconv.Quote(serverKeyPath), strconv.Quote(rootPath)))
+`, port, strconv.Quote(serverCertPath), strconv.Quote(serverKeyPath), strconv.Quote(rootPath))))
 	logPath := filepath.Join(dir, "nats-server.log")
 	logFile, err := os.Create(logPath)
 	if err != nil { t.Fatal(err) }
