@@ -1,12 +1,29 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-03 (Agent P5.1.1–P5.1.3c3 merged in PRs #1–#10. Agent mTLS client transport is merged in PR #9; CI #46899659093 and #46899659223 passed. The live qualification harness merged in PR #10; CI #46900877581 and #46900879304 passed, but actual Debian 13 CT execution remains outstanding. Server P5.1.3d1 staged certificate renewal merged in Euryphos PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`; Agent-side renewal staging and activation are the next development steps. Windows/macOS native protected identity, persistent transport and production qualification remain outstanding.)
+**Snapshot date:** 2026-12-03  
+**Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
+**Open:** Agent certificate staging PR #11; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
+**Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
 
 The agent is a separate Go endpoint project. The matching server handoff is [Euryphos Server — Project Context and Continuation Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md). Keep only this detailed handoff in `docs/`; do not recreate separate API, telemetry, status, installer, licensing-audit, or support-matrix Markdown files.
+
+## Read this first
+
+| Topic | Current position |
+|---|---|
+| **Purpose** | Headless Go service for endpoint inventory and supported local actions |
+| **Platforms** | Linux and Windows foundations; macOS is future work |
+| **Approved connection** | Persistent outbound NATS/TLS under DEC-053 |
+| **Current connection** | Legacy HTTPS enrollment, heartbeat, inventory and job polling |
+| **Identity** | Device key/CSR and certificate foundations; final NATS identity mechanism remains open |
+| **Next transport work** | Restricted bootstrap, dedicated broker trust, per-device identity/ACLs, message contracts and reconnect delivery |
+| **Release state** | Early development; no production qualification |
+
+**Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PRODUCT_MANUAL.md) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
 
 ## Owner approval and decision-status rules
 
@@ -39,8 +56,8 @@ The following records separate confirmed direction from current implementation a
 
 ### Current implementation facts — not approval
 
-- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists. This conflicts with DEC-052 and must be removed from production and test-facing product workflows.
-- The server still has opt-in HTTPS and a plaintext compatibility listener. This conflicts with DEC-052; the Agent must not use that listener, and the server must remove it before production qualification.
+- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists in the legacy API path. Remove it as that path is retired; the target Agent transport is NATS/TLS.
+- The Server main branch still has opt-in browser HTTPS and a plaintext compatibility listener, pending PR #51 and Debian 13 qualification. The Agent must not use that listener.
 - Legacy HTTPS API trust uses normal hostname and chain verification. The target NATS transport uses a separate NATS trust root; it validates chain, validity and server-auth purpose without hostname matching.
 - Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
 - The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
@@ -49,8 +66,8 @@ The following records separate confirmed direction from current implementation a
 ### Proposed, not approved
 
 - Implement a unique revocable Agent identity for broker authentication and per-device NATS subject authorization. Choose the exact mechanism (device certificate, NKey/credentials, or a restricted combination) with protected storage and recovery.
-- Remove bearer fallback from normal device operations once mTLS identity is established; define an explicitly controlled, audited recovery/bootstrap process for lost or expired identities.
-- Implement the owner-approved NATS/TLS message plane under DEC-053. Do not revert to direct HTTPS polling as the target.
+- Define the final NATS Agent identity mechanism (device TLS certificate, NKey/credentials or a controlled combination), plus secure rotation, revocation, and recovery for lost/expired identities. Do not infer that the old HTTP mTLS listener is the target.
+- Implement the owner-approved NATS/TLS message plane under DEC-053: bootstrap, scoped subjects, Master publishers/subscribers, durable outbox/journal, acknowledgements, deduplication and reconnect replay.
 - Agent management traffic uses NATS/TLS; no Master Agent API ingress is required in the target design. HTTPS host/listener decisions apply to administrator and Setup web surfaces only.
 
 ### Open owner decisions — block dependent implementation
