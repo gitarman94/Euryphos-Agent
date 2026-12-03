@@ -35,13 +35,16 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, bro
 	if len(clientCertificatePEM) == 0 || len(clientPrivateKeyPEM) == 0 {
 		return nil, errors.New("broker client certificate and private key are required")
 	}
+	// Keep the verifier's trust roots private from the mutable tls.Config
+	// returned to the caller. RootCAs is exported and can be modified.
+	verificationRoots := roots.Clone()
 	clientCertificate, err := tls.X509KeyPair(clientCertificatePEM, clientPrivateKeyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("load broker client identity: %w", err)
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		RootCAs: roots,
+		RootCAs: roots.Clone(),
 		// ServerName sends the SNI routing name. Because InsecureSkipVerify
 		// is paired with the mandatory verifier below, this name is not used
 		// for DNS/IP certificate identity matching; the exact SPIFFE URI is
@@ -50,7 +53,7 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, bro
 		Certificates: []tls.Certificate{clientCertificate},
 		InsecureSkipVerify: true, // Verification is mandatory in VerifyConnection below.
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyBrokerServerCertificate(state.PeerCertificates, roots, allowedBrokerURIs, time.Now().UTC())
+			return verifyBrokerServerCertificate(state.PeerCertificates, verificationRoots, allowedBrokerURIs, time.Now().UTC())
 		},
 	}, nil
 }
