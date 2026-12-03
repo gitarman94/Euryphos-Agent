@@ -60,6 +60,9 @@ func makeTestPKI(t *testing.T) testPKI {
 			URIs: []*url.URL{parsedURI},
 			BasicConstraintsValid: true,
 		}
+		if usage == x509.ExtKeyUsageServerAuth {
+			template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+		}
 		der, err := x509.CreateCertificate(rand.Reader, template, caCert, &key.PublicKey, caKey)
 		if err != nil { t.Fatal(err) }
 		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
@@ -97,7 +100,7 @@ func startMutualTLSServer(t *testing.T, pki testPKI) (net.Listener, <-chan error
 	return server, result
 }
 
-func TestTLSClientVerifiesChainAndPurposeWithoutDNSName(t *testing.T) {
+func TestTLSClientVerifiesIPAndServiceIdentityWithoutDNSName(t *testing.T) {
 	pki := makeTestPKI(t)
 	listener, serverResult := startMutualTLSServer(t, pki)
 	defer listener.Close()
@@ -107,7 +110,14 @@ func TestTLSClientVerifiesChainAndPurposeWithoutDNSName(t *testing.T) {
 			MinVersion: tls.VersionTLS12,
 			RootCAs: pki.roots,
 			Certificates: []tls.Certificate{pki.client},
-			ServerName: "",
+			ServerName: "127.0.0.1",
+			VerifyConnection: func(state tls.ConnectionState) error {
+				if len(state.PeerCertificates) == 0 { return errors.New("missing peer certificate") }
+				for _, uri := range state.PeerCertificates[0].URIs {
+					if uri.String() == "spiffe://euryphos/deployment-01/nats-01/nats" { return nil }
+				}
+				return errors.New("wrong service identity")
+			},
 		},
 	}
 	conn, err := dialer.Dial("tcp", listener.Addr().String())
@@ -115,6 +125,9 @@ func TestTLSClientVerifiesChainAndPurposeWithoutDNSName(t *testing.T) {
 	state := conn.(*tls.Conn).ConnectionState()
 	if len(state.VerifiedChains) == 0 { t.Fatal("server certificate chain was not verified") }
 	if len(state.PeerCertificates[0].DNSNames) != 0 { t.Fatal("test server certificate unexpectedly has DNS SANs") }
+	if len(state.PeerCertificates[0].IPAddresses) != 1 || !state.PeerCertificates[0].IPAddresses[0].Equal(net.ParseIP("127.0.0.1")) {
+		t.Fatal("test server certificate is missing the dedicated IP SAN")
+	}
 	if dialer.config.InsecureSkipVerify { t.Fatal("InsecureSkipVerify must remain false") }
 	_ = conn.Close()
 	if err := <-serverResult; err != nil { t.Fatalf("server rejected device client certificate: %v", err) }
@@ -130,7 +143,7 @@ func TestTLSClientRejectsUntrustedServerCertificate(t *testing.T) {
 			MinVersion: tls.VersionTLS12,
 			RootCAs: x509.NewCertPool(),
 			Certificates: []tls.Certificate{pki.client},
-			ServerName: "",
+			ServerName: "127.0.0.1",
 		},
 	}
 	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
@@ -145,7 +158,7 @@ func TestTLSClientRejectsMissingClientCertificate(t *testing.T) {
 	defer listener.Close()
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: 3*time.Second},
-		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, ServerName: ""},
+		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, ServerName: "127.0.0.1"},
 	}
 	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
 		t.Fatal("server requiring a client certificate accepted an anonymous client")
@@ -156,7 +169,8 @@ func TestTLSClientRejectsMissingClientCertificate(t *testing.T) {
 func TestConfigRequiresWSS443AndRandomizedReconnectPolicy(t *testing.T) {
 	pki := makeTestPKI(t)
 	valid := Config{
-		URL: "wss://broker.example",
+		URL: "wss://127.0.0.1",
+		ExpectedServerURI: "spiffe://euryphos/deployment-01/nats-01/nats",
 		TrustedRootsPEM: pki.rootPEM,
 		ClientCertificatePEM: pki.clientPEM,
 		ClientPrivateKeyPEM: pki.clientKeyPEM,
@@ -164,14 +178,17 @@ func TestConfigRequiresWSS443AndRandomizedReconnectPolicy(t *testing.T) {
 	}
 	if err := validateConfig(valid); err != nil { t.Fatalf("valid WSS config rejected: %v", err) }
 	for _, endpoint := range []string{
-		"ws://broker.example", "http://broker.example", "wss://broker.example:4222",
-		"wss://user:password@broker.example", "wss://broker.example/path",
+		"ws://127.0.0.1", "http://127.0.0.1", "wss://127.0.0.1:4222",
+		"wss://user:password@127.0.0.1", "wss://127.0.0.1/path", "wss://broker.example",
 	} {
 		cfg := valid
 		cfg.URL = endpoint
 		if err := validateConfig(cfg); err == nil { t.Errorf("unsafe endpoint accepted: %s", endpoint) }
 	}
 	cfg := valid
+	cfg.ExpectedServerURI = "urn:euryphos:service:nats"
+	if err := validateConfig(cfg); err == nil { t.Fatal("non-spiffe NATS server identity was accepted") }
+	cfg = valid
 	cfg.ReconnectDelay = nil
 	if err := validateConfig(cfg); err == nil { t.Fatal("missing randomized reconnect policy was accepted") }
 }
