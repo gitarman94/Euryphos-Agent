@@ -59,6 +59,11 @@ printf '%s\n' 'Go Vulnerability Database records are CC-BY-4.0; source: https://
 govulncheck -version | tee "$ARTIFACT_DIR/govulncheck-version.txt"
 grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
 
+# Inventory the exact govulncheck binary before staging source licenses, so its
+# complete transitive Go module graph is included alongside Syft and Grant.
+syft "$TOOLS_DIR/bin/govulncheck" -o syft-json="$ARTIFACT_DIR/govulncheck.syft.json"
+jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/govulncheck.syft.json" >> "$ARTIFACT_DIR/tool-modules.txt"
+
 for tool in syft grant; do
   case "$tool" in
     syft) version="$SYFT_VERSION" ;;
