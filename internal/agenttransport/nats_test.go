@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go"
 )
 
 type testPKI struct {
@@ -164,6 +166,7 @@ func TestTLSClientRejectsUntrustedServerCertificate(t *testing.T) {
 	defer listener.Close()
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: 3*time.Second},
+		handshakeTimeout: 3*time.Second,
 		config: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs: x509.NewCertPool(),
@@ -183,6 +186,7 @@ func TestTLSClientRejectsMissingClientCertificate(t *testing.T) {
 	defer listener.Close()
 	dialer := &tlsDialer{
 		dialer: &net.Dialer{Timeout: 3*time.Second},
+		handshakeTimeout: 3*time.Second,
 		config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pki.roots, ServerName: "127.0.0.1"},
 	}
 	if _, err := dialer.Dial("tcp", listener.Addr().String()); err == nil {
