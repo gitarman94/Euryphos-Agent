@@ -29,6 +29,9 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, bro
 	if err := validateBrokerSPIFFEURIs(expectedBrokerURIs); err != nil {
 		return nil, err
 	}
+	// Keep the trust set immutable after configuration creation. A caller
+	// retaining the input slice must not be able to expand broker trust.
+	allowedBrokerURIs := append([]string(nil), expectedBrokerURIs...)
 	if err := validateBrokerSNIName(brokerSNIName); err != nil {
 		return nil, err
 	}
@@ -50,7 +53,7 @@ func newBrokerTLSConfig(trustedRootsPEM []byte, expectedBrokerURIs []string, bro
 		Certificates: []tls.Certificate{clientCertificate},
 		InsecureSkipVerify: true, // Verification is mandatory in VerifyConnection below.
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyBrokerServerCertificate(state.PeerCertificates, roots, expectedBrokerURIs, time.Now().UTC())
+			return verifyBrokerServerCertificate(state.PeerCertificates, roots, allowedBrokerURIs, time.Now().UTC())
 		},
 	}, nil
 }
