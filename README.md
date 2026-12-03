@@ -45,6 +45,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 - Device-specific credential and Linux certificate/CSR foundations.
 - Heartbeat, periodic inventory, job polling and result reporting (legacy HTTP path; transitional, not the approved target).
 - Initial typed service-control actions.
+- Linux patch scanning and installation through native apt-get, dnf and pacman package managers; patch installation requires the Agent to run as root. Windows/macOS patch execution is not yet implemented.
 - Protected local configuration and a client-side GPS collection setting.
 
 ## Agent operating model
