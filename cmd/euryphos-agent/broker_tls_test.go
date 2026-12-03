@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/ecdsa"
+	"errors"
+	"fmt"
 	"crypto/tls"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -303,14 +305,18 @@ func TestValidateBrokerSPIFFEURIAllowlistRejectsCrossDeploymentTrust(t *testing.
 
 func TestNewBrokerTLSConfigCopiesExpectedBrokerIdentityAllowlist(t *testing.T) {
 	const brokerURI = "spiffe://euryphos/deployment-01/node-01/nats"
-	rootPEM, _, clientCertificatePEM, clientPrivateKeyPEM, _ := brokerTLSHandshakeFixture(t, brokerURI)
+	rootPEM, serverCertificate, clientCertificatePEM, clientPrivateKeyPEM, _ := brokerTLSHandshakeFixture(t, brokerURI)
 	expected := []string{brokerURI}
 	config, err := newBrokerTLSConfig(rootPEM, expected, "nats.example.test", clientCertificatePEM, clientPrivateKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
+	peer, err := x509.ParseCertificate(serverCertificate.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected[0] = "spiffe://euryphos/deployment-01/node-02/nats"
-	if err := config.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{}}); err == nil {
-		t.Fatal("broker verifier accepted a missing peer certificate after caller mutation")
+	if err := config.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{peer}}); err != nil {
+		t.Fatalf("caller mutation changed the captured broker trust allowlist: %v", err)
 	}
 }
