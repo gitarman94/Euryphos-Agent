@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *testing.T) {
+	configPath := filepath.Join(privateAgentStateTestDir(t), "agent.json")
+	journal, err := openAgentStateJournal(configPath)
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+
+	const deviceID = "device-1"
+	const jobID = "job-1"
+	const claimID = "12345678-1234-1234-1234-123456789012"
+	tombstone := ClaimTombstone{
+		JobID: jobID, ClaimID: claimID, Phase: "received",
+		JournalAction: "retire_if_not_started", CreatedAt: time.Now().UTC(),
+	}
+	if err := journal.PutJSON(claimTombstoneKey(jobID, claimID), tombstone); err != nil { t.Fatal(err) }
+
+	journalAction := "retain"
+	nextCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/devices/" + deviceID + "/heartbeat":
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/claims/" + claimID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"job_id": jobID, "device_id": deviceID, "claim_id": claimID,
+				"journal_action": journalAction,
+			})
+		case "/api/v1/devices/" + deviceID + "/jobs/next":
+			nextCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{"job": nil})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{
+		cfg: Config{
+			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token",
+			InventoryIntervalSeconds: 3600,
+		},
+		http: server.Client(), journal: journal, lastInventoryAt: time.Now(),
+	}
+	if err := client.cycle(context.Background()); err == nil {
+		t.Fatal("unresolved tombstone did not block the cycle")
+	}
+	if nextCalls != 0 {
+		t.Fatalf("ordinary jobs were polled before tombstone reconciliation: calls=%d", nextCalls)
+	}
+	var stored ClaimTombstone
+	found, err := journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
+	if err != nil || !found {
+		t.Fatalf("unresolved tombstone was lost: found=%v err=%v", found, err)
+	}
+
+	journalAction = "retire"
+	if err := client.cycle(context.Background()); err != nil {
+		t.Fatalf("cycle did not proceed after explicit server retirement: %v", err)
+	}
+	if nextCalls != 1 {
+		t.Fatalf("ordinary jobs were not polled after reconciliation: calls=%d", nextCalls)
+	}
+	found, err = journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
+	if err != nil { t.Fatal(err) }
+	if found { t.Fatal("server-confirmed tombstone was not retired") }
+}
+
+func TestServerAuthorizedPendingJobRetirementPersistsTombstone(t *testing.T) {
+	const deviceID = "device-2"
+	const jobID = "job-2"
+	const claimID = "22345678-1234-1234-1234-123456789012"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"journal_action":"retire"})
+	}))
+	defer server.Close()
+	journal, err := openAgentStateJournal(filepath.Join(privateAgentStateTestDir(t), "agent.json"))
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+	pending := &PendingJob{ID: jobID, ClaimID: claimID, Phase: "running"}
+	client := &Client{
+		cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token", PendingJob: pending},
+		http: server.Client(), journal: journal,
+	}
+	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
+	if err != nil || !retired {
+		t.Fatalf("server-authorized claim was not retired: retired=%v err=%v", retired, err)
+	}
+	if client.cfg.PendingJob != nil { t.Fatal("pending job remains after server-authorized retirement") }
+	var tombstone ClaimTombstone
+	found, err := journal.GetJSON(claimTombstoneKey(jobID, claimID), &tombstone)
+	if err != nil || !found {
+		t.Fatalf("retirement tombstone was not durably stored: found=%v err=%v", found, err)
+	}
+	if tombstone.JournalAction != "retire" || tombstone.Phase != "running" {
+		t.Fatalf("unexpected tombstone contents: %#v", tombstone)
+	}
+}
