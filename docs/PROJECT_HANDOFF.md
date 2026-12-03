@@ -1226,3 +1226,12 @@ The random startup offset is applied once before either one-shot enrollment or t
 - This confirms the candidate custom dialer in DEC-085 cannot meet the owner-approved combination using the current Go TLS API. The experimental client and NATS dependency were removed from Agent main so the branch does not retain a broken transport or red CI.
 - Do not work around this by adding DNS/IP SAN matching or enabling `InsecureSkipVerify`; both violate the recorded owner decision. Agent runtime remains on its transitional HTTPS path until the owner resolves the trust-model conflict. Server-side WSS/auth-callout work must not be represented as end-to-end Agent transport completion.
 - Owner decision required: either permit standard IP-SAN verification against the dedicated WSS public IP (no DNS hostname matching, no `InsecureSkipVerify`), or permit a custom verifier that manually validates chain, validity, serverAuth EKU and exact SPIFFE URI while setting `InsecureSkipVerify=true`. No option is implemented pending explicit selection.
+
+
+## DEC-086 FOSS SBOM and vulnerability pipeline (2026-12-03)
+
+- Agent CI now uses pinned Syft v1.57.2 (Apache-2.0), Grant v0.7.0 (Apache-2.0) and govulncheck v1.10.0 (BSD-3-Clause). Syft and Grant release archives are verified against pinned checksum-manifest digests; their official release SBOM assets are also checksum-verified.
+- The pipeline downloads exact Go module sources for the project and scanner dependencies, generates SPDX JSON and CycloneDX JSON SBOMs, scans the Go module cache for license files, and applies a fail-closed Grant allow-list. Missing, unknown or unapproved licenses stop CI for review.
+- govulncheck generates a JSON vulnerability report retained as a 90-day CI artifact. Findings are report-only until the existing vulnerability baseline is reviewed and an explicit severity/waiver process is approved.
+- The Go vulnerability database is CC-BY-4.0; the pipeline retains scan output, not database records.
+- CI qualification is pending. Do not describe the pipeline as green or the Agent dependency graph as license-cleared until the Grant report is reviewed.
