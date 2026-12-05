@@ -344,22 +344,25 @@ func main() {
 	}
 }
 func (c *Client) enroll(path string) error {
-	username := strings.TrimSpace(os.Getenv("EURYPHOS_ENROLLMENT_USERNAME"))
-	password := os.Getenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_USERNAME")
-	if username == "" || password == "" {
-		return errors.New("enrollment username and password must be provided temporarily by the installer")
+	bootstrapToken := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
+		return errors.New("a deployment-scoped Agent bootstrap credential must be provided temporarily by the installer")
 	}
 	sys := systemInfo()
-	body := map[string]any{"username": username, "password": password,
-		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
+	body := map[string]any{
+		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"],
+	}
 	var out struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
+		Status      string `json:"status"`
 	}
-	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, ""); err != nil {
+	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, bootstrapToken); err != nil {
 		return err
+	}
+	if out.DeviceID == "" || out.DeviceToken == "" || out.Status != "approved" {
+		return errors.New("server did not return a complete automatically authorized device identity")
 	}
 	c.cfg.DeviceID = out.DeviceID
 	c.cfg.DeviceToken = out.DeviceToken
@@ -372,7 +375,7 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
-	fmt.Println("Enrolled as", c.cfg.DeviceID, "(awaiting administrator approval)")
+	fmt.Println("Enrolled as", c.cfg.DeviceID, "(authorized; awaiting certificate activation)")
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
