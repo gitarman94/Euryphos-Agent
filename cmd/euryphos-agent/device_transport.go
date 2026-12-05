@@ -56,8 +56,12 @@ func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
 		rootPool = pool
 	}
 	tlsConfig := &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		RootCAs:    rootPool,
+		// This listener is provisioned with the controlled Agent mTLS
+		// profile. Do not permit classical-only or pre-TLS-1.3 fallback.
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+		RootCAs:          rootPool,
 	}
 	tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
