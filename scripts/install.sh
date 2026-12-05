@@ -40,8 +40,7 @@ if [[ ! -f "${REPO_ROOT}/go.mod" && ! -x "${REPO_ROOT}/bin/euryphos-agent" && -z
   exit $?
 fi
 PREBUILT_BINARY=""
-ENROLLMENT_USERNAME=""
-ENROLLMENT_PASSWORD=""
+BOOTSTRAP_TOKEN=""
 
 ui() { printf '\n== %s ==\n' "$1"; }
 ok() { printf '  [OK]   %s\n' "$1"; }
@@ -70,13 +69,13 @@ Actions:
 Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
   --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
-  --enrollment-username USER Enrollment account name (password is requested through hidden input).
+  Shared bootstrap credential is read through hidden terminal input when not supplied in the environment.
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
-Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
-EURYPHOS_ENROLLMENT_USERNAME, and EURYPHOS_ENROLLMENT_PASSWORD in the environment. Passwords are passed only to
-the one-shot enrollment process and are never written to the agent configuration.
+Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE, and
+EURYPHOS_AGENT_BOOTSTRAP_TOKEN in the environment. The bootstrap credential is passed only to
+the one-shot enrollment process and is never written to the Agent configuration.
 EOF
 }
 
@@ -170,8 +169,7 @@ validate_server_url() {
 configure_first_enrollment() {
   local server_url="${EURYPHOS_SERVER_URL:-}"
   local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
-  local enrollment_username="${EURYPHOS_ENROLLMENT_USERNAME:-}"
-  local enrollment_password="${EURYPHOS_ENROLLMENT_PASSWORD:-}"
+  local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -203,24 +201,17 @@ configure_first_enrollment() {
   server_url="${server_url%/}"
   validate_server_url "$server_url"
 
-  if [[ -z "$enrollment_username" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "--enrollment-username or EURYPHOS_ENROLLMENT_USERNAME is required in non-interactive mode."
-    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --enrollment-username."
-    read -r -p "Euryphos enrollment username: " enrollment_username </dev/tty
-  fi
-  [[ -n "$enrollment_username" ]] || die "An enrollment username is required."
-  if [[ -z "$enrollment_password" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_ENROLLMENT_PASSWORD is required in non-interactive mode."
-    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_ENROLLMENT_PASSWORD."
-    read -r -s -p "Euryphos account password (input hidden): " enrollment_password </dev/tty
+  if [[ -z "$bootstrap_token" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No interactive terminal is available; provide EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
+    read -r -s -p "Euryphos shared Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
     printf '\n' >/dev/tty
   fi
-  [[ -n "$enrollment_password" ]] || die "An enrollment password is required."
+  [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
+    die "The Agent bootstrap credential must contain 32 to 256 characters."
 
-  ENROLLMENT_USERNAME="$enrollment_username"
-  ENROLLMENT_PASSWORD="$enrollment_password"
-  # Drop any exported input credentials from the installer environment immediately.
-  unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
+  BOOTSTRAP_TOKEN="$bootstrap_token"
+  unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
@@ -234,8 +225,8 @@ configure_first_enrollment() {
   chmod 0600 "$temporary"
   chown root:root "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
-  unset enrollment_username enrollment_password
-  ok "Server configuration saved; account credentials remain memory-only"
+  unset bootstrap_token
+  ok "Server configuration saved; shared bootstrap credential remains memory-only"
 }
 
 validate_existing_config_transport() {
@@ -306,9 +297,9 @@ show_completion() {
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE_NAME"
   printf '  Config:   %s (root-only; contains device credential)\n' "$CONFIG_FILE"
   if jq -e '.device_id | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null 2>&1; then
-    printf '  Device:   enrolled; awaiting administrator approval if still pending\n'
+    printf '  Device:   enrolled and authorized\n'
   else
-    warn "Enrollment is not confirmed. Rerun install with an authorized account; the service will not start without a device credential."
+    warn "Enrollment is not confirmed. Rerun install with the shared bootstrap credential; the service will not start without a device credential."
   fi
 }
 
@@ -368,18 +359,18 @@ run_install_or_upgrade() {
 
   if [[ "$mode" == "install" ]] && ! jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1; then
     ui "Authenticating endpoint enrollment"
-    if ! EURYPHOS_ENROLLMENT_USERNAME="$ENROLLMENT_USERNAME" EURYPHOS_ENROLLMENT_PASSWORD="$ENROLLMENT_PASSWORD" \
+    if ! EURYPHOS_AGENT_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" \
       "$CURRENT_LINK/bin/euryphos-agent" --config "$CONFIG_FILE" --enroll-once; then
-      unset ENROLLMENT_USERNAME ENROLLMENT_PASSWORD
+      unset BOOTSTRAP_TOKEN
       restore_previous_version "$previous_target" "$was_active" "$was_enabled"
-      die "Endpoint enrollment failed. No account password was written to the agent configuration."
+      die "Endpoint enrollment failed. The shared bootstrap credential was not written to the Agent configuration."
     fi
-    unset ENROLLMENT_USERNAME ENROLLMENT_PASSWORD
+    unset BOOTSTRAP_TOKEN
     jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1 ||
       die "Enrollment completed without returning a device identity; service startup was blocked."
     chmod 0600 "$CONFIG_FILE"
     chown root:root "$CONFIG_FILE"
-    ok "Endpoint enrolled; only its unique device credential was retained"
+    ok "Endpoint enrolled and authorized; the shared bootstrap credential was not retained"
   fi
 
   if [[ "$mode" == "upgrade" ]]; then
@@ -457,9 +448,7 @@ main() {
         shift 2
         ;;
       --enrollment-username)
-        [[ "$#" -ge 2 && -n "$2" ]] || die "--enrollment-username requires a value."
-        export EURYPHOS_ENROLLMENT_USERNAME="$2"
-        shift 2
+        die "Account-password enrollment is no longer supported; use EURYPHOS_AGENT_BOOTSTRAP_TOKEN or the hidden prompt."
         ;;
       --non-interactive|-y|--yes)
         export EURYPHOS_NON_INTERACTIVE=1

@@ -239,7 +239,7 @@ func normalizeJobTimeoutSeconds(value int) int {
 
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
-	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
+	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	flag.Parse()
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
@@ -295,7 +295,7 @@ func main() {
 		return
 	}
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
-		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
+		fatal("Device credentials are missing. Run the installer with the shared Agent bootstrap credential to enroll this endpoint.")
 	}
 	journal, err := openAgentStateJournal(*configPath)
 	if err != nil {
@@ -344,22 +344,25 @@ func main() {
 	}
 }
 func (c *Client) enroll(path string) error {
-	username := strings.TrimSpace(os.Getenv("EURYPHOS_ENROLLMENT_USERNAME"))
-	password := os.Getenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_USERNAME")
-	if username == "" || password == "" {
-		return errors.New("enrollment username and password must be provided temporarily by the installer")
+	bootstrapToken := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
+		return errors.New("a deployment-scoped Agent bootstrap credential must be provided temporarily by the installer")
 	}
 	sys := systemInfo()
-	body := map[string]any{"username": username, "password": password,
-		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
+	body := map[string]any{
+		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"],
+	}
 	var out struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
+		Status      string `json:"status"`
 	}
-	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, ""); err != nil {
+	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, bootstrapToken); err != nil {
 		return err
+	}
+	if out.DeviceID == "" || out.DeviceToken == "" || out.Status != "approved" {
+		return errors.New("server did not return a complete automatically authorized device identity")
 	}
 	c.cfg.DeviceID = out.DeviceID
 	c.cfg.DeviceToken = out.DeviceToken
@@ -372,7 +375,7 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
-	fmt.Println("Enrolled as", c.cfg.DeviceID, "(awaiting administrator approval)")
+	fmt.Println("Enrolled as", c.cfg.DeviceID, "(authorized; awaiting certificate activation)")
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {
@@ -588,7 +591,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		state, result, failureCode = executeAction(ctx, pending.Action, payload)
 	}
 	if ctx.Err() != nil {
-		state = "failed"
+		state = "indeterminate"
 		failureCode = "agent_interrupted_outcome_unknown"
 		result = map[string]any{
 			"message": "The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
@@ -682,7 +685,7 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	// The agent may have stopped before the action began or after the action
 	// took effect but before its result was durably saved. Without a local
 	// execution journal it is unsafe to replay, so record an uncertain failure.
-	pending.Status = "failed"
+	pending.Status = "indeterminate"
 	pending.Error = "agent_interrupted_outcome_unknown"
 	pending.Result = map[string]any{
 		"message": "The agent restarted with an unfinished delivery. Its execution outcome is unknown, so the action was not automatically repeated.",
@@ -724,7 +727,7 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if state == "failed" && failureCode != "" {
+	if (state == "failed" || state == "indeterminate") && failureCode != "" {
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
