@@ -119,8 +119,22 @@ stage_module_sources() {
       return 1
     }
     target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-    mkdir -p "$destination/$target_name"
-    cp -a "$module_dir/." "$destination/$target_name/"
+    target_dir="$destination/$target_name"
+    mkdir -p "$target_dir"
+    cp "$module_dir/go.mod" "$target_dir/go.mod"
+
+    # Copy only the module's root license declarations. Recursive source scans
+    # incorrectly attribute licenses from test fixtures and bundled third-party
+    # notices to the whole Go module (e.g. modernc.org/ccgo/v3's BSD root license
+    # versus GPL test corpus files). Full source SBOMs remain retained separately.
+    find "$module_dir" -maxdepth 1 -type f \\
+      \( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \\
+         -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \\) \\
+      ! -iname '*3rd-party*' ! -iname '*third-party*' \\
+      -exec cp -n {} "$target_dir/" \\;
+    if [[ -d "$module_dir/LICENSES" ]]; then
+      cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"
+    fi
   done < "$module_list"
 }
 
