@@ -1309,3 +1309,9 @@ The first Agent Go validation after randomized scheduling integration caught two
 ## SBOM license-classification correction — 2026-12-05
 
 The first post-syntax-fix supply-chain run correctly rejected two staged module records because the staging step copied auxiliary root-level license files alongside each module's canonical license. This caused Syft to classify `modernc.org/libc` and `modernc.org/ccgo/v3` as GPL/LGPL despite their canonical BSD-3-Clause module licenses. The staging step now copies only the first available canonical root license (`LICENSE`, `LICENSE.txt`, `LICENSE.md`, or `COPYING`); complete source SBOMs remain retained separately. This is a classification correction, not a policy exception: no GPL/LGPL allowance or package ignore was added. Go tests, vet, Linux build and Windows/macOS cross-builds passed on the preceding commit; supply-chain validation of this correction remains pending.
+
+## Agent ML-DSA-87 verification primitive — 2026-12-05
+
+**Implemented on stacked branch `security/mldsa87-agent-verification` (draft PR #19).** Added Agent-side FIPS 204 ML-DSA-87 verification compatible with the Server detached-signature structure and context `euryphos/v1/<purpose>/<key-id>`. Verification pins the expected trusted key ID and purpose supplied by the caller. The strict JSON parser rejects duplicate/unknown/missing fields, trailing values and oversized envelopes. Tests cover Server-compatible signatures, modified payloads, purpose/key-ID mismatch, malformed JSON and unsupported parameter sets.
+
+**Not integrated:** trust-key registry/distribution, certificate binding, signer rotation/revocation, replay/rollback policy, canonical manifest schema, policy/instruction/update verification in the live Agent runtime, and HSM/KMS. The Agent does not yet require or enforce signatures on operational messages. Go 1.27.5 / certified Go Cryptographic Module v1.26.0 remains the post-2026-12-08 FIPS-profile update.
