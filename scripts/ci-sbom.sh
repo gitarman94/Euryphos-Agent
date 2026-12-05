@@ -103,78 +103,23 @@ done
 sort -u "$ARTIFACT_DIR/project-modules.txt" -o "$ARTIFACT_DIR/project-modules.txt"
 sort -u "$ARTIFACT_DIR/govulncheck-modules.txt" -o "$ARTIFACT_DIR/govulncheck-modules.txt"
 
-LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
-PROJECT_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/project"
-GOVULNCHECK_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/govulncheck"
-mkdir -p "$PROJECT_LICENSE_SCAN_DIR" "$GOVULNCHECK_LICENSE_SCAN_DIR"
-
-stage_module_sources() {
-  local module_list="$1" destination="$2"
-  while IFS= read -r module_version; do
-    [[ -n "$module_version" ]] || continue
-    module_json="$(go mod download -json "$module_version")"
-    module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
-    [[ -n "$module_dir" && -d "$module_dir" ]] || {
-      echo "Go module source directory unavailable for $module_version" >&2
-      return 1
-    }
-    target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-    target_dir="$destination/$target_name"
-    mkdir -p "$target_dir"
-    # Use an isolated module manifest so Syft inventories this compiled module only.
-    # Its original go.mod graph includes build/test-only generators (e.g. ccgo/v3),
-    # which are already represented in the complete source SBOM but are not shipped.
-    module_path="${module_version%@*}"
-    printf "module %s\\n" "$module_path" > "$target_dir/go.mod"
-
-    # Copy only the module's root license declarations. Recursive source scans
-    # incorrectly attribute licenses from test fixtures and bundled third-party
-    # notices to the whole Go module (e.g. modernc.org/ccgo/v3's BSD root license
-    # versus GPL test corpus files). Full source SBOMs remain retained separately.
-    # Syft must see the module's canonical root license, not auxiliary
-    # bundled-license inventories such as LICENSE-GPL for test/generated code.
-    # Retain notices separately in the source SBOM; they are not module license
-    # declarations and must not override the canonical LICENSE file.
-    local license_file=""
-    for candidate in LICENSE LICENSE.txt LICENSE.md COPYING; do
-      if [[ -f "$module_dir/$candidate" ]]; then
-        license_file="$module_dir/$candidate"
-        break
-      fi
-    done
-    if [[ -n "$license_file" ]]; then
-      cp "$license_file" "$target_dir/LICENSE"
-    else
-      echo "No canonical root license file found for $module_version" >&2
-      return 1
-    fi
-  done < "$module_list"
-}
-
-stage_module_sources "$ARTIFACT_DIR/project-modules.txt" "$PROJECT_LICENSE_SCAN_DIR"
-stage_module_sources "$ARTIFACT_DIR/govulncheck-modules.txt" "$GOVULNCHECK_LICENSE_SCAN_DIR"
-
-# Resolve Go module licenses from the local module cache and Go module proxy.
-# Unknown/unlicensed packages still fail closed in their respective policy.
+# Resolve Go module licenses from the full module inventory. The complete source
+# SBOM retains every dependency; the Go-only SBOM is used for the third-party
+# license gate, excluding non-Go CI artifacts.
 export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true
 export SYFT_GOLANG_SEARCH_REMOTE_LICENSES=true
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-
-# The staged module trees contain only each module's canonical root LICENSE.
-# Do not let Syft rediscover auxiliary test/fixture licenses from the full Go
-# module cache and incorrectly attribute them to the shipped module.
-export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=false
-syft "dir:$PROJECT_LICENSE_SCAN_DIR" \
-  --select-catalogers go \
+syft dir:. --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
   --exclude '**/fixtures/**' \
   --exclude '**/.github/**' \
   --exclude '**/vendor/**' \
-  -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
+  -o spdx-json="$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json"
+
 run_grant_check() {
   local policy="$1" sbom="$2" report="$3"
   grant check --config "$policy" "$sbom" 2>&1 | tee "$report"
@@ -188,17 +133,24 @@ run_grant_check() {
   }
 }
 
-run_grant_check .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" "$ARTIFACT_DIR/project-module-license-report.txt"
+verify_module_inventory() {
+  local module_list="$1" sbom="$2" module_version module_path version
+  while IFS= read -r module_version; do
+    [[ -n "$module_version" ]] || continue
+    module_path="${module_version%@*}"
+    version="${module_version##*@}"
+    jq -e --arg name "$module_path" --arg version "$version" \
+      'any(.packages[]; .name == $name and .versionInfo == $version)' "$sbom" >/dev/null || {
+      echo "SBOM is missing compiled module $module_version from $module_list" >&2
+      return 1
+    }
+  done < "$module_list"
+}
 
-syft "dir:$GOVULNCHECK_LICENSE_SCAN_DIR" \
-  --select-catalogers go \
-  --exclude '**/testdata/**' \
-  --exclude '**/examples/**' \
-  --exclude '**/fixtures/**' \
-  --exclude '**/.github/**' \
-  --exclude '**/vendor/**' \
-  -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
-run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
+verify_module_inventory "$ARTIFACT_DIR/project-modules.txt" "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json"
+verify_module_inventory "$ARTIFACT_DIR/govulncheck-modules.txt" "$ARTIFACT_DIR/govulncheck.spdx.json"
+run_grant_check .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json" "$ARTIFACT_DIR/project-module-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
 
 # Grant consumes Syft's native SBOM format. Avoid experimental format
 # conversion here because conversion can discard license metadata.
