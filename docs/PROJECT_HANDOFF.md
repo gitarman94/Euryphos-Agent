@@ -3,7 +3,7 @@
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
 **Snapshot date:** 2026-12-05  
 **Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
-**Open:** Agent certificate staging PR #11; DEC-085 TLS prototype PR #13 is draft and blocked; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
+**Open:** Agent certificate staging PR #11; DEC-085 TLS prototype PR #13 is rejected and must not merge; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
 **Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
@@ -13,7 +13,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
+**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. DEC-088 supersedes the earlier broker no-DNS-match exception: the Agent must perform standard PKIX chain, validity, EKU and DNS SAN verification for the configured broker endpoint, plus exact provisioned SPIFFE URI identity verification, with `InsecureSkipVerify=false`. The required transport floor is TLS 1.3 with P-384 + ML-KEM-1024 and no classical-only fallback. The Go module/toolchain has been raised to Go 1.27.0 / Go 1.27.4 to provide the standard-library PQC primitives; this does not mean the Agent transport is implemented or qualified. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
 
 
 | Topic | Current position |
@@ -1279,3 +1279,10 @@ Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d
 ## Scheduling test fixture correction — 2026-12-05
 
 The first Agent Go validation after randomized scheduling integration caught two test fixtures that still referenced the removed `lastInventoryAt` field. Updated them to use `nextInventoryAt`: the tombstone fixture places its next inventory deadline in the future to isolate tombstone reconciliation, and the explicit inventory-refresh test now asserts that a future next-run deadline was scheduled. No runtime behavior changed in this correction. Fresh CI on main commit `3e9c23def982f20b201836552adc31ca125a39b2` is pending.
+
+
+## DEC-088 PQC toolchain foundation — 2026-12-05
+
+**Implemented on branch `security/pqc-toolchain-foundation`; validation pending.** The Agent module now declares Go 1.27.0 and pins toolchain Go 1.27.4. The README build requirement is updated. The README and this handoff now use the superseding broker trust rule: standard DNS SAN and PKIX verification plus exact provisioned SPIFFE URI matching; `InsecureSkipVerify=false` is mandatory. Agent PR #13's custom verifier using `InsecureSkipVerify=true` is rejected and must not merge.
+
+**Not implemented by this increment:** Agent WSS/NATS transport, TLS 1.3/P-384 + ML-KEM-1024 handshake configuration, broker trust/identity enforcement in a live client, JetStream, signed instruction/update verification, and FIPS/CMVP qualification. The toolchain change is a prerequisite only; do not report the Agent as PQC-secure or production-ready.
