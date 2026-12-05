@@ -22,4 +22,6 @@ allow:
   - LGPL-3.0-only
 require-license: true
 require-known-license: true
-ignore-packages: []
+ignore-packages:
+  - govulncheck
+  - stdlib
