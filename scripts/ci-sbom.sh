@@ -15,7 +15,7 @@ TOOLS_DIR="${RUNNER_TEMP}/euryphos-agent-sbom-tools"
 ARTIFACT_DIR="${ROOT}/artifacts/supply-chain"
 rm -rf "$TOOLS_DIR" "$ARTIFACT_DIR"
 mkdir -p "$TOOLS_DIR/bin" "$ARTIFACT_DIR"
-: > "$ARTIFACT_DIR/tool-modules.txt"
+: > "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 download_verified_release_tool() {
   local name="$1" version="$2" checksum_hash="$3" asset="$4" binary="$5"
@@ -62,7 +62,7 @@ grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
 # Inventory the exact govulncheck binary before staging source licenses, so its
 # complete transitive Go module graph is included alongside Syft and Grant.
 syft "$TOOLS_DIR/bin/govulncheck" -o syft-json="$ARTIFACT_DIR/govulncheck.syft.json"
-jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/govulncheck.syft.json" >> "$ARTIFACT_DIR/tool-modules.txt"
+jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/govulncheck.syft.json" >> "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 for tool in syft grant; do
   case "$tool" in
@@ -82,22 +82,21 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
 printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
-# Separate product dependencies from CI tool dependencies. Product runtime
-# dependencies retain the restrictive distribution policy. SBOM tool dependencies
-# are checked against a FOSS policy that permits recognized copyleft licenses,
-# because these tools are build-time-only and are not shipped in the product.
+# The checksum-verified Syft and Grant release SBOMs are authoritative
+# inventories for those CI tools. Audit them directly rather than rescanning
+# complete source trees that contain embedded fixture projects. For govulncheck,
+# generate a binary SBOM and resolve its Go module source licenses.
 go mod download all
 go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
-cat "$ARTIFACT_DIR/tool-modules.txt" | sort -u > "$ARTIFACT_DIR/tool-modules-deduped.txt"
+sort -u "$ARTIFACT_DIR/govulncheck-modules.txt" -o "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
 PROJECT_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/project"
-TOOL_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/tools"
-mkdir -p "$PROJECT_LICENSE_SCAN_DIR" "$TOOL_LICENSE_SCAN_DIR"
+GOVULNCHECK_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/govulncheck"
+mkdir -p "$PROJECT_LICENSE_SCAN_DIR" "$GOVULNCHECK_LICENSE_SCAN_DIR"
 
 stage_module_sources() {
   local module_list="$1" destination="$2"
@@ -116,10 +115,10 @@ stage_module_sources() {
 }
 
 stage_module_sources "$ARTIFACT_DIR/project-modules.txt" "$PROJECT_LICENSE_SCAN_DIR"
-stage_module_sources "$ARTIFACT_DIR/tool-modules-deduped.txt" "$TOOL_LICENSE_SCAN_DIR"
+stage_module_sources "$ARTIFACT_DIR/govulncheck-modules.txt" "$GOVULNCHECK_LICENSE_SCAN_DIR"
 
-# Resolve Go module licenses from both the local module cache and the Go module
-# proxy. Unknown/unlicensed packages still fail closed in their respective policy.
+# Resolve Go module licenses from the local module cache and Go module proxy.
+# Unknown/unlicensed packages still fail closed in their respective policy.
 export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true
 export SYFT_GOLANG_SEARCH_REMOTE_LICENSES=true
 
@@ -137,15 +136,18 @@ syft "dir:$PROJECT_LICENSE_SCAN_DIR" \
   -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
 
-syft "dir:$TOOL_LICENSE_SCAN_DIR" \
+syft "dir:$GOVULNCHECK_LICENSE_SCAN_DIR" \
   --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
   --exclude '**/fixtures/**' \
   --exclude '**/.github/**' \
   --exclude '**/vendor/**' \
-  -o spdx-json="$ARTIFACT_DIR/tool-go-modules.spdx.json"
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/tool-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/tool-module-license-report.txt"
+  -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
+
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/syft-license-report.txt"
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/grant-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
