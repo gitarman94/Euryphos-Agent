@@ -546,6 +546,9 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	if pending == nil || pending.Phase != "received" {
 		return errors.New("no newly received job is available for execution")
 	}
+	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
+		return fmt.Errorf("refuse to execute job with invalid persisted identity: %w", err)
+	}
 	pending.Phase = "starting"
 	if err := c.persistConfig(); err != nil {
 		pending.Phase = "received"
@@ -642,6 +645,9 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	pending := c.cfg.PendingJob
 	if pending == nil {
 		return nil
+	}
+	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
+		return fmt.Errorf("persisted pending job has an invalid identity: %w", err)
 	}
 	if pending.Phase == "received" {
 		// A received claim has not passed the start acknowledgement. If its
