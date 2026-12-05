@@ -132,6 +132,7 @@ stage_module_sources() {
          -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \) \
       ! -iname '*3rd-party*' ! -iname '*third-party*' \
       -exec cp -n {} "$target_dir/" \;
+    if [[ -d "$module_dir/LICENSES" ]]; then
       cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"
     fi
   done < "$module_list"
