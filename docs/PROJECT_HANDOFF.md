@@ -1301,3 +1301,6 @@ The first Agent Go validation after randomized scheduling integration caught two
 
 
 **SBOM format integrity:** Grant now consumes the original checksum-verified Syft JSON release SBOMs directly. Do not convert them to SPDX as an intermediate step: Syft documents format conversion as experimental and warns that metadata can be lost. Product and govulncheck source scans continue to emit SPDX for Grant. This preserves upstream license expressions and package metadata.
+
+
+**Product dependency scope correction:** the first accurate license report identified two denied packages, `modernc.org/ccgo/v3` and `modernc.org/ccorpus`, both GPL/LGPL. These are pulled into the full module graph by modernc SQLite's code-generation/test dependencies; they are not imported by the Agent's non-test runtime package graph. The product license inventory now derives from `go list -deps` without `-test` across Linux amd64/arm64, Windows amd64 and macOS amd64/arm64. This keeps runtime licensing strict without misclassifying development/test-only modules as shipped dependencies. The full source SBOM remains retained for transparency; the runtime license policy applies to the actual compiled import graph.
