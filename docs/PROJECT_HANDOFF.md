@@ -1276,6 +1276,11 @@ The scheduling helpers use cryptographic randomness and deterministic-source tes
 Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d47b39563cb4db4`, `9e4d6c0e2f76135fd9412b7f49086395cca4d807`, `561fe816d5ec08b45ab4f4d2d1d60b89be86011d`.
 
 
+## Scheduling test fixture correction — 2026-12-05
+
+The first Agent Go validation after randomized scheduling integration caught two test fixtures that still referenced the removed `lastInventoryAt` field. Updated them to use `nextInventoryAt`: the tombstone fixture places its next inventory deadline in the future to isolate tombstone reconciliation, and the explicit inventory-refresh test now asserts that a future next-run deadline was scheduled. No runtime behavior changed in this correction. Fresh CI on main commit `3e9c23def982f20b201836552adc31ca125a39b2` is pending.
+
+
 ## Isolated FOSS SBOM pipeline repair — 2026-12-05
 
 **Branch:** `fix/dec-086-foss-sbom-isolation`  
@@ -1294,5 +1299,3 @@ The product root package remains in the complete SBOM but is excluded only from 
 
 **Security boundary:** this branch does not include `broker_tls.go`, broker TLS tests, WSS runtime, SNI behavior, custom certificate verification, or any change to `InsecureSkipVerify`. PR #13 remains draft and blocked. This SBOM repair may be reviewed and merged independently only after its own CI passes.
 
-
-The first PR #14 validation attempt also exposed stale test fixtures that still referenced the Agent's former `lastInventoryAt` field after the scheduler moved to `nextInventoryAt`. Updated those fixtures/assertions on both main and this isolated branch; this is a test adaptation to the new scheduling state, not a change to runtime behavior. Fresh validation is required.
