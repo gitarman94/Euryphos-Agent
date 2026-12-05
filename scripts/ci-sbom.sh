@@ -159,7 +159,7 @@ stage_tool_modules() {
   mkdir -p "$destination"
   : > "$replace_file"
   {
-    printf "module euryphos.org/license-scan\\n\\ngo 1.27.4\\n\\nrequire (\\n"
+    printf "module euryphos.org/license-scan\n\ngo 1.27.4\n\nrequire (\n"
     while IFS= read -r module_version; do
       [[ -n "$module_version" ]] || continue
       module_path="${module_version%@*}"
@@ -170,19 +170,19 @@ stage_tool_modules() {
       target_name="$(printf "%s" "$module_version" | sha256sum | cut -c1-20)"
       target_dir="$destination/$target_name"
       mkdir -p "$target_dir"
-      printf "module %s\\n" "$module_path" > "$target_dir/go.mod"
-      find "$module_dir" -maxdepth 1 -type f \\
-        \\( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \\
-           -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \\) \\
-        ! -iname '*3rd-party*' ! -iname '*third-party*' \\
-        -exec cp -n {} "$target_dir/" \\;
+      printf "module %s\n" "$module_path" > "$target_dir/go.mod"
+      find "$module_dir" -maxdepth 1 -type f \
+        \( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \
+           -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \) \
+        ! -iname '*3rd-party*' ! -iname '*third-party*' \
+        -exec cp -n {} "$target_dir/" \;
       if [[ -d "$module_dir/LICENSES" ]]; then cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"; fi
-      printf "  %s %s\\n" "$module_path" "$version"
-      printf "  %s => ./%s\\n" "$module_path" "$target_name" >> "$replace_file"
+      printf "  %s %s\n" "$module_path" "$version"
+      printf "  %s => ./%s\n" "$module_path" "$target_name" >> "$replace_file"
     done < "$module_list"
-    printf ")\\n\\nreplace (\\n"
+    printf ")\n\nreplace (\n"
     cat "$replace_file"
-    printf ")\\n"
+    printf ")\n"
   } > "$destination/go.mod"
   rm -f "$replace_file"
 }
