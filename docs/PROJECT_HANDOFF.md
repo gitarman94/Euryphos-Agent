@@ -1279,3 +1279,18 @@ Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d
 ## Scheduling test fixture correction — 2026-12-05
 
 The first Agent Go validation after randomized scheduling integration caught two test fixtures that still referenced the removed `lastInventoryAt` field. Updated them to use `nextInventoryAt`: the tombstone fixture places its next inventory deadline in the future to isolate tombstone reconciliation, and the explicit inventory-refresh test now asserts that a future next-run deadline was scheduled. No runtime behavior changed in this correction. Fresh CI on main commit `3e9c23def982f20b201836552adc31ca125a39b2` is pending.
+
+
+## Agent API hybrid-PQC TLS client alignment — 2026-12-05
+
+PR #20 on `security/align-agent-pqc-https-clients` aligns the Agent's HTTPS clients with the profiles already required by Server main:
+
+- Repository toolchain is Go 1.27.4.
+- Browser/HTTPS API requests require TLS 1.3 and only X25519 + ML-KEM-768, including when system trust roots are used.
+- Dedicated endpoint mTLS requests require TLS 1.3 and only P-384 + ML-KEM-1024.
+- Both paths keep standard PKIX and hostname verification; `InsecureSkipVerify=false`.
+- Tests assert the actual negotiated TLS version and hybrid group for the dedicated mTLS path and the browser HTTPS path.
+
+CI qualification is pending for PR #20. This does not implement Agent NATS WSS.
+
+**Broker identity decision reconciliation:** Server `SECURITY_BASELINE.md` DEC-088 supersedes the older DEC-085 no-DNS-match statement in earlier Agent notes. The required broker verifier is standard DNS SAN verification against the configured endpoint plus exact provisioned SPIFFE URI SAN verification, with `InsecureSkipVerify=false`. The former custom-verifier prototype that sets `InsecureSkipVerify=true` is rejected. The NATS WSS runtime remains unimplemented; implement it only against this superseding identity rule and the required TLS 1.3 hybrid P-384 + ML-KEM-1024 profile.
