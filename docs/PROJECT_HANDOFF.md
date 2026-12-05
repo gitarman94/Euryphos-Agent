@@ -1274,3 +1274,8 @@ Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a 
 The scheduling helpers use cryptographic randomness and deterministic-source tests cover bounds and distribution windows. The default 600-second stagger is a legacy current default, not a universally approved production interval; the owner previously recommended at least 900 seconds for large deployments. Heartbeat interval and inventory interval remain customer-configurable and must be capacity-qualified. Policy sync cannot yet be scheduled independently because the policy runtime is not implemented. Urgent commands/notifications must arrive over the selected persistent NATS WSS/TLS transport when that transport is implemented; they must not wait for periodic check-in.
 
 Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d47b39563cb4db4`, `9e4d6c0e2f76135fd9412b7f49086395cca4d807`, `561fe816d5ec08b45ab4f4d2d1d60b89be86011d`.
+
+
+## Scheduling test fixture correction — 2026-12-05
+
+The first Agent Go validation after randomized scheduling integration caught two test fixtures that still referenced the removed `lastInventoryAt` field. Updated them to use `nextInventoryAt`: the tombstone fixture places its next inventory deadline in the future to isolate tombstone reconciliation, and the explicit inventory-refresh test now asserts that a future next-run deadline was scheduled. No runtime behavior changed in this correction. Fresh CI on main commit `3e9c23def982f20b201836552adc31ca125a39b2` is pending.
