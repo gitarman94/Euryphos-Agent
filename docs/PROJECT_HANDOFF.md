@@ -1279,3 +1279,7 @@ Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d
 ## Scheduling test fixture correction — 2026-12-05
 
 The first Agent Go validation after randomized scheduling integration caught two test fixtures that still referenced the removed `lastInventoryAt` field. Updated them to use `nextInventoryAt`: the tombstone fixture places its next inventory deadline in the future to isolate tombstone reconciliation, and the explicit inventory-refresh test now asserts that a future next-run deadline was scheduled. No runtime behavior changed in this correction. Fresh CI on main commit `3e9c23def982f20b201836552adc31ca125a39b2` is pending.
+
+## Job and delivery-claim identifier hardening
+
+**Implemented on the Agent hardening branch (pending CI/review):** server-supplied job IDs are constrained to a single safe path segment (ASCII letters, digits, hyphen and underscore; 1–128 characters). Delivery claim IDs must use the canonical 36-character hexadecimal UUID layout and cannot be the nil UUID. The Agent validates the pair before accepting a polled job, executing it, reporting a result, reconciling a claim, or persisting/replaying a claim tombstone. This keeps untrusted response values out of URL path structure and prevents malformed identifiers from becoming durable recovery keys. Validation does not replace server-side ownership checks or cryptographic transport authentication.
