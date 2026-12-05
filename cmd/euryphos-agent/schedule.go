@@ -100,10 +100,16 @@ func randomizedCheckinDelayWithSource(interval, stagger time.Duration, draw sche
 // randomizedInventoryDelay spreads full inventory work across the configured
 // stagger window without changing the customer's minimum inventory interval.
 func randomizedInventoryDelay(interval, stagger time.Duration) (time.Duration, error) {
+	return randomizedInventoryDelayWithSource(interval, stagger, func(limit *big.Int) (*big.Int, error) {
+		return rand.Int(rand.Reader, limit)
+	})
+}
+
+func randomizedInventoryDelayWithSource(interval, stagger time.Duration, draw scheduleRandomInt) (time.Duration, error) {
 	if interval <= 0 {
 		return 0, errors.New("inventory interval must be positive")
 	}
-	jitter, err := randomScheduleDelay(stagger)
+	jitter, err := randomScheduleDelayWithSource(stagger, draw)
 	if err != nil {
 		return 0, err
 	}
