@@ -146,8 +146,10 @@ syft "dir:$GOVULNCHECK_LICENSE_SCAN_DIR" \
   -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
 grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
 
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/syft-license-report.txt"
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/grant-license-report.txt"
+syft convert "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" -o spdx-json="$ARTIFACT_DIR/syft-release.spdx.json"
+syft convert "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" -o spdx-json="$ARTIFACT_DIR/grant-release.spdx.json"
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft-release.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/syft-license-report.txt"
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant-release.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/grant-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
