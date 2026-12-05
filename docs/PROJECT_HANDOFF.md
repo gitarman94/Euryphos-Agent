@@ -4,7 +4,7 @@
 **Snapshot date:** 2026-12-05  
 **Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
 **Open:** Agent certificate staging PR #11; DEC-085 TLS prototype PR #13 is draft and blocked; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
-**Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
+**Not implemented:** DEC-053 persistent Agent-to-NATS transport, NATS-native bootstrap, durable messaging and reconnect recovery. Restricted shared-credential HTTPS enrollment is implemented on the active cross-repository branch but is transitional.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -13,7 +13,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
+**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling and per-device bearer identity are transitional and must not be mistaken for the target model. The shared bootstrap value is read from a temporary environment variable and is not persisted; enrollment now expects an automatically approved response.
 
 
 | Topic | Current position |
