@@ -1308,3 +1308,7 @@ The first Agent Go validation after randomized scheduling integration caught two
 ## Dedicated Agent API mTLS PQC floor — 2026-12-05
 
 The Agent's dedicated device mTLS HTTP transport now enforces TLS 1.3 only and `SecP384r1MLKEM1024`, with tests asserting the exact profile. The matching Euryphos Server Agent API listener uses the same profile. The Agent's transitional HTTPS bootstrap/polling client now enforces TLS 1.3 only and `X25519MLKEM768`; the Server browser HTTPS listener uses the same browser-compatible hybrid group. No classical-only fallback is configured on these application transports. Public-web certificate authentication remains classical until browser/PKI support for post-quantum signatures is qualified.
+
+## SBOM and FOSS inventory deferred — 2026-12-05
+
+SBOM generation, constituent-component inventory, FOSS license policy enforcement, and automated dependency vulnerability reporting are retained as planned enterprise-release requirements, but are intentionally not CI gates during current core development. The existing `scripts/ci-sbom.sh` is preserved for later completion and qualification; current validation focuses on application correctness, transport security, tests, vetting, and cross-platform builds. Reintroduce SBOM generation and policy enforcement before production release and before corporate procurement/security review.
