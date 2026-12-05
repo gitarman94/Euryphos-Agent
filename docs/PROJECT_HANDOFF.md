@@ -1252,3 +1252,11 @@ Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a 
 - The Go TLS API constraint is confirmed: with `InsecureSkipVerify=false`, a non-empty `ServerName` triggers DNS/IP name verification; an empty `ServerName` is rejected before custom verification. The current proposal changes the verifier mode and therefore needs explicit owner approval. No silent policy change is permitted.
 - The SBOM failure must be resolved from exact package/license evidence. Do not broadly allow unknown licenses, suppress packages or treat a scanner's license as covering all its transitive dependencies. The scanner-source inventory currently captures unrelated fixture/license files and needs a precise review of package attribution before policy changes.
 - Persistent Agent NATS/WSS runtime and bootstrap remain unimplemented. Continue safe, independent Agent work while the DEC-085 trust decision and FOSS scanner gate remain open.
+
+
+## Continuation checkpoint — 2026-12-05
+
+- Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) proposes a broker verifier for the no-DNS-name-match requirement. It uses `InsecureSkipVerify=true` plus mandatory custom PKIX, validity, ServerAuth EKU and exact SPIFFE URI verification. This conflicts with the current recorded `InsecureSkipVerify=false` requirement. It remains draft and blocked pending explicit owner security approval.
+- PR #13 Go validation, vet, Linux build and Windows/macOS cross-builds passed on the tested head. The revised scanner SBOM/license workflow reached all three scanner-license checks with no denied packages, but the run was cancelled by a subsequent commit before a final successful workflow conclusion. The current PR head has fresh validation pending; do not report the supply-chain gate as passed until that run completes.
+- The scanner gate now uses checksum-verified official Syft/Grant SBOMs, scoped Go module inventories, exact package/version license evidence with upstream source links, and retained SBOM/report artifacts. Unknown licenses are not blanket-allowed and no package is suppressed.
+- Persistent Agent NATS/WSS runtime, per-device NATS ACLs, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification remain incomplete.
