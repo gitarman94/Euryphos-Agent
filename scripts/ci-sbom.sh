@@ -127,12 +127,11 @@ stage_module_sources() {
     # incorrectly attribute licenses from test fixtures and bundled third-party
     # notices to the whole Go module (e.g. modernc.org/ccgo/v3's BSD root license
     # versus GPL test corpus files). Full source SBOMs remain retained separately.
-    find "$module_dir" -maxdepth 1 -type f \\
-      \( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \\
-         -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \\) \\
-      ! -iname '*3rd-party*' ! -iname '*third-party*' \\
-      -exec cp -n {} "$target_dir/" \\;
-    if [[ -d "$module_dir/LICENSES" ]]; then
+    find "$module_dir" -maxdepth 1 -type f \
+      \( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \
+         -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \) \
+      ! -iname '*3rd-party*' ! -iname '*third-party*' \
+      -exec cp -n {} "$target_dir/" \;
       cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"
     fi
   done < "$module_list"
