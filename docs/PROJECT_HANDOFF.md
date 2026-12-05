@@ -1298,3 +1298,6 @@ The first Agent Go validation after randomized scheduling integration caught two
 
 
 **SBOM tool inventory optimization:** Syft and Grant's checksum-verified official release SBOMs are now converted to SPDX and audited directly under the build-tool FOSS policy. Only govulncheck's Go module source graph is staged for source-based license discovery. Product/runtime modules remain separately scanned under the restrictive product policy. This avoids rescanning every Syft/Grant source fixture and prevents CI tool development/test dependencies from being misclassified as product dependencies. All reports remain mandatory; unknown/unlicensed packages still fail closed.
+
+
+**SBOM format integrity:** Grant now consumes the original checksum-verified Syft JSON release SBOMs directly. Do not convert them to SPDX as an intermediate step: Syft documents format conversion as experimental and warns that metadata can be lost. Product and govulncheck source scans continue to emit SPDX for Grant. This preserves upstream license expressions and package metadata.
