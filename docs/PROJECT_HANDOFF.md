@@ -248,7 +248,7 @@ Current command/source files:
 - `go.mod` — module `github.com/gitarman94/euryphos-agent`; only Go standard library packages are currently used.
 - `Makefile` — local test/build targets; inspect it before changing release commands.
 - `deploy/euryphos-agent.service` — initial native systemd unit for Linux endpoints; currently runs as root for system-wide inventory and the initial service executor.
-- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and parameterized user-based enrollment (`--server-url`, `--enrollment-username`, `--allow-http`, `--non-interactive`). Enrollment password is requested through hidden terminal input or passed temporarily in `EURYPHOS_ENROLLMENT_PASSWORD`; it is never stored in the agent config.
+- `scripts/install.sh` — Linux source/prebuilt-binary installer with install, upgrade, repair, uninstall, explicit credential-purge modes, and shared-bootstrap enrollment. It reads `EURYPHOS_AGENT_BOOTSTRAP_TOKEN` from the environment or a hidden terminal prompt, passes it only to the one-shot enrollment process, and never stores it in Agent configuration.
 - `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with a SHA-256 manifest; no versioned release has been published yet.
 - `README.md` — concise repository landing page.
 - `docs/PROJECT_HANDOFF.md` — this detailed continuation document.
@@ -470,11 +470,11 @@ The matching server endpoint and regression tests are on server commits `bffde59
 
 ## 8. Current HTTP API contract
 
-All bodies are JSON. Enrollment uses an individual account's username/password in the request body. Device requests use `Authorization: Bearer <device-token>`. The current contract is early and not yet versioned/stable.
+All bodies are JSON. The transitional HTTPS enrollment request carries the shared bootstrap credential in its Authorization bearer header; device requests use the returned per-device bearer while the legacy polling API remains. The approved normal identity is the individual Server-issued certificate on NATS WSS/TLS. The current HTTP contract is transitional and not yet versioned/stable.
 
 ### Agent-to-server
 
-- `POST /api/v1/enrollment` — account credentials plus hostname, OS family and OS version; accepts active `admin`/`enroller` users and receives `device_id`, unique `device_token`, and pending approval state.
+- `POST /api/v1/enrollment` — shared bootstrap bearer plus hostname, OS family and OS version; when the Server bootstrap secret is configured, returns a new `device_id`, per-device transitional `device_token`, and `approved` status. The shared secret is never returned.
 - `POST /api/v1/devices/{id}/heartbeat` — device bearer; sends lightweight host/OS metadata. Server presence timestamps are server-derived.
 - `POST /api/v1/devices/{id}/inventory` — device bearer; sends `category`, JSON `payload`, and `observed_at`; server records its own receipt time.
 - `GET /api/v1/devices/{id}/jobs/next` — device bearer; atomically claims at most one queued job target or returns `{"job":null}`. A delivered job contains `claim_id` and incrementing `attempt`.
@@ -542,7 +542,7 @@ The repository now has `deploy/euryphos-agent.service` and `scripts/install.sh`.
 - Fedora/Nobara-family use dnf to install Go/jq as needed.
 - Bazzite/Atomic hosts are not modified through rpm-ostree package layering. Provide Go/jq for source builds or jq for prebuilt packages; the generic service integration still needs explicit Bazzite validation.
 - Direct Debian/Ubuntu/Mint install command (run as root; no `sudo` or Git required): `apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | bash -s -- install`. The bootstrap downloads the public `main` source archive and re-enters the full installer. Other supported Linux families must install curl/CA certificates with their package manager first.
-- CURRENT LEGACY INSTALLER: first install prompts for the HTTPS API URL, enrollment username and hidden password; old HTTP test exceptions remain in source but are not an approved deployment mode. This installer workflow is transitional and will be replaced by broker endpoint configuration, dedicated NATS trust and restricted bootstrap credential. The password is used for one request and never written to disk.
+- CURRENT TRANSITIONAL INSTALLER: first install prompts for the HTTPS API URL and shared Agent bootstrap credential (hidden input) or accepts `EURYPHOS_AGENT_BOOTSTRAP_TOKEN` in the environment. The credential is used only for one enrollment request and never written to disk. Broker endpoint configuration, dedicated NATS trust and NATS-native bootstrap remain to be integrated.
 - The Linux service runs as root in accordance with the owner-approved privileged Agent requirement. Windows SYSTEM service implementation and security hardening remain incomplete.
 - **CURRENT LEGACY IMPLEMENTATION — OWNER MISMATCH:** a pending device is created and still requires manual Server approval. Remove this gate under DEC-016.
 - `upgrade` preserves the config/device credential and the prior service active/enabled state. It installs into a new version directory and restores the old symlink if the new service cannot start. `repair` ensures the service is enabled/running. `uninstall` keeps the config; `uninstall --purge` deletes it after an exact typed confirmation.
@@ -655,7 +655,7 @@ Work in this order unless fresh CI evidence reveals another blocker. The current
 
 - Audit every Agent source file, platform provider, installer, service definition, test and release workflow against the current Server Owner Decision Register and Agent handoff.
 - Replace direct HTTP enrollment/heartbeat/inventory/job polling/result reporting with the approved persistent outbound native NATS WSS/TLS connection. The Agent must not poll or accept inbound Server connections.
-- Replace the current username/password enrollment and pending-approval path with the restricted shared-bootstrap enrollment, Server-assigned permanent device UUID and unique revocable device certificate. A valid authorized bootstrap must not require a second manual device approval.
+- Complete the restricted shared-bootstrap enrollment by migrating it from the transitional HTTPS route to the NATS-native bootstrap exchange, then add Server-assigned permanent device UUID and unique revocable device certificate activation. A valid authorized bootstrap must not require a second manual device approval.
 - Implement the approved Core NATS/JetStream split: transient presence/events on Core NATS; durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results on JetStream; chunked package content through JetStream Object Store.
 - **COMPLETE (bounded):** Move the single PendingJob journal out of JSON configuration into encrypted local SQLite. The journal uses AES-256-GCM with logical-key AAD; Unix keys are owner-only files and Windows keys are DPAPI-protected. Legacy PendingJob data is migrated, conflicts/missing keys fail closed, and restart recovery is tested.
 - **REMAINING:** Extend the journal to per-instruction execution/result records, delivery deadlines and cancellation tombstones/reconciliation state; the current SQLite increment only covers PendingJob.
@@ -962,7 +962,7 @@ The live test is skipped during normal CI. It changes the test device's last-see
 - Device heartbeat, inventory, job claim/result and claim-reconciliation requests use that dedicated URL when configured. Enrollment and the one-time approved-device certificate request remain on the existing HTTPS origin.
 - The dedicated transport presents the endpoint's protected P-256 key and issued leaf-plus-intermediate chain. The chain and key are re-read and checked against the exact device ID, URI SAN, client-auth EKU, key usage, issuer relationship and validity window at each TLS handshake.
 - Device API requests on the dedicated listener contain **no bearer Authorization header**. If the certificate is missing, malformed, expired or cannot be loaded, the request fails closed; it does not retry or fall back to the bearer endpoint.
-- While the endpoint is awaiting administrator approval, it retries certificate issuance over the existing HTTPS enrollment origin and does not send normal device API traffic over the legacy bearer route when dedicated mTLS is configured.
+- After automatic bootstrap authorization, it retries certificate issuance over the existing HTTPS enrollment origin and does not send normal device API traffic over the legacy bearer route when dedicated mTLS is configured.
 - Both the dedicated listener URL and the enrollment/certificate-issuance origin must use HTTPS when mTLS mode is enabled, even if the local legacy HTTP test exception is otherwise set. Existing `server_ca_file` trust is reused for listener server-certificate verification; normal hostname and chain verification remain enabled. Redirects remain refused.
 - The implementation is currently Linux-only because Windows DPAPI-backed and macOS Keychain-backed device private-key storage are not implemented.
 - Added tests for certificate presentation, bearer-header absence, dedicated-listener routing and refusal to fall back when the client certificate is unavailable.
