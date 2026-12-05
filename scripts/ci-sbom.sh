@@ -92,7 +92,7 @@ for tool in syft grant; do
     grant) version="$GRANT_VERSION" ;;
   esac
   module_list="$ARTIFACT_DIR/$tool-modules.txt"
-  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/${tool}_${version}_linux_amd64.sbom" | sort -u > "$module_list"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains(".")) and .name != "golang.org/toolchain") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/${tool}_${version}_linux_amd64.sbom" | sort -u > "$module_list"
   while IFS= read -r module_version; do
     [[ -n "$module_version" ]] || continue
     go mod download "$module_version" >/dev/null
