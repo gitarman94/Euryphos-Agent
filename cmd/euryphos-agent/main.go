@@ -239,7 +239,7 @@ func normalizeJobTimeoutSeconds(value int) int {
 
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
-	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
+	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	flag.Parse()
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
@@ -295,7 +295,7 @@ func main() {
 		return
 	}
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
-		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
+		fatal("Device credentials are missing. Run the installer with the shared Agent bootstrap credential to enroll this endpoint.")
 	}
 	journal, err := openAgentStateJournal(*configPath)
 	if err != nil {
