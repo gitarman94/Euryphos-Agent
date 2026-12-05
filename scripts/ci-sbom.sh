@@ -112,6 +112,7 @@ export SYFT_GOLANG_SEARCH_REMOTE_LICENSES=true
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
+syft "$TOOLS_DIR/bin/govulncheck" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
 syft dir:. --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
@@ -148,9 +149,9 @@ verify_module_inventory() {
 }
 
 verify_module_inventory "$ARTIFACT_DIR/project-modules.txt" "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json"
-verify_module_inventory "$ARTIFACT_DIR/govulncheck-modules.txt" "$ARTIFACT_DIR/govulncheck.spdx.json"
+verify_module_inventory "$ARTIFACT_DIR/govulncheck-modules.txt" "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
 run_grant_check .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json" "$ARTIFACT_DIR/project-module-license-report.txt"
-run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
 
 # Grant consumes Syft's native SBOM format. Avoid experimental format
 # conversion here because conversion can discard license metadata.
