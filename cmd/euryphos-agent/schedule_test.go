@@ -78,3 +78,54 @@ func TestZeroStaggerDisablesAddedStartupAndRetryDelay(t *testing.T) {
 	if err != nil || retry != 30*time.Second { t.Fatalf("retry delay=%s err=%v", retry, err) }
 }
 
+
+
+func TestRandomizedCheckinDelayPreservesCadenceWithBoundedJitter(t *testing.T) {
+	interval := 30 * time.Second
+	stagger := 10 * time.Minute
+	delay, err := randomizedCheckinDelayWithSource(interval, stagger, func(limit *big.Int) (*big.Int, error) {
+		want := int64(interval/4) + 1
+		if limit.Int64() != want {
+			t.Fatalf("check-in jitter limit=%s, want %d", limit, want)
+		}
+		return new(big.Int).Sub(limit, big.NewInt(1)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delay != interval+interval/4 {
+		t.Fatalf("check-in delay=%s, want upper bounded delay %s", delay, interval+interval/4)
+	}
+}
+
+func TestRandomizedCheckinDelayHonorsSmallerStagger(t *testing.T) {
+	interval := 120 * time.Second
+	stagger := 7 * time.Second
+	delay, err := randomizedCheckinDelayWithSource(interval, stagger, func(limit *big.Int) (*big.Int, error) {
+		if limit.Int64() != int64(stagger)+1 {
+			t.Fatalf("check-in jitter limit=%s", limit)
+		}
+		return big.NewInt(int64(stagger)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delay != interval+stagger {
+		t.Fatalf("check-in delay=%s, want %s", delay, interval+stagger)
+	}
+}
+
+func TestRandomizedInventoryDelaySpreadsWorkAcrossFullStagger(t *testing.T) {
+	delay, err := randomizedInventoryDelayWithSource(15*time.Minute, 10*time.Minute, func(limit *big.Int) (*big.Int, error) {
+		if limit.Int64() != int64(10*time.Minute)+1 {
+			t.Fatalf("inventory jitter limit=%s", limit)
+		}
+		return big.NewInt(int64(10 * time.Minute)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delay != 25*time.Minute {
+		t.Fatalf("inventory delay=%s, want 25m", delay)
+	}
+}
