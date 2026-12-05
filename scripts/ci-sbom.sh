@@ -113,6 +113,8 @@ syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 syft "$TOOLS_DIR/bin/govulncheck" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
+syft "$TOOLS_DIR/bin/syft" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/syft-go-modules.spdx.json"
+syft "$TOOLS_DIR/bin/grant" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/grant-go-modules.spdx.json"
 syft dir:. --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
@@ -155,8 +157,8 @@ run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck
 
 # Grant consumes Syft's native SBOM format. Avoid experimental format
 # conversion here because conversion can discard license metadata.
-run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/syft-license-report.txt"
-run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/grant-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft-go-modules.spdx.json" "$ARTIFACT_DIR/syft-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant-go-modules.spdx.json" "$ARTIFACT_DIR/grant-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
