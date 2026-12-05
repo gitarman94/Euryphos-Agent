@@ -81,7 +81,7 @@ type Client struct {
 	agentHTTP                  *http.Client
 	configPath                 string
 	journal                    *agentstate.Journal
-	lastInventoryAt            time.Time
+	nextInventoryAt            time.Time
 	lastDeviceCertificateAttempt time.Time
 	heartbeatPayload           map[string]any
 }
@@ -312,6 +312,7 @@ func main() {
 	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
 	}
+	c.scheduleNextInventory()
 	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
 	var consecutiveFailures uint32
 	for {
@@ -320,10 +321,14 @@ func main() {
 		cancel()
 		if cycleErr == nil {
 			consecutiveFailures = 0
-			// The random startup offset establishes a per-Agent phase. Keep
-			// the configured cadence intact rather than adding up to 10 minutes
-			// to every successful check-in.
-			time.Sleep(interval)
+			// Independently jitter each routine check-in while capping the
+			// added delay at 25% of the configured heartbeat interval.
+			checkinDelay, delayErr := randomizedCheckinDelay(interval, staggerWindow)
+			if delayErr != nil {
+				fmt.Fprintln(os.Stderr, "Euryphos agent: check-in jitter unavailable:", delayErr)
+				checkinDelay = interval
+			}
+			time.Sleep(checkinDelay)
 			continue
 		}
 		fmt.Fprintln(os.Stderr, "Euryphos agent:", cycleErr)
@@ -447,14 +452,24 @@ func (c *Client) cycle(ctx context.Context) error {
 		return c.runClaimedJob(ctx, next.Job.Payload)
 	}
 
-	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
-	if c.lastInventoryAt.IsZero() || time.Since(c.lastInventoryAt) >= interval {
+	if c.nextInventoryAt.IsZero() || !time.Now().Before(c.nextInventoryAt) {
 		if err := c.uploadInventory(ctx); err != nil {
 			return err
 		}
-		c.lastInventoryAt = time.Now()
+		c.scheduleNextInventory()
 	}
 	return nil
+}
+
+func (c *Client) scheduleNextInventory() {
+	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
+	stagger := time.Duration(c.cfg.RandomStaggerSeconds) * time.Second
+	delay, err := randomizedInventoryDelay(interval, stagger)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Euryphos agent: inventory schedule jitter unavailable:", err)
+		delay = interval
+	}
+	c.nextInventoryAt = time.Now().Add(delay)
 }
 
 func (c *Client) uploadInventory(ctx context.Context) error {
@@ -565,7 +580,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 			failureCode = "inventory_refresh_failed"
 			result = map[string]any{"message": err.Error()}
 		} else {
-			c.lastInventoryAt = time.Now()
+			c.scheduleNextInventory()
 			state = "succeeded"
 			result = map[string]any{"message": "Inventory refreshed"}
 		}
