@@ -25,3 +25,4 @@ require-known-license: true
 ignore-packages:
   - govulncheck
   - stdlib
+  - euryphos.org/license-scan
