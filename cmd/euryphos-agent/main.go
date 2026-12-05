@@ -591,7 +591,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		state, result, failureCode = executeAction(ctx, pending.Action, payload)
 	}
 	if ctx.Err() != nil {
-		state = "failed"
+		state = "indeterminate"
 		failureCode = "agent_interrupted_outcome_unknown"
 		result = map[string]any{
 			"message": "The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
@@ -685,7 +685,7 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	// The agent may have stopped before the action began or after the action
 	// took effect but before its result was durably saved. Without a local
 	// execution journal it is unsafe to replay, so record an uncertain failure.
-	pending.Status = "failed"
+	pending.Status = "indeterminate"
 	pending.Error = "agent_interrupted_outcome_unknown"
 	pending.Result = map[string]any{
 		"message": "The agent restarted with an unfinished delivery. Its execution outcome is unknown, so the action was not automatically repeated.",
@@ -727,7 +727,7 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if state == "failed" && failureCode != "" {
+	if (state == "failed" || state == "indeterminate") && failureCode != "" {
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
