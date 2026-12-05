@@ -1,9 +1,9 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-03  
+**Snapshot date:** 2026-12-05  
 **Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
-**Open:** Agent certificate staging PR #11; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
+**Open:** Agent certificate staging PR #11; DEC-085 TLS prototype PR #13 is draft and blocked; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
 **Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
@@ -13,7 +13,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-03):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
+**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
 
 
 | Topic | Current position |
@@ -1242,3 +1242,13 @@ The random startup offset is applied once before either one-shot enrollment or t
 Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a TLS configuration prototype that sends a routing-only SNI name and uses a mandatory `VerifyConnection` callback to verify the broker PKIX chain, validity, ServerAuth purpose and exact SPIFFE URI. Its tests exercise a real Go TLS/mTLS handshake, URI-only broker certificates without DNS/IP SANs, wrong broker identities, cross-deployment allowlists, strict PEM/URI parsing, and defensive isolation of the allowlist and trust-root pool.
 
 **Security decision blocker:** this prototype sets `InsecureSkipVerify=true` to suppress Go's DNS/IP name matcher. The current owner-approved DEC-053 text explicitly prohibits `InsecureSkipVerify`. The prototype therefore conflicts with the current approved security rule and is **PROPOSED — NOT APPROVED**. Do not merge, integrate or ship it until the owner explicitly clarifies/changes that rule or a different implementation satisfies it. The branch also does not yet implement a persistent NATS WSS client or a real NATS WebSocket protocol handshake; passing TLS tests is not transport qualification.
+
+
+## Continuation checkpoint — 2026-12-05
+
+- Agent `main` latest observed commit: `8869412394383c8261f40903643a50a252d143bb`. Its Go validation passed; its FOSS supply-chain job failed.
+- Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13), head `5183670bbd11000a7cbd9564dc92fe5f1127342f`, contains the proposed DEC-085 custom broker verifier. Go validation passed; the supply-chain job failed because the scanner-source SBOM still contains unresolved/unknown license evidence and GPL-2.0-only findings not admitted by the current strict policy.
+- PR #13 uses `InsecureSkipVerify=true` with a mandatory custom `VerifyConnection` callback to perform PKIX chain/validity, ServerAuth-only EKU and exact SPIFFE URI allowlist verification while sending DNS SNI for routing. This is a technical proposal only and conflicts with the currently recorded `InsecureSkipVerify=false` requirement. Do not merge, ship or describe it as approved.
+- The Go TLS API constraint is confirmed: with `InsecureSkipVerify=false`, a non-empty `ServerName` triggers DNS/IP name verification; an empty `ServerName` is rejected before custom verification. The current proposal changes the verifier mode and therefore needs explicit owner approval. No silent policy change is permitted.
+- The SBOM failure must be resolved from exact package/license evidence. Do not broadly allow unknown licenses, suppress packages or treat a scanner's license as covering all its transitive dependencies. The scanner-source inventory currently captures unrelated fixture/license files and needs a precise review of package attribution before policy changes.
+- Persistent Agent NATS/WSS runtime and bootstrap remain unimplemented. Continue safe, independent Agent work while the DEC-085 trust decision and FOSS scanner gate remain open.
