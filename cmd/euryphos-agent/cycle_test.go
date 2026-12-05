@@ -541,8 +541,8 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	if !reflect.DeepEqual(categories, want) {
 		t.Fatalf("inventory categories = %#v, want %#v", categories, want)
 	}
-	if client.lastInventoryAt.IsZero() || time.Since(client.lastInventoryAt) > time.Minute {
-		t.Fatalf("inventory upload timestamp was not updated: %v", client.lastInventoryAt)
+	if client.nextInventoryAt.IsZero() || !time.Now().Before(client.nextInventoryAt) {
+		t.Fatalf("successful inventory refresh did not schedule the next full inventory: %v", client.nextInventoryAt)
 	}
 	configBytes, err := os.ReadFile(configPath)
 	if err != nil {
