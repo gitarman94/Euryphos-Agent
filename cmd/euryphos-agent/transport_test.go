@@ -101,6 +101,30 @@ func TestAgentHTTPClientRequiresHybridPQC(t *testing.T) {
 	}
 }
 
+func TestAgentHTTPClientNegotiatesHybridPQC(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	serverTransport := server.Client().Transport.(*http.Transport)
+	client := newHTTPClientWithRoots(serverTransport.TLSClientConfig.RootCAs)
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("PQC HTTPS request failed: %v", err)
+	}
+	defer response.Body.Close()
+	if response.TLS == nil || response.TLS.Version != tls.VersionTLS13 || response.TLS.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("negotiated TLS state = %+v, want TLS 1.3 with X25519MLKEM768", response.TLS)
+	}
+}
+
 func TestAgentHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	targetHit := make(chan struct{}, 1)
 	insecureTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
