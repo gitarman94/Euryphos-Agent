@@ -88,7 +88,7 @@ The following records separate confirmed direction from current implementation a
 
 - The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists in the legacy API path. Remove it as that path is retired; the selected Agent transport is NATS WSS/TLS on TCP 443.
 - The Server main branch still has opt-in browser HTTPS and a plaintext compatibility listener, pending PR #51 and Debian 13 qualification. The Agent must not use that listener.
-- Legacy HTTPS API trust uses normal hostname and chain verification. The target NATS WSS transport uses a separate NATS trust root; it validates chain, validity, server-auth purpose and the provisioned NATS trust root without DNS hostname/SAN matching.
+- Legacy HTTPS API trust uses normal hostname and chain verification. Target NATS WSS trust uses the dedicated NATS root, standard DNS hostname/SAN + chain/validity/ServerAuth validation and an exact SPIFFE URI SAN check under DEC-088.
 - Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
 - The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
 - NATS broker/Master health-probe foundations exist. The Agent's persistent NATS connection, broker trust, device subject ACLs, message contracts and reconnect delivery are not implemented yet.
