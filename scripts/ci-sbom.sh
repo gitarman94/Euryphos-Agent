@@ -167,6 +167,8 @@ verify_module_inventory() {
 
 verify_module_inventory "$ARTIFACT_DIR/project-modules.txt" "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json"
 verify_module_inventory "$ARTIFACT_DIR/govulncheck-modules.txt" "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
+verify_module_inventory "$ARTIFACT_DIR/syft-modules.txt" "$ARTIFACT_DIR/syft-go-modules.spdx.json"
+verify_module_inventory "$ARTIFACT_DIR/grant-modules.txt" "$ARTIFACT_DIR/grant-go-modules.spdx.json"
 run_grant_check .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-agent-go-modules.spdx.json" "$ARTIFACT_DIR/project-module-license-report.txt"
 run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
 
