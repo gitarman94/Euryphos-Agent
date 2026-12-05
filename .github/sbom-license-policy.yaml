@@ -3,8 +3,13 @@
 allow:
   - Apache-2.0
   - MIT
+  - BSD-1-Clause
   - BSD-2-Clause
   - BSD-3-Clause
+  - MPL-2.0
+  - GPL-2.0-only
+  - GPL-2.0-or-later
+  - BSD-2-Clause-Views
   - ISC
   - 0BSD
   - CC0-1.0
