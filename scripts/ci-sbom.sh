@@ -159,6 +159,10 @@ syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 
+# The staged module trees contain only each module's canonical root LICENSE.
+# Do not let Syft rediscover auxiliary test/fixture licenses from the full Go
+# module cache and incorrectly attribute them to the shipped module.
+export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=false
 syft "dir:$PROJECT_LICENSE_SCAN_DIR" \
   --select-catalogers go \
   --exclude '**/testdata/**' \
