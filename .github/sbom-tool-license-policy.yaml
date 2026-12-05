@@ -1,0 +1,25 @@
+# CI-only SBOM toolchain dependency policy.
+# These dependencies are not shipped with Euryphos. Require recognized FOSS/open
+# licenses while permitting copyleft terms for the build-time scanner toolchain.
+# The product/runtime dependency policy remains stricter in sbom-license-policy.yaml.
+allow:
+  - Apache-2.0
+  - MIT
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - BSD-2-Clause-Views
+  - ISC
+  - 0BSD
+  - CC0-1.0
+  - CC-BY-4.0
+  - CC-BY-SA-4.0
+  - Unlicense
+  - Zlib
+  - BSL-1.0
+  - Unicode-DFS-2016
+  - MPL-2.0
+  - GPL-2.0-only
+  - LGPL-3.0-only
+require-license: true
+require-known-license: true
+ignore-packages: []
