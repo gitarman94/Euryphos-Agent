@@ -38,6 +38,10 @@ func TestVerifyServerCompatibleMLDSA87Envelope(t *testing.T) {
 	if err := Verify(privateKey.PublicKey(), keyID, purpose, manifest, parsed); err != nil {
 		t.Fatalf("verify server-compatible signature: %v", err)
 	}
+	parsed.Signature = parsed.Signature[:8] + "\n" + parsed.Signature[8:]
+	if err := Verify(privateKey.PublicKey(), keyID, purpose, manifest, parsed); err == nil {
+		t.Fatal("non-canonical base64 signature was accepted")
+	}
 }
 
 func TestVerifyRejectsModifiedManifestAndPurpose(t *testing.T) {
