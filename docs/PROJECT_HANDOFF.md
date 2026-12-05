@@ -1304,3 +1304,8 @@ The first Agent Go validation after randomized scheduling integration caught two
 
 
 **Product license-scan correction:** the first runtime import-graph report flagged `modernc.org/ccgo/v3` because recursive source scanning attributed GPL test-corpus files to the entire module. The module's published root license is BSD-3-Clause (pkg.go.dev identifies v3.17.0 as BSD-3-Clause); the GPL test corpus is not part of the imported package's root license. The scanner now stages each module's root `go.mod` and root license declarations only, excluding nested test fixtures and third-party notice files from the module-level license attribution. The full source SBOM and module-version inventory remain retained separately. Product licensing remains strict and no GPL exception was added.
+
+
+## SBOM license-classification correction — 2026-12-05
+
+The first post-syntax-fix supply-chain run correctly rejected two staged module records because the staging step copied auxiliary root-level license files alongside each module's canonical license. This caused Syft to classify `modernc.org/libc` and `modernc.org/ccgo/v3` as GPL/LGPL despite their canonical BSD-3-Clause module licenses. The staging step now copies only the first available canonical root license (`LICENSE`, `LICENSE.txt`, `LICENSE.md`, or `COPYING`); complete source SBOMs remain retained separately. This is a classification correction, not a policy exception: no GPL/LGPL allowance or package ignore was added. Go tests, vet, Linux build and Windows/macOS cross-builds passed on the preceding commit; supply-chain validation of this correction remains pending.
