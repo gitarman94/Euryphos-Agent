@@ -160,6 +160,7 @@ build_scanner_module_license_sbom() {
   {
     printf 'module euryphos-scanner-license-inventory\n\ngo 1.23.0\n\nrequire (\n'
     jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom" |
+      LC_ALL=C sort -u |
       while IFS="$(printf '\t')" read -r module version; do
         [[ -n "$module" && -n "$version" ]] || continue
         printf '  %s %s\n' "$module" "$version"
