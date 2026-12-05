@@ -29,7 +29,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/anchore/go-version/blob/master/LICENSE",
+    "source": "https://github.com/anchore/go-version/blob/18adb9c92b9b/LICENSE",
     "basis": "Upstream license file is MPL-2.0."
   },
   {
@@ -113,7 +113,7 @@
     "tools": [
       "syft"
     ],
-    "source": "https://github.com/cyberphone/json-canonicalization/blob/master/LICENSE",
+    "source": "https://github.com/cyberphone/json-canonicalization/blob/19d51d7fe467/LICENSE",
     "basis": "The upstream LICENSE explicitly applies Apache-2.0."
   },
   {
@@ -198,7 +198,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/hashicorp/aws-sdk-go-base/blob/master/LICENSE",
+    "source": "https://github.com/hashicorp/aws-sdk-go-base/blob/v2.0.0-beta.74/LICENSE",
     "basis": "Upstream HashiCorp license is MPL-2.0."
   },
   {
@@ -308,7 +308,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/spdx/tools-golang/blob/master/LICENSE.code",
+    "source": "https://github.com/spdx/tools-golang/blob/v0.6.0-rc4/LICENSE.code",
     "basis": "Upstream LICENSE.code dual-licenses the source code under Apache-2.0 or GPL-2.0-or-later; documentation has a separate CC-BY-4.0 license and is not software code."
   },
   {
@@ -319,7 +319,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/xi2/xz/blob/master/LICENSE",
+    "source": "https://github.com/xi2/xz/blob/48954b6210f8/LICENSE",
     "basis": "The upstream LICENSE explicitly places the package files in the public domain."
   },
   {
@@ -351,7 +351,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "source": "https://pkg.go.dev/modernc.org/libc@v1.79.0",
     "basis": "The upstream transitive license inventory identifies modernc.org/libc as BSD-3-Clause and musl libc as MIT; the detected GPL text is not the module's software license."
   },
   {
@@ -362,7 +362,7 @@
       "syft",
       "grant"
     ],
-    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "source": "https://pkg.go.dev/modernc.org/memory@v1.12.1",
     "basis": "The upstream transitive license inventory identifies modernc.org/memory and its code as BSD-3-Clause; a separate logo attribution notice is not code."
   },
   {
@@ -372,7 +372,7 @@
     "tools": [
       "grant"
     ],
-    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "source": "https://pkg.go.dev/modernc.org/sqlite@v1.61.0",
     "basis": "The module is BSD-3-Clause; its included SQLite code is public domain and sqlite-vec is MIT."
   },
   {
@@ -382,7 +382,7 @@
     "tools": [
       "syft"
     ],
-    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "source": "https://pkg.go.dev/modernc.org/sqlite@v1.61.1",
     "basis": "The module is BSD-3-Clause; its included SQLite code is public domain and sqlite-vec is MIT."
   }
 ]
