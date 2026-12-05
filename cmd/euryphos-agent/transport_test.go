@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -113,8 +114,9 @@ func TestAgentHTTPClientNegotiatesHybridPQC(t *testing.T) {
 	server.StartTLS()
 	defer server.Close()
 
-	serverTransport := server.Client().Transport.(*http.Transport)
-	client := newHTTPClientWithRoots(serverTransport.TLSClientConfig.RootCAs)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client := newHTTPClientWithRoots(roots)
 	response, err := client.Get(server.URL)
 	if err != nil {
 		t.Fatalf("PQC HTTPS request failed: %v", err)
