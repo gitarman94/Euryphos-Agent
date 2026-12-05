@@ -151,7 +151,7 @@ run_grant_check() {
     echo "Grant did not load any packages from $sbom; refusing a false-green license check" >&2
     return 1
   }
-  grep -Eq 'Scanned for license compliance[[:space:]]+\[[1-9][0-9]* packages\]' "$report" || {
+  grep -Eq 'Scanned for license compliance[[:space:]]+\[[1-9][0-9]* packages' "$report" || {
     echo "Grant did not scan any packages from $sbom; refusing a false-green license check" >&2
     return 1
   }
