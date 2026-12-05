@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -82,6 +84,46 @@ func TestTransportValidationErrorIsActionable(t *testing.T) {
 	err := validateServerURL("http://192.0.2.10", false)
 	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
 		t.Fatalf("expected actionable HTTPS-only rejection, got %v", err)
+	}
+}
+
+func TestAgentHTTPClientRequiresHybridPQC(t *testing.T) {
+	client := newHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil {
+		t.Fatal("Agent HTTPS client has no explicit TLS policy")
+	}
+	config := transport.TLSClientConfig
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("Agent HTTPS TLS version range=%d-%d, want TLS 1.3 only", config.MinVersion, config.MaxVersion)
+	}
+	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("Agent HTTPS key exchanges=%v, want only X25519MLKEM768", config.CurvePreferences)
+	}
+}
+
+func TestAgentHTTPClientNegotiatesHybridPQC(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client := newHTTPClientWithRoots(roots)
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("PQC HTTPS request failed: %v", err)
+	}
+	defer response.Body.Close()
+	if response.TLS == nil || response.TLS.Version != tls.VersionTLS13 || response.TLS.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("negotiated TLS state = %+v, want TLS 1.3 with X25519MLKEM768", response.TLS)
 	}
 }
 

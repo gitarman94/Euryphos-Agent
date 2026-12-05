@@ -47,7 +47,7 @@ func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024}, ClientAuth: tls.RequireAnyClientCert}
 	server.StartTLS()
 	defer server.Close()
 
@@ -58,6 +58,12 @@ func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 	}
 	serverTransport := server.Client().Transport.(*http.Transport)
 	agentTransport := agentHTTP.Transport.(*http.Transport)
+	if agentTransport.TLSClientConfig.MinVersion != tls.VersionTLS13 || agentTransport.TLSClientConfig.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("Agent mTLS version range = %d-%d, want TLS 1.3 only", agentTransport.TLSClientConfig.MinVersion, agentTransport.TLSClientConfig.MaxVersion)
+	}
+	if len(agentTransport.TLSClientConfig.CurvePreferences) != 1 || agentTransport.TLSClientConfig.CurvePreferences[0] != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("Agent mTLS key exchanges = %v, want only SecP384r1MLKEM1024", agentTransport.TLSClientConfig.CurvePreferences)
+	}
 	agentTransport.TLSClientConfig.RootCAs = serverTransport.TLSClientConfig.RootCAs
 
 	client := &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, configPath: configPath}
@@ -92,7 +98,7 @@ func TestDeviceMTLSDoesNotFallBackWhenCertificateMissing(t *testing.T) {
 		t.Error("mTLS endpoint must not receive a request without a client certificate")
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	mtls.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	mtls.TLS = &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024}, ClientAuth: tls.RequireAnyClientCert}
 	mtls.StartTLS()
 	defer mtls.Close()
 
