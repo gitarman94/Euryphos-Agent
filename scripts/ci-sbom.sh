@@ -128,8 +128,10 @@ syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 syft "$TOOLS_DIR/bin/govulncheck" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
-syft "$TOOLS_DIR/bin/syft" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/syft-go-modules.spdx.json"
-syft "$TOOLS_DIR/bin/grant" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/grant-go-modules.spdx.json"
+stage_tool_modules "$ARTIFACT_DIR/syft-modules.txt" "$TOOLS_DIR/license-scan/syft"
+stage_tool_modules "$ARTIFACT_DIR/grant-modules.txt" "$TOOLS_DIR/license-scan/grant"
+SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=false SYFT_GOLANG_SEARCH_REMOTE_LICENSES=false syft "dir:$TOOLS_DIR/license-scan/syft" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/syft-go-modules.spdx.json"
+SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=false SYFT_GOLANG_SEARCH_REMOTE_LICENSES=false syft "dir:$TOOLS_DIR/license-scan/grant" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/grant-go-modules.spdx.json"
 syft dir:. --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
@@ -151,6 +153,39 @@ run_grant_check() {
   }
 }
 
+stage_tool_modules() {
+  local module_list="$1" destination="$2"
+  local replace_file="$destination/replacements.txt"
+  mkdir -p "$destination"
+  : > "$replace_file"
+  {
+    printf "module euryphos.org/license-scan\\n\\ngo 1.27.4\\n\\nrequire (\\n"
+    while IFS= read -r module_version; do
+      [[ -n "$module_version" ]] || continue
+      module_path="${module_version%@*}"
+      version="${module_version##*@}"
+      module_json="$(go mod download -json "$module_version")"
+      module_dir="$(printf "%s" "$module_json" | jq -r ".Dir // empty")"
+      [[ -n "$module_dir" && -d "$module_dir" ]] || { echo "Module source unavailable for $module_version" >&2; return 1; }
+      target_name="$(printf "%s" "$module_version" | sha256sum | cut -c1-20)"
+      target_dir="$destination/$target_name"
+      mkdir -p "$target_dir"
+      printf "module %s\\n" "$module_path" > "$target_dir/go.mod"
+      find "$module_dir" -maxdepth 1 -type f \\
+        \\( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \\
+           -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \\) \\
+        ! -iname '*3rd-party*' ! -iname '*third-party*' \\
+        -exec cp -n {} "$target_dir/" \\;
+      if [[ -d "$module_dir/LICENSES" ]]; then cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"; fi
+      printf "  %s %s\\n" "$module_path" "$version"
+      printf "  %s => ./%s\\n" "$module_path" "$target_name" >> "$replace_file"
+    done < "$module_list"
+    printf ")\\n\\nreplace (\\n"
+    cat "$replace_file"
+    printf ")\\n"
+  } > "$destination/go.mod"
+  rm -f "$replace_file"
+}
 verify_module_inventory() {
   local module_list="$1" sbom="$2" module_version module_path version
   while IFS= read -r module_version; do
