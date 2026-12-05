@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -112,5 +113,24 @@ func TestAgentHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	case <-targetHit:
 		t.Fatal("agent followed an HTTPS redirect to an unencrypted HTTP endpoint")
 	default:
+	}
+}
+
+
+func TestAgentHTTPSClientRequiresBrowserHybridTLS(t *testing.T) {
+	client := newHTTPClientWithRoots(nil)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil {
+		t.Fatal("Agent HTTPS client must install an explicit TLS policy")
+	}
+	cfg := transport.TLSClientConfig
+	if cfg.MinVersion != tls.VersionTLS13 || cfg.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("Agent HTTPS client TLS versions = 0x%04x..0x%04x, want TLS 1.3 only", cfg.MinVersion, cfg.MaxVersion)
+	}
+	if len(cfg.CurvePreferences) != 1 || cfg.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("Agent HTTPS client curve preferences = %v, want X25519 + ML-KEM-768 only", cfg.CurvePreferences)
+	}
+	if cfg.InsecureSkipVerify {
+		t.Fatal("Agent HTTPS client must retain standard certificate and hostname verification")
 	}
 }
