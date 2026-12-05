@@ -1260,3 +1260,17 @@ Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a 
 - PR #13 Go validation, vet, Linux build and Windows/macOS cross-builds passed on the tested head. The revised scanner SBOM/license workflow reached all three scanner-license checks with no denied packages, but the run was cancelled by a subsequent commit before a final successful workflow conclusion. The current PR head has fresh validation pending; do not report the supply-chain gate as passed until that run completes.
 - The PR #13 branch revises the scanner gate to use checksum-verified official Syft/Grant SBOMs, scoped Go module inventories, exact package/version license evidence with upstream source links, and retained SBOM/report artifacts. Its last complete run reached all three scanner-license checks with no denied packages but was cancelled by a later commit; final CI on the current PR head is still required. The current main branch supply-chain gate remains failing. Unknown licenses must not be blanket-allowed and no package may be suppressed.
 - Persistent Agent NATS/WSS runtime, per-device NATS ACLs, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification remain incomplete.
+
+
+## Randomized Agent scheduling implementation — 2026-12-05
+
+**Status: implemented on main; CI pending.** The legacy HTTP runtime now applies independent scheduling offsets rather than synchronized fixed timers:
+
+- Startup/enrollment begins after an independently generated uniform delay in `[0, random_stagger_seconds]`; default configured window remains 600 seconds.
+- Successful routine heartbeat/check-in cycles use a fresh random offset after the configured interval. To preserve the configured liveness envelope, the added offset is capped at the smaller of the configured stagger and 25% of the check-in interval. This is bounded jitter, not a replacement for the configured interval.
+- Full inventory synchronization is independently scheduled at the configured inventory interval plus a fresh uniform offset across the entire configured stagger window. The initial full inventory is no longer immediately due on every process restart. Explicit `inventory.refresh` jobs still run immediately and reset the next scheduled inventory time.
+- Failed cycles continue to use bounded equal-jitter exponential retry backoff, capped by the larger of the configured interval and stagger window.
+
+The scheduling helpers use cryptographic randomness and deterministic-source tests cover bounds and distribution windows. The default 600-second stagger is a legacy current default, not a universally approved production interval; the owner previously recommended at least 900 seconds for large deployments. Heartbeat interval and inventory interval remain customer-configurable and must be capacity-qualified. Policy sync cannot yet be scheduled independently because the policy runtime is not implemented. Urgent commands/notifications must arrive over the selected persistent NATS WSS/TLS transport when that transport is implemented; they must not wait for periodic check-in.
+
+Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d47b39563cb4db4`, `9e4d6c0e2f76135fd9412b7f49086395cca4d807`, `561fe816d5ec08b45ab4f4d2d1d60b89be86011d`.
