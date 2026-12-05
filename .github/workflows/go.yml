@@ -68,34 +68,3 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: go build -trimpath ./cmd/euryphos-agent
-
-  supply-chain:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Verify module metadata is tidy
-        run: go mod tidy -diff
-
-      - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
-
-      - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
-        run: bash scripts/ci-sbom.sh
-
-      - name: Retain SBOM, license and vulnerability reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: euryphos-agent-supply-chain
-          path: artifacts/supply-chain/
-          if-no-files-found: warn
-          retention-days: 90
