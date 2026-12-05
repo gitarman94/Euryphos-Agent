@@ -127,13 +127,22 @@ stage_module_sources() {
     # incorrectly attribute licenses from test fixtures and bundled third-party
     # notices to the whole Go module (e.g. modernc.org/ccgo/v3's BSD root license
     # versus GPL test corpus files). Full source SBOMs remain retained separately.
-    find "$module_dir" -maxdepth 1 -type f \
-      \( -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENSE-*' \
-         -o -iname 'COPYING' -o -iname 'COPYING.*' -o -iname 'NOTICE' -o -iname 'NOTICE.*' \) \
-      ! -iname '*3rd-party*' ! -iname '*third-party*' \
-      -exec cp -n {} "$target_dir/" \;
-    if [[ -d "$module_dir/LICENSES" ]]; then
-      cp -a "$module_dir/LICENSES" "$target_dir/LICENSES"
+    # Syft must see the module's canonical root license, not auxiliary
+    # bundled-license inventories such as LICENSE-GPL for test/generated code.
+    # Retain notices separately in the source SBOM; they are not module license
+    # declarations and must not override the canonical LICENSE file.
+    local license_file=""
+    for candidate in LICENSE LICENSE.txt LICENSE.md COPYING; do
+      if [[ -f "$module_dir/$candidate" ]]; then
+        license_file="$module_dir/$candidate"
+        break
+      fi
+    done
+    if [[ -n "$license_file" ]]; then
+      cp "$license_file" "$target_dir/LICENSE"
+    else
+      echo "No canonical root license file found for $module_version" >&2
+      return 1
     fi
   done < "$module_list"
 }
