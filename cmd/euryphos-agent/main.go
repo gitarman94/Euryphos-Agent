@@ -207,14 +207,14 @@ func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
-	if roots != nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    roots,
-		}
-		client.Transport = transport
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		RootCAs: roots,
 	}
+	client.Transport = transport
 	return client
 }
 
