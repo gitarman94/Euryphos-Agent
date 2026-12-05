@@ -134,7 +134,20 @@ syft "dir:$PROJECT_LICENSE_SCAN_DIR" \
   --exclude '**/.github/**' \
   --exclude '**/vendor/**' \
   -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+run_grant_check() {
+  local policy="$1" sbom="$2" report="$3"
+  grant check --config "$policy" "$sbom" 2>&1 | tee "$report"
+  grep -Eq 'Packages[[:space:]]+\[[1-9][0-9]* packages\]' "$report" || {
+    echo "Grant did not load any packages from $sbom; refusing a false-green license check" >&2
+    return 1
+  }
+  grep -Eq 'Scanned for license compliance[[:space:]]+\[[1-9][0-9]* packages\]' "$report" || {
+    echo "Grant did not scan any packages from $sbom; refusing a false-green license check" >&2
+    return 1
+  }
+}
+
+run_grant_check .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" "$ARTIFACT_DIR/project-module-license-report.txt"
 
 syft "dir:$GOVULNCHECK_LICENSE_SCAN_DIR" \
   --select-catalogers go \
@@ -144,12 +157,12 @@ syft "dir:$GOVULNCHECK_LICENSE_SCAN_DIR" \
   --exclude '**/.github/**' \
   --exclude '**/vendor/**' \
   -o spdx-json="$ARTIFACT_DIR/govulncheck-go-modules.spdx.json"
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/govulncheck-go-modules.spdx.json" "$ARTIFACT_DIR/govulncheck-module-license-report.txt"
 
 # Grant consumes Syft's native SBOM format. Avoid experimental format
 # conversion here because conversion can discard license metadata.
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/syft-license-report.txt"
-grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" 2>&1 | tee "$ARTIFACT_DIR/grant-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/syft-license-report.txt"
+run_grant_check .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/grant-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
