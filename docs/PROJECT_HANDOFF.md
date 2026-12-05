@@ -1,9 +1,9 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-03  
+**Snapshot date:** 2026-12-05  
 **Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
-**Open:** Agent certificate staging PR #11; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
+**Open:** Agent certificate staging PR #11; DEC-085 TLS verifier proposal PR #13 remains draft and blocked pending explicit security approval; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
 **Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
@@ -13,7 +13,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-03):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; the persistent runtime is not implemented. Broker TLS uses the provisioned NATS trust bundle and mandatory PKIX chain, validity, ServerAuth EKU and exact SPIFFE URI verification. A configured DNS hostname is sent as SNI for routing only and is not used for certificate-name matching. An optional external L4 load balancer may route by SNI and pass Agent TLS through unchanged. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
+**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; the persistent runtime is not implemented. Broker TLS uses the provisioned NATS trust bundle and mandatory PKIX chain, validity, ServerAuth EKU and exact SPIFFE URI verification. A configured DNS hostname is sent as SNI for routing only and is not used for certificate-name matching. An optional external L4 load balancer may route by SNI and pass Agent TLS through unchanged. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
 
 
 | Topic | Current position |
@@ -1229,3 +1229,12 @@ The random startup offset is applied once before either one-shot enrollment or t
 - Added focused tests for URI-only broker certificates, wrong SPIFFE identity, untrusted issuer, expiry, wrong EKU, malformed expected identities, valid/invalid SNI hostnames, explicit multi-node allowlists and cross-deployment rejection. A real TLS/mTLS handshake test confirms routing SNI is sent, the URI-only broker certificate is accepted without DNS/IP SANs, the Agent client certificate is presented, and an unprovisioned broker URI is rejected. This is not yet a real NATS WebSocket protocol integration test.
 - The configured broker identity allowlist is non-empty, duplicate-free, restricted to one deployment and defensively copied; no fixed broker-node count cap is imposed.
 - **Scope boundary:** this resolves the Go TLS API compatibility conflict at the verification layer. It does not claim that the Agent has a persistent NATS WSS runtime, JetStream delivery, enrollment cutover or end-to-end broker qualification. Those remain the next implementation work under the unchanged DEC-085 architecture.
+
+
+## Continuation checkpoint — 2026-12-05
+
+- DEC-085 implementation proposal is in draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13), branch `fix/dec-085-spiffe-broker-verification`. It is not approved for merge or release.
+- Latest reviewed proposal head at this checkpoint: `e3ab6cee4463c8c9ceefc0bd6a7d0ef8e8ffd835`. Go validation, vet, Linux build and Windows/macOS cross-builds passed. The supply-chain workflow is still running; do not treat it as passed until its final result is recorded.
+- The proposal uses `InsecureSkipVerify=true` with a mandatory custom `VerifyConnection` callback for PKIX chain/validity, ServerAuth EKU and exact SPIFFE URI checks. This conflicts with the currently recorded `InsecureSkipVerify=false` requirement. It is only a proposal; do not merge, ship or silently change the trust policy without explicit owner approval.
+- The PR's FOSS SBOM gate is being corrected using checksum-verified official scanner SBOMs, exact Go module inventories, and narrowly scoped package/version license evidence. No unknown-license blanket allowance or package suppression is permitted. Retain exact source links and rationale for every override.
+- Persistent Agent NATS/WSS runtime, per-device NATS ACLs, durable messaging/reconnect recovery and production qualification remain unimplemented.
