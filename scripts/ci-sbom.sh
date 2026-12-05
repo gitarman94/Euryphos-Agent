@@ -90,7 +90,17 @@ printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/govulnc
 # complete source trees that contain embedded fixture projects. For govulncheck,
 # generate a binary SBOM and resolve its Go module source licenses.
 go mod download all
-go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
+# Build the product license set from actual non-test imports across every
+# supported OS/architecture, not the full go.mod graph (which also contains
+# test/code-generation-only modules that are not shipped in the Agent).
+: > "$ARTIFACT_DIR/project-modules.txt"
+for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+  target_os="${target%/*}"
+  target_arch="${target#*/}"
+  GOOS="$target_os" GOARCH="$target_arch" CGO_ENABLED=0 go list -deps -json ./... |
+    jq -r 'select(.Module.Path != null and .Module.Version != null and .Module.Version != "") | "\(.Module.Path)@\(.Module.Version)"' >> "$ARTIFACT_DIR/project-modules.txt"
+done
+sort -u "$ARTIFACT_DIR/project-modules.txt" -o "$ARTIFACT_DIR/project-modules.txt"
 sort -u "$ARTIFACT_DIR/govulncheck-modules.txt" -o "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
