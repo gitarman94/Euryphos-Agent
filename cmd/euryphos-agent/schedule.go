@@ -68,3 +68,44 @@ func randomizedRetryDelayWithSource(base, stagger time.Duration, attempt uint32,
 	return minimum + extra, nil
 }
 
+
+
+// randomizedCheckinDelay preserves the configured heartbeat cadence while
+// adding a bounded per-cycle offset. The cap is one quarter of the interval
+// so jitter cannot silently multiply the configured offline-detection window.
+func randomizedCheckinDelay(interval, stagger time.Duration) (time.Duration, error) {
+	return randomizedCheckinDelayWithSource(interval, stagger, func(limit *big.Int) (*big.Int, error) {
+		return rand.Int(rand.Reader, limit)
+	})
+}
+
+func randomizedCheckinDelayWithSource(interval, stagger time.Duration, draw scheduleRandomInt) (time.Duration, error) {
+	if interval <= 0 {
+		return 0, errors.New("check-in interval must be positive")
+	}
+	if stagger <= 0 {
+		return interval, nil
+	}
+	maxJitter := interval / 4
+	if maxJitter > stagger {
+		maxJitter = stagger
+	}
+	jitter, err := randomScheduleDelayWithSource(maxJitter, draw)
+	if err != nil {
+		return 0, err
+	}
+	return interval + jitter, nil
+}
+
+// randomizedInventoryDelay spreads full inventory work across the configured
+// stagger window without changing the customer's minimum inventory interval.
+func randomizedInventoryDelay(interval, stagger time.Duration) (time.Duration, error) {
+	if interval <= 0 {
+		return 0, errors.New("inventory interval must be positive")
+	}
+	jitter, err := randomScheduleDelay(stagger)
+	if err != nil {
+		return 0, err
+	}
+	return interval + jitter, nil
+}
