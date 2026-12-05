@@ -145,7 +145,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("recover job from starting phase: %v", err)
 	}
-	if !reflect.DeepEqual(statuses, []string{"started", "failed"}) {
+	if !reflect.DeepEqual(statuses, []string{"started", "indeterminate"}) {
 		t.Fatalf("recovered starting phase statuses = %#v, want [started failed]", statuses)
 	}
 	if client.cfg.PendingJob != nil {
@@ -210,7 +210,7 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 		t.Fatalf("agent polled for another job before resolving persisted work: %d polls", jobPolls)
 	}
 	if result["claim_id"] != "12345678-1234-4234-8234-123456789abc" ||
-		result["status"] != "failed" || result["error"] != "agent_interrupted_outcome_unknown" {
+		result["status"] != "indeterminate" || result["error"] != "agent_interrupted_outcome_unknown" {
 		t.Fatalf("unexpected interrupted-job result: %#v", result)
 	}
 	resultDetails, ok := result["result"].(map[string]any)
