@@ -1287,7 +1287,7 @@ The first Agent Go validation after randomized scheduling integration caught two
 **Purpose:** repair the failing main-branch supply-chain workflow without importing any broker TLS verifier or changing DEC-053/DEC-085 security behavior. This work is deliberately separate from draft PR #13.
 
 The isolated change set:
-- Moves the SBOM/license/vulnerability gate into its own CI job so Go tests/build validation and supply-chain review report independently.
+- Uses the existing independent supply-chain CI job so Go tests/build validation and SBOM/license/vulnerability review report separately.
 - Uses checksum-verified official Syft and Grant release SBOMs as scanner inventory authorities, and an SBOM of the exact pinned govulncheck binary.
 - Builds separate product Go-module, Syft module, Grant module and govulncheck inventories rather than mixing toolchain source trees into one synthetic dependency list.
 - Resolves license evidence from exact module versions and records 36 reviewed, version-scoped scanner overrides with upstream source links and rationale. No wildcard or ignore-package rule is introduced.
