@@ -62,6 +62,7 @@ type Config struct {
 	DevicePrivateKeyFile     string        `json:"device_private_key_file,omitempty"`
 	DeviceCSRFile            string        `json:"device_csr_file,omitempty"`
 	DeviceCertificateFile    string        `json:"device_certificate_file,omitempty"`
+	DeviceCertificateRotationID string     `json:"device_certificate_rotation_id,omitempty"`
 	IntervalSeconds          int           `json:"interval_seconds"`
 	InventoryIntervalSeconds int           `json:"inventory_interval_seconds"`
 	RandomStaggerSeconds      int           `json:"random_stagger_seconds"`
