@@ -1274,3 +1274,22 @@ Draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a 
 The scheduling helpers use cryptographic randomness and deterministic-source tests cover bounds and distribution windows. The default 600-second stagger is a legacy current default, not a universally approved production interval; the owner previously recommended at least 900 seconds for large deployments. Heartbeat interval and inventory interval remain customer-configurable and must be capacity-qualified. Policy sync cannot yet be scheduled independently because the policy runtime is not implemented. Urgent commands/notifications must arrive over the selected persistent NATS WSS/TLS transport when that transport is implemented; they must not wait for periodic check-in.
 
 Commits: `4a367d362649aaf4f5f338a408f920cd310e1916`, `c000313e131cab4f3e0db4a50d47b39563cb4db4`, `9e4d6c0e2f76135fd9412b7f49086395cca4d807`, `561fe816d5ec08b45ab4f4d2d1d60b89be86011d`.
+
+
+## Isolated FOSS SBOM pipeline repair — 2026-12-05
+
+**Branch:** `fix/dec-086-foss-sbom-isolation`  
+**Purpose:** repair the failing main-branch supply-chain workflow without importing any broker TLS verifier or changing DEC-053/DEC-085 security behavior. This work is deliberately separate from draft PR #13.
+
+The isolated change set:
+- Moves the SBOM/license/vulnerability gate into its own CI job so Go tests/build validation and supply-chain review report independently.
+- Uses checksum-verified official Syft and Grant release SBOMs as scanner inventory authorities, and an SBOM of the exact pinned govulncheck binary.
+- Builds separate product Go-module, Syft module, Grant module and govulncheck inventories rather than mixing toolchain source trees into one synthetic dependency list.
+- Resolves license evidence from exact module versions and records 36 reviewed, version-scoped scanner overrides with upstream source links and rationale. No wildcard or ignore-package rule is introduced.
+- Explicitly permits the reviewed FOSS license families, including MPL-2.0 and GPL-2.0 variants; unknown, unlicensed and unapproved expressions still fail closed.
+- Deduplicates scanner module/version requirements before creating the temporary module graph.
+- Retains full SBOM, license and vulnerability reports as CI artifacts.
+
+The product root package remains in the complete SBOM but is excluded only from third-party dependency license decisions. The project-specific override manifest is currently empty. Scanner-license overrides are exact tool/module/version records and each must match exactly one package. The script retains upstream license evidence in generated SPDX comments and rejects missing or ambiguous matches.
+
+**Security boundary:** this branch does not include `broker_tls.go`, broker TLS tests, WSS runtime, SNI behavior, custom certificate verification, or any change to `InsecureSkipVerify`. PR #13 remains draft and blocked. This SBOM repair may be reviewed and merged independently only after its own CI passes.
