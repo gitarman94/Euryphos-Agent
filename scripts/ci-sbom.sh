@@ -83,6 +83,21 @@ for tool in syft grant; do
     exit 1
   }
 done
+
+# Download the exact Go modules named by the checksum-verified Syft/Grant release
+# SBOMs so Syft can resolve their canonical source licenses from the local cache.
+for tool in syft grant; do
+  case "$tool" in
+    syft) version="$SYFT_VERSION" ;;
+    grant) version="$GRANT_VERSION" ;;
+  esac
+  module_list="$ARTIFACT_DIR/$tool-modules.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/${tool}_${version}_linux_amd64.sbom" | sort -u > "$module_list"
+  while IFS= read -r module_version; do
+    [[ -n "$module_version" ]] || continue
+    go mod download "$module_version" >/dev/null
+  done < "$module_list"
+done
 printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 # The checksum-verified Syft and Grant release SBOMs are authoritative
