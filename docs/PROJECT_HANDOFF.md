@@ -1289,3 +1289,10 @@ The first Agent Go validation after randomized scheduling integration caught two
 
 
 **Scheduled security/toolchain follow-up:** Go 1.27.5 is scheduled for 2026-12-08. After the official release, both Euryphos repositories must be rebuilt and updated to the patched toolchain. The Go Cryptographic Module v1.26.0 associated with active CMVP certificate #5581 is documented as available with Go 1.27.5; its approved algorithms include ML-KEM and ML-DSA. The current Go 1.27.4 pin is the currently published patch, not the final FIPS-profile toolchain. Do not select an unreleased toolchain or claim the Agent is FIPS/PQC qualified. See the Server security baseline section 7 for certificate caveats and Debian 13 environment qualification.
+
+
+## Agent ML-DSA-87 verification primitive — 2026-12-05
+
+**Implemented on stacked branch `security/mldsa87-agent-verification` (draft PR #19).** Added Agent-side FIPS 204 ML-DSA-87 verification compatible with the Server detached-signature structure and context `euryphos/v1/<purpose>/<key-id>`. Verification pins the expected trusted key ID and purpose supplied by the caller. The strict JSON parser rejects duplicate/unknown/missing fields, trailing values and oversized envelopes. Tests cover Server-compatible signatures, modified payloads, purpose/key-ID mismatch, malformed JSON and unsupported parameter sets.
+
+**Not integrated:** trust-key registry/distribution, certificate binding, signer rotation/revocation, replay/rollback policy, canonical manifest schema, policy/instruction/update verification in the live Agent runtime, and HSM/KMS. The Agent does not yet require or enforce signatures on operational messages. Go 1.27.5 / certified Go Cryptographic Module v1.26.0 remains the post-2026-12-08 FIPS-profile update.
