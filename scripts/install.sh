@@ -205,7 +205,7 @@ configure_first_enrollment() {
     [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
     [[ -r /dev/tty ]] || die "No interactive terminal is available; provide EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
     read -r -s -p "Euryphos shared Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
-    printf '\\n' >/dev/tty
+    printf '\n' >/dev/tty
   fi
   [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
     die "The Agent bootstrap credential must contain 32 to 256 characters."
