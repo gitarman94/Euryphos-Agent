@@ -1293,3 +1293,6 @@ The isolated change set:
 The product root package remains in the complete SBOM but is excluded only from third-party dependency license decisions. The project-specific override manifest is currently empty. Scanner-license overrides are exact tool/module/version records and each must match exactly one package. The script retains upstream license evidence in generated SPDX comments and rejects missing or ambiguous matches.
 
 **Security boundary:** this branch does not include `broker_tls.go`, broker TLS tests, WSS runtime, SNI behavior, custom certificate verification, or any change to `InsecureSkipVerify`. PR #13 remains draft and blocked. This SBOM repair may be reviewed and merged independently only after its own CI passes.
+
+
+The first PR #14 validation attempt also exposed stale test fixtures that still referenced the Agent's former `lastInventoryAt` field after the scheduler moved to `nextInventoryAt`. Updated those fixtures/assertions on both main and this isolated branch; this is a test adaptation to the new scheduling state, not a change to runtime behavior. Fresh validation is required.
