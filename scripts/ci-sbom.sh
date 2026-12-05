@@ -83,7 +83,7 @@ for tool in syft grant; do
     exit 1
   }
 done
-printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
+printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/govulncheck-modules.txt"
 
 # The checksum-verified Syft and Grant release SBOMs are authoritative
 # inventories for those CI tools. Audit them directly rather than rescanning
