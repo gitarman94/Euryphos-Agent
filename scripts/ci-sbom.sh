@@ -86,43 +86,66 @@ for tool in syft grant; do
 done
 printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
-# Download exact source trees for every project and scanner module. Do not
-# include the Go toolchain distribution or its telemetry metadata: these are
-# build-host components, not Euryphos or scanner dependencies.
+# Separate product dependencies from CI tool dependencies. Product runtime
+# dependencies retain the restrictive distribution policy. SBOM tool dependencies
+# are checked against a FOSS policy that permits recognized copyleft licenses,
+# because these tools are build-time-only and are not shipped in the product.
 go mod download all
 go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
-cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
+cat "$ARTIFACT_DIR/tool-modules.txt" | sort -u > "$ARTIFACT_DIR/tool-modules-deduped.txt"
+
 LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
-mkdir -p "$LICENSE_SCAN_DIR"
-while IFS= read -r module_version; do
-  [[ -n "$module_version" ]] || continue
-  module_json="$(go mod download -json "$module_version")"
-  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
-  [[ -n "$module_dir" && -d "$module_dir" ]] || {
-    echo "Go module source directory unavailable for $module_version" >&2
-    exit 1
-  }
-  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-  mkdir -p "$LICENSE_SCAN_DIR/$target_name"
-  cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
-done < "$ARTIFACT_DIR/all-modules.txt"
+PROJECT_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/project"
+TOOL_LICENSE_SCAN_DIR="$LICENSE_SCAN_DIR/tools"
+mkdir -p "$PROJECT_LICENSE_SCAN_DIR" "$TOOL_LICENSE_SCAN_DIR"
+
+stage_module_sources() {
+  local module_list="$1" destination="$2"
+  while IFS= read -r module_version; do
+    [[ -n "$module_version" ]] || continue
+    module_json="$(go mod download -json "$module_version")"
+    module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
+    [[ -n "$module_dir" && -d "$module_dir" ]] || {
+      echo "Go module source directory unavailable for $module_version" >&2
+      return 1
+    }
+    target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
+    mkdir -p "$destination/$target_name"
+    cp -a "$module_dir/." "$destination/$target_name/"
+  done < "$module_list"
+}
+
+stage_module_sources "$ARTIFACT_DIR/project-modules.txt" "$PROJECT_LICENSE_SCAN_DIR"
+stage_module_sources "$ARTIFACT_DIR/tool-modules-deduped.txt" "$TOOL_LICENSE_SCAN_DIR"
+
+# Resolve Go module licenses from both the local module cache and the Go module
+# proxy. Unknown/unlicensed packages still fail closed in their respective policy.
+export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true
+export SYFT_GOLANG_SEARCH_REMOTE_LICENSES=true
 
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-# The staged roots are Go modules, not complete source repositories to be
-# re-cataloged as every ecosystem found in their test fixtures. Restrict this
-# pass to Go module catalogers and exclude nested fixture/vendor trees; the
-# project SBOM above remains a full directory scan.
-syft "dir:$LICENSE_SCAN_DIR" \
+
+syft "dir:$PROJECT_LICENSE_SCAN_DIR" \
   --select-catalogers go \
   --exclude '**/testdata/**' \
   --exclude '**/examples/**' \
   --exclude '**/fixtures/**' \
   --exclude '**/.github/**' \
   --exclude '**/vendor/**' \
-  -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
+  -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+
+syft "dir:$TOOL_LICENSE_SCAN_DIR" \
+  --select-catalogers go \
+  --exclude '**/testdata/**' \
+  --exclude '**/examples/**' \
+  --exclude '**/fixtures/**' \
+  --exclude '**/.github/**' \
+  --exclude '**/vendor/**' \
+  -o spdx-json="$ARTIFACT_DIR/tool-go-modules.spdx.json"
+grant check --config .github/sbom-tool-license-policy.yaml "$ARTIFACT_DIR/tool-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/tool-module-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
