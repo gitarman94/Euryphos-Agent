@@ -50,7 +50,7 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token",
 			InventoryIntervalSeconds: 3600,
 		},
-		http: server.Client(), journal: journal, lastInventoryAt: time.Now(),
+		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
 	}
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("unresolved tombstone did not block the cycle")
