@@ -69,7 +69,7 @@ Actions:
 Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
   --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
-  (shared bootstrap credential is requested through hidden input).
+  Shared bootstrap credential is read through hidden terminal input when not supplied in the environment.
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
