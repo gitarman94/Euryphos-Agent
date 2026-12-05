@@ -121,7 +121,11 @@ stage_module_sources() {
     target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
     target_dir="$destination/$target_name"
     mkdir -p "$target_dir"
-    cp "$module_dir/go.mod" "$target_dir/go.mod"
+    # Use an isolated module manifest so Syft inventories this compiled module only.
+    # Its original go.mod graph includes build/test-only generators (e.g. ccgo/v3),
+    # which are already represented in the complete source SBOM but are not shipped.
+    module_path="${module_version%@*}"
+    printf "module %s\\n" "$module_path" > "$target_dir/go.mod"
 
     # Copy only the module's root license declarations. Recursive source scans
     # incorrectly attribute licenses from test fixtures and bundled third-party
