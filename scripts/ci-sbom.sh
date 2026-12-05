@@ -110,7 +110,18 @@ done < "$ARTIFACT_DIR/all-modules.txt"
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+# The staged roots are Go modules, not complete source repositories to be
+# re-cataloged as every ecosystem found in their test fixtures. Restrict this
+# pass to Go module catalogers and exclude nested fixture/vendor trees; the
+# project SBOM above remains a full directory scan.
+syft "dir:$LICENSE_SCAN_DIR" \
+  --select-catalogers go \
+  --exclude '**/testdata/**' \
+  --exclude '**/examples/**' \
+  --exclude '**/fixtures/**' \
+  --exclude '**/.github/**' \
+  --exclude '**/vendor/**' \
+  -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
