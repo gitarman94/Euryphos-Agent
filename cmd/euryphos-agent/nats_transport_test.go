@@ -162,6 +162,7 @@ func TestValidateAgentNATSConfigRequiresWSSAndPinnedBrokerIdentity(t *testing.T)
 		{name: "URL query", edit: func(c *AgentNATSConfig) { c.URL = "wss://broker.example.test:443?token=x" }},
 		{name: "missing explicit port", edit: func(c *AgentNATSConfig) { c.URL = "wss://broker.example.test" }},
 		{name: "invalid server name", edit: func(c *AgentNATSConfig) { c.ServerName = "Broker.EXAMPLE.test" }},
+		{name: "server name surrounding whitespace", edit: func(c *AgentNATSConfig) { c.ServerName = " broker.example.test " }},
 		{name: "missing dedicated roots", edit: func(c *AgentNATSConfig) { c.CAFile = "" }},
 		{name: "missing broker allowlist", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = nil }},
 		{name: "duplicate broker identity", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = append(c.BrokerIdentities, testAgentBrokerURI) }},
