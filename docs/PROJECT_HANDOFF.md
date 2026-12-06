@@ -1308,3 +1308,15 @@ The Agent branch `feature/restricted-bootstrap-enrollment-client` aligns the one
 - Regression coverage checks the HTTP contract, credential removal from the environment, and absence of the shared secret from persisted Agent configuration.
 
 This is still the transitional HTTPS bootstrap route. It does not implement NATS request/reply bootstrap or persistent Agent WSS/NATS messaging. Agent bearer credentials remain transitional until the certificate-authenticated NATS path is delivered and qualified.
+
+
+## Dedicated Agent API mTLS installer configuration — 2026-12-06
+
+Agent already supports a separate `agent_api_url` for the dedicated device mTLS listener. The Linux installer now exposes that existing capability:
+
+- `--agent-api-url https://host:8443` or `EURYPHOS_AGENT_API_URL` writes the non-secret `agent_api_url` setting to the protected Agent configuration.
+- The URL is validated as an HTTPS base URL with no path/query/fragment and preserved during upgrade/repair unless an explicit replacement is supplied.
+- The Agent uses the enrollment HTTPS origin for its one-time certificate request, then routes device API operations to the dedicated listener using the TLS 1.3 P-384 + ML-KEM-1024 client identity. It does not fall back to device bearer requests when the dedicated endpoint is configured.
+- A configured dedicated endpoint requires a valid Server-issued device certificate; the Agent remains fail-closed while certificate issuance or local identity validation fails.
+
+This only enables an already-implemented optional listener. Server-side provisioning/activation and Debian 13 runtime qualification of the dedicated Agent API listener remain separate acceptance requirements.
