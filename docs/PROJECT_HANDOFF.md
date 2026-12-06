@@ -1320,3 +1320,17 @@ Agent already supports a separate `agent_api_url` for the dedicated device mTLS 
 - A configured dedicated endpoint requires a valid Server-issued device certificate; the Agent remains fail-closed while certificate issuance or local identity validation fails.
 
 This only enables an already-implemented optional listener. Server-side provisioning/activation and Debian 13 runtime qualification of the dedicated Agent API listener remain separate acceptance requirements.
+
+## Agent WSS broker identity and bootstrap inbox isolation — 2026-12-06
+
+**Implementation in progress on branch `security/agent-wss-broker-identity`.** This is the Agent-side transport-security foundation for DEC-088; it does not yet replace the HTTPS polling runtime or claim end-to-end NATS messaging completion.
+
+- Pins NATS Go client v1.48.0 and adds a WSS-only connection path. The transport requires TLS 1.3 and only `tls.SecP384r1MLKEM1024`.
+- Broker trust comes from a separate explicit CA file; OS/browser roots are not appended. The file must be a regular non-symlink CA bundle, bounded to 1 MiB, and not group/world writable.
+- Standard Go PKIX, validity, ServerAuth EKU and DNS/IP SAN verification remain enabled with `InsecureSkipVerify=false`. A mandatory `VerifyConnection` check additionally requires one exact broker SPIFFE URI from the provisioned deployment allowlist.
+- The endpoint-certificate mode reads the existing protected device key/certificate at each TLS client-certificate request and revalidates the UUID-bound client-auth identity before presenting it.
+- The bootstrap mode passes the shared credential only to the NATS CONNECT authentication fields. It is an explicit call argument and is not placed in Agent configuration.
+- Every WSS session generates a 128-bit random `_INBOX.EURY.<token>` prefix and sends it as the NATS client name. The Server auth callout must derive a narrowly scoped subscription permission `<prefix>.*` from that name; it must not grant general `_INBOX.>` access. This prevents bootstrap users sharing the same extractable credential from subscribing to each other's correlated replies.
+- Tests cover strict WSS URL and broker identity parsing, dedicated-root permissions, exact SPIFFE allowlisting, DNS identity verification, negotiated hybrid TLS handshake and isolated inbox permissions.
+
+**Not yet integrated / production-qualified:** Server NATS still binds the native broker to loopback and has no Agent-facing WSS listener, bootstrap auth-callout, dynamic device authorization or business subjects. Agent installer/config does not yet expose the new broker settings, and the main runtime remains on its transitional HTTPS polling path. Do not configure this helper against a live fleet or describe it as completed NATS enrollment. The next cross-repository slice is the Server WSS listener and authorization service, followed by a real pinned-NATS WSS bootstrap integration test. Debian 13 / Proxmox CT qualification remains required.
