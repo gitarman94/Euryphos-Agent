@@ -67,6 +67,9 @@ jobs:
           grep -Fq 'nats.SetCustomDialer' cmd/euryphos-agent/nats_transport.go
           grep -Fq 'nats.CustomInboxPrefix(prefix)' cmd/euryphos-agent/nats_transport.go
           grep -Fq 'agentNATSInboxPermission' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'func requestAgentNATSBootstrap' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'TestAgentNATSBootstrapCredentialValidation' cmd/euryphos-agent/nats_transport_test.go
           grep -Fq 'TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC' cmd/euryphos-agent/nats_transport_test.go
           grep -Fq 'TestAgentNATSInboxIsPerSessionAndNarrowlyScoped' cmd/euryphos-agent/nats_transport_test.go
       - name: Check tests
