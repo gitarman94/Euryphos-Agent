@@ -85,6 +85,7 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		return agentBrokerSettings{}, errors.New("Agent NATS broker SPIFFE allowlist must contain between 1 and 4096 identities")
 	}
 	identities := make(map[string]struct{}, len(config.BrokerIdentities))
+	deploymentID := ""
 	totalBytes := 0
 	for _, identity := range config.BrokerIdentities {
 		totalBytes += len(identity)
@@ -93,6 +94,13 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		}
 		if err := validateAgentBrokerIdentity(identity); err != nil {
 			return agentBrokerSettings{}, err
+		}
+		parsedIdentity, _ := url.Parse(identity)
+		identityParts := strings.Split(strings.TrimPrefix(parsedIdentity.Path, "/"), "/")
+		if deploymentID == "" {
+			deploymentID = identityParts[0]
+		} else if identityParts[0] != deploymentID {
+			return agentBrokerSettings{}, errors.New("all Agent NATS broker identities must belong to the same deployment")
 		}
 		if _, exists := identities[identity]; exists {
 			return agentBrokerSettings{}, fmt.Errorf("duplicate Agent NATS broker SPIFFE identity %q", identity)
@@ -286,6 +294,7 @@ func verifyAgentBrokerCertificate(
 	leaf := peerCertificates[0]
 	if leaf == nil || leaf.IsCA || !leaf.BasicConstraintsValid ||
 		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+		leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
 		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
 		len(leaf.UnknownExtKeyUsage) != 0 {
 		return errors.New("Agent NATS broker leaf must be a digital-signature ServerAuth end-entity certificate")
