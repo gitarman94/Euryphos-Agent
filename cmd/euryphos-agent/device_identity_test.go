@@ -57,7 +57,8 @@ func TestEnrollUsesRestrictedBootstrapAndPersistsOnlyDeviceCredentials(t *testin
 			}
 		}
 		for _, required := range []string{"hostname", "os_family", "os_version"} {
-			if strings.TrimSpace(fmt.Sprint(body[required])) == "" {
+			value, exists := body[required]
+			if !exists || strings.TrimSpace(fmt.Sprint(value)) == "" {
 				t.Errorf("enrollment body is missing %q", required)
 			}
 		}
