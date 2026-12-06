@@ -21,7 +21,6 @@ import (
 const (
 	testAgentBrokerURL = "wss://broker.example.test:443"
 	testAgentBrokerName = "broker.example.test"
-	testAgentDeployment = "deployment-01"
 	testAgentBrokerURI = "spiffe://euryphos/deployment-01/broker-01/nats"
 )
 
@@ -147,6 +146,7 @@ func TestValidateAgentNATSConfigRequiresWSSAndPinnedBrokerIdentity(t *testing.T)
 		{name: "missing broker allowlist", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = nil }},
 		{name: "duplicate broker identity", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = append(c.BrokerIdentities, testAgentBrokerURI) }},
 		{name: "different deployment URI", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = []string{"spiffe://euryphos/other/broker-01/nats"} }},
+		{name: "mixed deployment allowlist", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = []string{testAgentBrokerURI, "spiffe://euryphos/other/broker-02/nats"} }},
 		{name: "incorrect service URI", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = []string{"spiffe://euryphos/deployment-01/broker-01/master"} }},
 		{name: "noncanonical URI", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = []string{"spiffe://euryphos/deployment-01/broker-01/nats/"} }},
 	}
