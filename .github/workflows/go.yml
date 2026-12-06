@@ -58,6 +58,17 @@ jobs:
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
           ! grep -Eq 'EURYPHOS_ENROLLMENT_(USERNAME|PASSWORD)' scripts/install.sh cmd/euryphos-agent/main.go
+          grep -Fq 'github.com/nats-io/nats.go v1.48.0' go.mod
+          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'InsecureSkipVerify: false' cmd/euryphos-agent/nats_transport.go
+          ! grep -Fq 'InsecureSkipVerify: true' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'verifyAgentBrokerCertificate' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'loadDedicatedBrokerCAPool' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'nats.SetCustomDialer' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'nats.CustomInboxPrefix(prefix)' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'agentNATSInboxPermission' cmd/euryphos-agent/nats_transport.go
+          grep -Fq 'TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC' cmd/euryphos-agent/nats_transport_test.go
+          grep -Fq 'TestAgentNATSInboxIsPerSessionAndNarrowlyScoped' cmd/euryphos-agent/nats_transport_test.go
       - name: Check tests
         run: go test ./...
       - name: Run vet
