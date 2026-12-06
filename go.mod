@@ -1,6 +1,8 @@
 module github.com/gitarman94/euryphos-agent
 
-go 1.23.0
+go 1.27.0
+
+toolchain go1.27.4
 
 require (
 	golang.org/x/sys v0.34.0

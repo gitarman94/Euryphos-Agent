@@ -41,13 +41,25 @@ func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 		}
 		if r.TLS == nil || len(r.TLS.PeerCertificates) < 1 {
 			t.Error("dedicated Agent API request did not present a leaf client certificate")
+		} else {
+			if r.TLS.Version != tls.VersionTLS13 {
+				t.Errorf("dedicated Agent API negotiated TLS version 0x%04x, want TLS 1.3", r.TLS.Version)
+			}
+			if r.TLS.CurveID != tls.SecP384r1MLKEM1024 {
+				t.Errorf("dedicated Agent API negotiated hybrid group %v, want P-384 + ML-KEM-1024", r.TLS.CurveID)
+			}
 		}
 		if r.URL.Path != "/api/v1/devices/"+deviceID+"/heartbeat" {
 			t.Errorf("unexpected request path %q", r.URL.Path)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
+	server.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+		ClientAuth:       tls.RequireAnyClientCert,
+	}
 	server.StartTLS()
 	defer server.Close()
 

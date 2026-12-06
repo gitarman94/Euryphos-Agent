@@ -207,14 +207,17 @@ func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
-	if roots != nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    roots,
-		}
-		client.Transport = transport
+	// The browser HTTPS ingress uses the compatibility hybrid group.
+	// Apply this profile even when system roots are used; a nil RootCAs
+	// intentionally retains the operating system trust store.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		RootCAs:          roots,
 	}
+	client.Transport = transport
 	return client
 }
 
