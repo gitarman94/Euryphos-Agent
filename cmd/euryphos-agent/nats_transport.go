@@ -28,6 +28,8 @@ const (
 	maxBrokerTrustCertificates = 16
 	agentBrokerConnectTimeout = 10 * time.Second
 	agentBrokerBootstrapUser = "euryphos-bootstrap"
+	agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"
+	maxAgentNATSBootstrapPayload = 1 << 20
 )
 
 var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -431,4 +433,56 @@ func connectAgentNATS(
 		return nil, "", fmt.Errorf("connect to Euryphos NATS broker over verified hybrid WSS: %w", err)
 	}
 	return connection, prefix, nil
+}
+
+/*
+requestAgentNATSBootstrap performs exactly one restricted enrollment
+request/reply exchange. It deliberately exposes no general-purpose publish or
+subscribe operation while the extractable shared bootstrap credential is in
+use. The broker auth service must permit publish only to
+agentNATSBootstrapSubject and subscribe only to the supplied session inbox.
+*/
+func requestAgentNATSBootstrap(
+	ctx context.Context,
+	config AgentNATSConfig,
+	bootstrapToken string,
+	payload []byte,
+) ([]byte, error) {
+	if len(payload) == 0 || len(payload) > maxAgentNATSBootstrapPayload {
+		return nil, errors.New("Agent NATS bootstrap request is empty or oversized")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	connection, inboxPrefix, err := connectAgentNATS(ctx, config, bootstrapToken)
+	if err != nil {
+		return nil, err
+	}
+	defer connection.Close()
+
+	timeout := agentBrokerConnectTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+		if remaining < timeout {
+			timeout = remaining
+		}
+	}
+	message, err := connection.Request(agentNATSBootstrapSubject, payload, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("restricted Agent NATS enrollment request failed: %w", err)
+	}
+	if message == nil || !strings.HasPrefix(message.Subject, inboxPrefix+".") {
+		return nil, errors.New("Agent NATS enrollment reply did not arrive on this session's response inbox")
+	}
+	suffix := strings.TrimPrefix(message.Subject, inboxPrefix+".")
+	if suffix == "" || strings.ContainsAny(suffix, ".*> \t\r\n") {
+		return nil, errors.New("Agent NATS enrollment reply subject is malformed")
+	}
+	if len(message.Data) == 0 || len(message.Data) > maxAgentNATSBootstrapPayload {
+		return nil, errors.New("Agent NATS enrollment response is empty or oversized")
+	}
+	return append([]byte(nil), message.Data...), nil
 }
