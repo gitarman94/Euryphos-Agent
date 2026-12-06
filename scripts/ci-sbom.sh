@@ -104,19 +104,20 @@ while IFS= read -r module_version; do
     echo "Go module source directory unavailable for $module_version" >&2
     exit 1
   }
-  [[ -f "$module_dir/go.mod" ]] || {
-    echo "Go module metadata unavailable for $module_version" >&2
-    exit 1
-  }
-
   target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
   target_dir="$LICENSE_SCAN_DIR/$target_name"
   mkdir -p "$target_dir"
+  module_path="$(printf '%s' "$module_version" | sed 's/@[^@]*$//')"
+  module_version_only="$(printf '%s' "$module_version" | sed 's/^.*@//')"
+
+  # A minimal manifest lets Syft associate only this release's root license
+  # files with the exact module path. It is generated from the pinned module
+  # graph because legacy modules may not ship a root go.mod.
+  printf 'module %s\\n\\ngo 1.27.0\\n' "$module_path" > "$target_dir/go.mod"
 
   # Scan the module's own license evidence, not its embedded test fixtures,
   # examples, vendored projects or unrelated nested package manifests. The
   # full module/version graph remains in all-modules.txt and the release SBOM.
-  cp "$module_dir/go.mod" "$target_dir/go.mod"
   shopt -s nullglob nocaseglob
   for evidence in "$module_dir"/LICENSE "$module_dir"/LICENSE.* \
                   "$module_dir"/COPYING "$module_dir"/COPYING.* \
@@ -126,8 +127,6 @@ while IFS= read -r module_version; do
   done
   shopt -u nullglob nocaseglob
 
-  module_path="$(printf '%s' "$module_version" | sed 's/@[^@]*$//')"
-  module_version_only="$(printf '%s' "$module_version" | sed 's/^.*@//')"
   printf '%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" >> "$MODULE_SOURCE_MAP"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
