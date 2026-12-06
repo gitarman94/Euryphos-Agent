@@ -190,7 +190,7 @@ configure_first_enrollment() {
       return 0
     fi
     [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
-    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // \"\"' "$CONFIG_FILE")"
+    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
   fi
 
   ui "First-time enrollment configuration"
@@ -206,7 +206,7 @@ configure_first_enrollment() {
     [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
     [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
     read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
-    printf '\\n' >/dev/tty
+    printf '\n' >/dev/tty
   fi
   [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
     die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
