@@ -421,6 +421,7 @@ func agentNATSInboxPermission(prefix string) (string, error) {
 	}
 	return prefix + ".*", nil
 }
+
 type agentNATSDialer struct {
 	ctx       context.Context
 	connected atomic.Bool
@@ -459,6 +460,7 @@ func validateAgentNATSBootstrapCredential(bootstrapToken string) error {
 	}
 	return nil
 }
+
 func connectAgentNATS(
 	ctx context.Context,
 	config AgentNATSConfig,
