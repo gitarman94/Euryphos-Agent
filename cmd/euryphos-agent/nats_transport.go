@@ -17,8 +17,8 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync/atomic"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -33,78 +33,7 @@ const (
 	maxAgentNATSBootstrapPayload = 1 << 20
 )
 
-var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}package main
-
-import (
-	"bytes"
-	"context"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
-	"errors"
-	"fmt"
-	"io"
-	"net"
-	"net/url"
-	"os"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
-	"sync/atomic"
-	"time"
-
-	"github.com/nats-io/nats.go"
-)
-
-const (
-	maxBrokerTrustBundleBytes = 1 << 20
-	maxBrokerTrustCertificates = 16
-	agentBrokerConnectTimeout = 10 * time.Second
-	agentBrokerBootstrapUser = "euryphos-bootstrap"
-	agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"
-	maxAgentNATSBootstrapPayload = 1 << 20
-)
-
-)
-var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}package main
-
-import (
-	"bytes"
-	"context"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
-	"errors"
-	"fmt"
-	"io"
-	"net"
-	"net/url"
-	"os"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
-	"sync/atomic"
-	"time"
-
-	"github.com/nats-io/nats.go"
-)
-
-const (
-	maxBrokerTrustBundleBytes = 1 << 20
-	maxBrokerTrustCertificates = 16
-	agentBrokerConnectTimeout = 10 * time.Second
-	agentBrokerBootstrapUser = "euryphos-bootstrap"
-	agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"
-	maxAgentNATSBootstrapPayload = 1 << 20
-)
-
-)
+var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // AgentNATSConfig contains only non-secret broker connection metadata. The
 // shared bootstrap credential is passed separately and is never persisted by
@@ -411,12 +340,13 @@ func newAgentNATSInboxPrefix() (string, error) {
 // pattern that the Server auth service must include in this connection's JWT.
 // It does not grant access to another Agent's inbox or to the general _INBOX.>.
 func agentNATSInboxPermission(prefix string) (string, error) {
-	if !strings.HasPrefix(prefix, "_INBOX.EURY.") {
+	if !strings.HasPrefix(prefix, "_INBOX.EURY.") || strings.ContainsAny(prefix, "*> 	
+") {
 		return "", errors.New("Agent NATS reply inbox prefix is invalid")
 	}
 	token := strings.TrimPrefix(prefix, "_INBOX.EURY.")
 	decoded, err := hex.DecodeString(token)
-	if err != nil || len(decoded) != 16 || len(token) != 32 || token != strings.ToLower(token) {
+	if err != nil || len(decoded) != 16 || len(token) != 32 {
 		return "", errors.New("Agent NATS reply inbox prefix must contain a 128-bit random token")
 	}
 	return prefix + ".*", nil
@@ -450,13 +380,10 @@ func (d *agentNATSDialer) Dial(network, address string) (net.Conn, error) {
 // The per-session inbox prefix is published as the NATS client name so the
 // Server auth callout can grant only that exact reply capability.
 func validateAgentNATSBootstrapCredential(bootstrapToken string) error {
-	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 ||
+		strings.TrimSpace(bootstrapToken) != bootstrapToken ||
+		strings.ContainsAny(bootstrapToken, " \\t\\r\\n") {
 		return errors.New("Agent NATS bootstrap credential must contain 32 to 256 non-whitespace characters")
-	}
-	for _, character := range bootstrapToken {
-		if character < 0x21 || character > 0x7e {
-			return errors.New("Agent NATS bootstrap credential must contain 32 to 256 non-whitespace ASCII characters")
-		}
 	}
 	return nil
 }
@@ -567,7 +494,7 @@ func requestAgentNATSBootstrap(
 		return nil, errors.New("Agent NATS enrollment reply did not arrive on this session's response inbox")
 	}
 	suffix := strings.TrimPrefix(message.Subject, inboxPrefix+".")
-	if !agentNATSInboxSuffix.MatchString(suffix) {
+	if suffix == "" || strings.ContainsAny(suffix, ".*> \t\r\n") {
 		return nil, errors.New("Agent NATS enrollment reply subject is malformed")
 	}
 	if len(message.Data) == 0 || len(message.Data) > maxAgentNATSBootstrapPayload {
