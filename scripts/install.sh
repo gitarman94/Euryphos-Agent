@@ -185,6 +185,7 @@ configure_first_enrollment() {
     chmod 0600 "$CONFIG_FILE"
     chown root:root "$CONFIG_FILE"
     if jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null; then
+      bootstrap_token=""
       ok "Existing agent identity/configuration preserved"
       return 0
     fi
