@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -98,7 +100,7 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		identities[identity] = struct{}{}
 	}
 	if config.UseDeviceCertificate {
-		if runtimeGOOS() != "linux" {
+		if runtime.GOOS != "linux" {
 			return agentBrokerSettings{}, errors.New("file-backed Agent NATS device mTLS is currently supported only on Linux")
 		}
 		if !validEndpointDeviceID(config.DeviceID) || config.DevicePrivateKeyFile == "" || config.DeviceCertificateFile == "" {
@@ -190,11 +192,11 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
 	remaining := data
 	count := 0
 	for {
-		remaining = bytesTrimSpace(remaining)
+		remaining = bytes.TrimSpace(remaining)
 		if len(remaining) == 0 {
 			break
 		}
-		if !strings.HasPrefix(string(remaining), "-----BEGIN ") {
+		if !bytes.HasPrefix(remaining, []byte("-----BEGIN ")) {
 			return nil, errors.New("dedicated NATS broker CA bundle contains non-PEM data")
 		}
 		block, rest := pem.Decode(remaining)
@@ -222,9 +224,6 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-func bytesTrimSpace(value []byte) []byte {
-	return []byte(strings.TrimSpace(string(value)))
-}
 
 func newAgentNATSTLSConfig(config AgentNATSConfig) (*tls.Config, error) {
 	settings, err := validateAgentNATSConfig(config)
@@ -297,7 +296,7 @@ func verifyAgentBrokerCertificate(
 	if _, allowedIdentity := allowed[leaf.URIs[0].String()]; !allowedIdentity {
 		return errors.New("Agent NATS broker SPIFFE URI is not in the deployment allowlist")
 	}
-	if !strings.EqualFold(leaf.RawSubject.String(), verifiedChains[0][0].RawSubject.String()) {
+	if !bytes.Equal(leaf.Raw, verifiedChains[0][0].Raw) {
 		return errors.New("Agent NATS broker peer leaf differs from its standard verified chain")
 	}
 	intermediates := x509.NewCertPool()
