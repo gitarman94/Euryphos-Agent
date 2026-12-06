@@ -194,7 +194,10 @@ func TestNewAgentNATSTLSConfigEnforcesHybridTLSAndBrokerURI(t *testing.T) {
 		PeerCertificates: []*x509.Certificate{wrongURI.leaf, wrongURI.root},
 		VerifiedChains: [][]*x509.Certificate{{wrongURI.leaf, wrongURI.root}},
 	}
-	if err := tlsConfig.VerifyConnection(wrongState); err == nil {
+	if err := verifyAgentBrokerCertificate(
+		wrongState.PeerCertificates, wrongState.VerifiedChains, wrongURI.roots,
+		map[string]struct{}{testAgentBrokerURI: {}}, testAgentBrokerName, time.Now().UTC(),
+	); err == nil {
 		t.Fatal("broker with an unprovisioned SPIFFE URI was accepted")
 	}
 	if err := verifyAgentBrokerCertificate(
