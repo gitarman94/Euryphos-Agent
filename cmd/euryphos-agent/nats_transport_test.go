@@ -125,6 +125,26 @@ func validAgentNATSConfig(t *testing.T, caPEM []byte) AgentNATSConfig {
 	}
 }
 
+func TestAgentNATSBootstrapCredentialValidation(t *testing.T) {
+	if err := validateAgentNATSBootstrapCredential(strings.Repeat("a", 32)); err != nil {
+		t.Fatalf("minimum-length bootstrap credential rejected: %v", err)
+	}
+	if err := validateAgentNATSBootstrapCredential(strings.Repeat("a", 256)); err != nil {
+		t.Fatalf("maximum-length bootstrap credential rejected: %v", err)
+	}
+	for _, invalid := range []string{
+		strings.Repeat("a", 31),
+		strings.Repeat("a", 257),
+		strings.Repeat("a", 15) + " " + strings.Repeat("a", 16),
+		strings.Repeat("a", 15) + "\t" + strings.Repeat("a", 16),
+		strings.Repeat("a", 15) + "\n" + strings.Repeat("a", 16),
+	} {
+		if err := validateAgentNATSBootstrapCredential(invalid); err == nil {
+			t.Errorf("invalid bootstrap credential was accepted: %q", invalid)
+		}
+	}
+}
+
 func TestValidateAgentNATSConfigRequiresWSSAndPinnedBrokerIdentity(t *testing.T) {
 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
 	valid := validAgentNATSConfig(t, fixture.rootPEM)
