@@ -53,6 +53,7 @@ func (e *HTTPStatusError) Error() string {
 }
 
 type Config struct {
+	bootstrapToken           string
 	ServerURL                string        `json:"server_url"`
 	AgentAPIURL              string        `json:"agent_api_url,omitempty"`
 	ServerCAFile             string        `json:"server_ca_file,omitempty"`
@@ -242,12 +243,16 @@ func normalizeJobTimeoutSeconds(value int) int {
 
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
-	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using temporary username/password environment variables")
+	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
 	flag.Parse()
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
+	}
+	if *enrollOnce {
+		cfg.bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+		_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	}
 	if cfg.ServerURL == "" {
 		fatal("EURYPHOS_SERVER_URL or config server_url is required")
@@ -298,7 +303,7 @@ func main() {
 		return
 	}
 	if cfg.DeviceID == "" || cfg.DeviceToken == "" {
-		fatal("Device credentials are missing. Run the installer to enroll this endpoint with a user account.")
+		fatal("Device credentials are missing. Run the installer with the deployment Agent bootstrap credential.")
 	}
 	journal, err := openAgentStateJournal(*configPath)
 	if err != nil {
@@ -347,27 +352,53 @@ func main() {
 	}
 }
 func (c *Client) enroll(path string) error {
-	username := strings.TrimSpace(os.Getenv("EURYPHOS_ENROLLMENT_USERNAME"))
-	password := os.Getenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_PASSWORD")
-	_ = os.Unsetenv("EURYPHOS_ENROLLMENT_USERNAME")
-	if username == "" || password == "" {
-		return errors.New("enrollment username and password must be provided temporarily by the installer")
+	bootstrapToken := ""
+	if c != nil {
+		bootstrapToken = c.cfg.bootstrapToken
+		c.cfg.bootstrapToken = ""
 	}
+	if bootstrapToken == "" {
+		bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	}
+	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
+	defer func() { bootstrapToken = "" }()
+
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
+		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 characters; supply it temporarily through the installer")
+	}
+	if c == nil || c.http == nil || path == "" {
+		return errors.New("Agent enrollment transport and configuration path are required")
+	}
+
 	sys := systemInfo()
-	body := map[string]any{"username": username, "password": password,
-		"hostname": sys["hostname"], "os_family": sys["os_family"], "os_version": sys["os_version"]}
+	osFamily := runtime.GOOS
+	if osFamily == "darwin" {
+		osFamily = "macos"
+	}
+	body := map[string]any{
+		"hostname":   sys["hostname"],
+		"os_family":  osFamily,
+		"os_version": sys["os_version"],
+	}
 	var out struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
+		Status      string `json:"status"`
 	}
-	if err := c.request(context.Background(), "POST", "/api/v1/enrollment", body, &out, ""); err != nil {
-		return err
+	err := c.request(context.Background(), http.MethodPost, "/api/v1/enrollment", body, &out, bootstrapToken)
+	bootstrapToken = ""
+	if err != nil {
+		return fmt.Errorf("restricted Agent bootstrap enrollment failed: %w", err)
 	}
+	if !validEndpointDeviceID(out.DeviceID) || strings.TrimSpace(out.DeviceToken) == "" ||
+		len(out.DeviceToken) > 256 || out.Status != "approved" {
+		return errors.New("Server returned an incomplete or non-approved restricted enrollment response")
+	}
+
 	c.cfg.DeviceID = out.DeviceID
 	c.cfg.DeviceToken = out.DeviceToken
 	if err := saveConfig(path, c.cfg); err != nil {
-		return err
+		return fmt.Errorf("device enrolled but its unique device credential could not be saved: %w", err)
 	}
 	if err := ensureEndpointDeviceIdentity(path, &c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled but local endpoint key/CSR preparation failed: %w", err)
@@ -375,7 +406,7 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
-	fmt.Println("Enrolled as", c.cfg.DeviceID, "(awaiting administrator approval)")
+	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
 	return nil
 }
 func (c *Client) cycle(ctx context.Context) error {

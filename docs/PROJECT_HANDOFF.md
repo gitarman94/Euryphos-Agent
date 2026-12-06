@@ -1294,3 +1294,17 @@ PR #20 on `security/align-agent-pqc-https-clients` aligns the Agent's HTTPS clie
 CI qualification is pending for PR #20. This does not implement Agent NATS WSS.
 
 **Broker identity decision reconciliation:** Server `SECURITY_BASELINE.md` DEC-088 supersedes the older DEC-085 no-DNS-match statement in earlier Agent notes. The required broker verifier is standard DNS SAN verification against the configured endpoint plus exact provisioned SPIFFE URI SAN verification, with `InsecureSkipVerify=false`. The former custom-verifier prototype that sets `InsecureSkipVerify=true` is rejected. The NATS WSS runtime remains unimplemented; implement it only against this superseding identity rule and the required TLS 1.3 hybrid P-384 + ML-KEM-1024 profile.
+
+
+## Restricted HTTPS bootstrap client alignment — 2026-12-06
+
+The Agent branch `feature/restricted-bootstrap-enrollment-client` aligns the one-shot enrollment client and Linux installer with the Server's restricted bootstrap endpoint:
+
+- Reads `EURYPHOS_AGENT_BOOTSTRAP_TOKEN` only for the one-shot enrollment call, unsets it from the process environment before startup staggering, and enforces the Server contract's 32–256 character bounds.
+- Sends the credential only as an HTTPS `Authorization: Bearer` header. Username/password fields are not sent.
+- Requires a well-formed Server-assigned device ID, unique device credential and `status=approved` response; does not assume a pending/manual approval stage.
+- Creates the endpoint private key and CSR locally after receiving the Server-assigned ID.
+- Linux installer accepts the shared credential through a temporary environment value or hidden interactive prompt, does not accept it on the command line, passes it only to the one-shot enrollment process, and does not place it in JSON configuration or the systemd unit.
+- Regression coverage checks the HTTP contract, credential removal from the environment, and absence of the shared secret from persisted Agent configuration.
+
+This is still the transitional HTTPS bootstrap route. It does not implement NATS request/reply bootstrap or persistent Agent WSS/NATS messaging. Agent bearer credentials remain transitional until the certificate-authenticated NATS path is delivered and qualified.
