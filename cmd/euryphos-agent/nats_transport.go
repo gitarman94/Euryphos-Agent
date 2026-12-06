@@ -350,15 +350,26 @@ func agentNATSInboxPermission(prefix string) (string, error) {
 }
 
 type agentNATSDialer struct {
-	ctx context.Context
+	ctx       context.Context
+	connected atomic.Bool
 }
 
-func (d agentNATSDialer) Dial(network, address string) (net.Conn, error) {
+func (d *agentNATSDialer) Dial(network, address string) (net.Conn, error) {
 	if d.ctx == nil {
 		return nil, errors.New("Agent NATS dial context is required")
 	}
+	dialContext := context.Background()
+	if !d.connected.Load() {
+		dialContext = d.ctx
+	}
 	dialer := net.Dialer{Timeout: agentBrokerConnectTimeout}
-	return dialer.DialContext(d.ctx, network, address)
+	connection, err := dialer.DialContext(dialContext, network, address)
+	if err == nil {
+		// Only the first successful socket uses the caller's short-lived
+		// startup context. Later NATS reconnects must survive that context.
+		d.connected.Store(true)
+	}
+	return connection, err
 }
 
 // connectAgentNATS opens the WSS session using either the restricted one-shot
@@ -405,7 +416,7 @@ func connectAgentNATS(
 	options := []nats.Option{
 		nats.Secure(tlsConfig),
 		nats.Timeout(timeout),
-		nats.SetCustomDialer(agentNATSDialer{ctx: ctx}),
+		nats.SetCustomDialer(&agentNATSDialer{ctx: ctx}),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
