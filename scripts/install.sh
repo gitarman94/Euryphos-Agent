@@ -166,10 +166,10 @@ validate_server_url() {
 }
 
 configure_first_enrollment() {
-  local server_url="\${EURYPHOS_SERVER_URL:-}"
-  local server_ca_file="\${EURYPHOS_SERVER_CA_FILE:-}"
-  local bootstrap_token="\${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
-  local non_interactive="\${EURYPHOS_NON_INTERACTIVE:-0}"
+  local server_url="${EURYPHOS_SERVER_URL:-}"
+  local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
+  local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
+  local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
   unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -177,7 +177,7 @@ configure_first_enrollment() {
       die "Existing agent configuration is invalid; refusing to overwrite it."
     # Remove credentials written by older enrollment installers.
     local cleaned
-    cleaned="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+    cleaned="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
     jq 'del(.enrollment_token)' "$CONFIG_FILE" >"$cleaned"
     chmod 0600 "$cleaned"
     chown root:root "$cleaned"
@@ -199,7 +199,7 @@ configure_first_enrollment() {
     [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --server-url."
     read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
   fi
-  server_url="\${server_url%/}"
+  server_url="${server_url%/}"
   validate_server_url "$server_url"
 
   if [[ -z "$bootstrap_token" ]]; then
@@ -208,7 +208,7 @@ configure_first_enrollment() {
     read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
     printf '\n' >/dev/tty
   fi
-  [[ "\${#bootstrap_token}" -ge 32 && "\${#bootstrap_token}" -le 256 ]] ||
+  [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
     die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
   [[ "$bootstrap_token" != *[[:space:]]* ]] ||
     die "The deployment Agent bootstrap credential must not contain whitespace."
@@ -217,7 +217,7 @@ configure_first_enrollment() {
   bootstrap_token=""
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
-  temporary="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
   jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" '{
     server_url: $server_url,
     interval_seconds: 30,
