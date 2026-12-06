@@ -379,10 +379,13 @@ func (d *agentNATSDialer) Dial(network, address string) (net.Conn, error) {
 // The per-session inbox prefix is published as the NATS client name so the
 // Server auth callout can grant only that exact reply capability.
 func validateAgentNATSBootstrapCredential(bootstrapToken string) error {
-	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 ||
-		strings.TrimSpace(bootstrapToken) != bootstrapToken ||
-		strings.ContainsAny(bootstrapToken, " \\t\\r\\n") {
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
 		return errors.New("Agent NATS bootstrap credential must contain 32 to 256 non-whitespace characters")
+	}
+	for _, character := range bootstrapToken {
+		if character < 0x21 || character > 0x7e {
+			return errors.New("Agent NATS bootstrap credential must contain 32 to 256 non-whitespace ASCII characters")
+		}
 	}
 	return nil
 }
