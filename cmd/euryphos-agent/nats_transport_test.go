@@ -21,6 +21,7 @@ import (
 const (
 	testAgentBrokerURL = "wss://broker.example.test:443"
 	testAgentBrokerName = "broker.example.test"
+	testAgentDeployment = "deployment-01"
 	testAgentBrokerURI = "spiffe://euryphos/deployment-01/broker-01/nats"
 )
 
@@ -121,6 +122,7 @@ func validAgentNATSConfig(t *testing.T, caPEM []byte) AgentNATSConfig {
 		URL: testAgentBrokerURL,
 		ServerName: testAgentBrokerName,
 		CAFile: writeBrokerCAFile(t, caPEM),
+		DeploymentID: testAgentDeployment,
 		BrokerIdentities: []string{testAgentBrokerURI},
 	}
 }
@@ -164,6 +166,7 @@ func TestValidateAgentNATSConfigRequiresWSSAndPinnedBrokerIdentity(t *testing.T)
 		{name: "invalid server name", edit: func(c *AgentNATSConfig) { c.ServerName = "Broker.EXAMPLE.test" }},
 		{name: "server name surrounding whitespace", edit: func(c *AgentNATSConfig) { c.ServerName = " broker.example.test " }},
 		{name: "missing dedicated roots", edit: func(c *AgentNATSConfig) { c.CAFile = "" }},
+		{name: "missing deployment binding", edit: func(c *AgentNATSConfig) { c.DeploymentID = "" }},
 		{name: "missing broker allowlist", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = nil }},
 		{name: "duplicate broker identity", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = append(c.BrokerIdentities, testAgentBrokerURI) }},
 		{name: "different deployment URI", edit: func(c *AgentNATSConfig) { c.BrokerIdentities = []string{"spiffe://euryphos/other/broker-01/nats"} }},
