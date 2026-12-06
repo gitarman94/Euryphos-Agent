@@ -52,6 +52,9 @@ jobs:
           grep -Fq -- '--server-ca-file PATH' scripts/install.sh
           grep -Fq 'EURYPHOS_SERVER_CA_FILE' scripts/install.sh
           grep -Fq 'server_ca_file: $server_ca_file' scripts/install.sh
+          grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
+          grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
+          ! grep -Eq 'EURYPHOS_ENROLLMENT_(USERNAME|PASSWORD)' scripts/install.sh cmd/euryphos-agent/main.go
       - name: Check tests
         run: go test ./...
       - name: Run vet
