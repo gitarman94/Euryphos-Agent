@@ -34,6 +34,7 @@ const (
 )
 
 var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // AgentNATSConfig contains only non-secret broker connection metadata. The
 // shared bootstrap credential is passed separately and is never persisted by
@@ -496,7 +497,7 @@ func requestAgentNATSBootstrap(
 		return nil, errors.New("Agent NATS enrollment reply did not arrive on this session's response inbox")
 	}
 	suffix := strings.TrimPrefix(message.Subject, inboxPrefix+".")
-	if suffix == "" || strings.ContainsAny(suffix, ".*> \t\r\n") {
+	if !agentNATSInboxSuffix.MatchString(suffix) {
 		return nil, errors.New("Agent NATS enrollment reply subject is malformed")
 	}
 	if len(message.Data) == 0 || len(message.Data) > maxAgentNATSBootstrapPayload {
