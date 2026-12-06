@@ -74,7 +74,7 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		return agentBrokerSettings{}, errors.New("Agent NATS WSS URL must specify a valid TCP port")
 	}
 	host := parsed.Hostname()
-	serverName := strings.TrimSpace(config.ServerName)
+	serverName := config.ServerName
 	if serverName == "" {
 		serverName = host
 	}
@@ -296,8 +296,7 @@ func verifyAgentBrokerCertificate(
 	}
 	leaf := peerCertificates[0]
 	if leaf == nil || leaf.IsCA || !leaf.BasicConstraintsValid ||
-		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
-		leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
+		leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
 		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
 		len(leaf.UnknownExtKeyUsage) != 0 {
 		return errors.New("Agent NATS broker leaf must be a digital-signature ServerAuth end-entity certificate")
