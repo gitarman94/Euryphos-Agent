@@ -298,9 +298,9 @@ show_completion() {
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE_NAME"
   printf '  Config:   %s (root-only; contains device credential)\n' "$CONFIG_FILE"
   if jq -e '.device_id | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null 2>&1; then
-    printf '  Device:   enrolled; awaiting administrator approval if still pending\n'
+    printf '  Device:   enrolled and approved\n'
   else
-    warn "Enrollment is not confirmed. Rerun install with an authorized account; the service will not start without a device credential."
+    warn "Enrollment is not confirmed. Rerun install with the deployment bootstrap credential; the service will not start without a device credential."
   fi
 }
 
@@ -359,14 +359,14 @@ run_install_or_upgrade() {
   systemctl daemon-reload
 
   if [[ "$mode" == "install" ]] && ! jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1; then
-    ui "Authenticating endpoint enrollment"
-    if ! EURYPHOS_ENROLLMENT_USERNAME="$ENROLLMENT_USERNAME" EURYPHOS_ENROLLMENT_PASSWORD="$ENROLLMENT_PASSWORD" \
+    ui "Authenticating restricted endpoint enrollment"
+    if ! EURYPHOS_AGENT_BOOTSTRAP_TOKEN="$ENROLLMENT_BOOTSTRAP_TOKEN" \
       "$CURRENT_LINK/bin/euryphos-agent" --config "$CONFIG_FILE" --enroll-once; then
-      unset ENROLLMENT_USERNAME ENROLLMENT_PASSWORD
+      ENROLLMENT_BOOTSTRAP_TOKEN=""
       restore_previous_version "$previous_target" "$was_active" "$was_enabled"
-      die "Endpoint enrollment failed. No account password was written to the agent configuration."
+      die "Restricted endpoint enrollment failed. The shared bootstrap credential was not written to the agent configuration."
     fi
-    unset ENROLLMENT_USERNAME ENROLLMENT_PASSWORD
+    ENROLLMENT_BOOTSTRAP_TOKEN=""
     jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1 ||
       die "Enrollment completed without returning a device identity; service startup was blocked."
     chmod 0600 "$CONFIG_FILE"
@@ -446,11 +446,6 @@ main() {
       --server-ca-file)
         [[ "$#" -ge 2 && -n "$2" ]] || die "--server-ca-file requires a value."
         export EURYPHOS_SERVER_CA_FILE="$2"
-        shift 2
-        ;;
-      --enrollment-username)
-        [[ "$#" -ge 2 && -n "$2" ]] || die "--enrollment-username requires a value."
-        export EURYPHOS_ENROLLMENT_USERNAME="$2"
         shift 2
         ;;
       --non-interactive|-y|--yes)
