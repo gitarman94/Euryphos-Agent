@@ -73,9 +73,12 @@ func TestEnrollUsesRestrictedBootstrapAndPersistsOnlyDeviceCredentials(t *testin
 
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", bootstrap)
 	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	httpClient := newHTTPClientWithRoots(roots)
 	client := &Client{
 		cfg: Config{ServerURL: server.URL},
-		http: server.Client(),
+		http: httpClient,
 		configPath: configPath,
 	}
 	if err := client.enroll(configPath); err != nil {
