@@ -405,7 +405,7 @@ func connectAgentNATS(
 	options := []nats.Option{
 		nats.Secure(tlsConfig),
 		nats.Timeout(timeout),
-		nats.CustomDialer(agentNATSDialer{ctx: ctx}),
+		nats.SetCustomDialer(agentNATSDialer{ctx: ctx}),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
