@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-12-02.2"
+INSTALLER_REVISION="2026-12-06.1"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
@@ -40,8 +40,7 @@ if [[ ! -f "${REPO_ROOT}/go.mod" && ! -x "${REPO_ROOT}/bin/euryphos-agent" && -z
   exit $?
 fi
 PREBUILT_BINARY=""
-ENROLLMENT_USERNAME=""
-ENROLLMENT_PASSWORD=""
+ENROLLMENT_BOOTSTRAP_TOKEN=""
 
 ui() { printf '\n== %s ==\n' "$1"; }
 ok() { printf '  [OK]   %s\n' "$1"; }
@@ -70,13 +69,12 @@ Actions:
 Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
   --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
-  --enrollment-username USER Enrollment account name (password is requested through hidden input).
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
-Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
-EURYPHOS_ENROLLMENT_USERNAME, and EURYPHOS_ENROLLMENT_PASSWORD in the environment. Passwords are passed only to
-the one-shot enrollment process and are never written to the agent configuration.
+Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE and
+EURYPHOS_AGENT_BOOTSTRAP_TOKEN in the environment. The shared bootstrap credential
+is passed only to the one-shot enrollment process and is never written to disk.
 EOF
 }
 
@@ -170,9 +168,9 @@ validate_server_url() {
 configure_first_enrollment() {
   local server_url="${EURYPHOS_SERVER_URL:-}"
   local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
-  local enrollment_username="${EURYPHOS_ENROLLMENT_USERNAME:-}"
-  local enrollment_password="${EURYPHOS_ENROLLMENT_PASSWORD:-}"
+  local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
+  unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
 
   if [[ -f "$CONFIG_FILE" ]]; then
     jq -e '.server_url | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null ||
@@ -191,7 +189,7 @@ configure_first_enrollment() {
       return 0
     fi
     [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
-    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
+    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // \"\"' "$CONFIG_FILE")"
   fi
 
   ui "First-time enrollment configuration"
@@ -203,24 +201,19 @@ configure_first_enrollment() {
   server_url="${server_url%/}"
   validate_server_url "$server_url"
 
-  if [[ -z "$enrollment_username" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "--enrollment-username or EURYPHOS_ENROLLMENT_USERNAME is required in non-interactive mode."
-    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --enrollment-username."
-    read -r -p "Euryphos enrollment username: " enrollment_username </dev/tty
+  if [[ -z "$bootstrap_token" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
+    read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
+    printf '\\n' >/dev/tty
   fi
-  [[ -n "$enrollment_username" ]] || die "An enrollment username is required."
-  if [[ -z "$enrollment_password" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_ENROLLMENT_PASSWORD is required in non-interactive mode."
-    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_ENROLLMENT_PASSWORD."
-    read -r -s -p "Euryphos account password (input hidden): " enrollment_password </dev/tty
-    printf '\n' >/dev/tty
-  fi
-  [[ -n "$enrollment_password" ]] || die "An enrollment password is required."
+  [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
+    die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
+  [[ "$bootstrap_token" != *[[:space:]]* ]] ||
+    die "The deployment Agent bootstrap credential must not contain whitespace."
 
-  ENROLLMENT_USERNAME="$enrollment_username"
-  ENROLLMENT_PASSWORD="$enrollment_password"
-  # Drop any exported input credentials from the installer environment immediately.
-  unset EURYPHOS_ENROLLMENT_USERNAME EURYPHOS_ENROLLMENT_PASSWORD
+  ENROLLMENT_BOOTSTRAP_TOKEN="$bootstrap_token"
+  bootstrap_token=""
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
@@ -234,8 +227,7 @@ configure_first_enrollment() {
   chmod 0600 "$temporary"
   chown root:root "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
-  unset enrollment_username enrollment_password
-  ok "Server configuration saved; account credentials remain memory-only"
+  ok "Server configuration saved; shared bootstrap credential remains memory-only"
 }
 
 validate_existing_config_transport() {
