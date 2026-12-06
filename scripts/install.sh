@@ -69,12 +69,14 @@ Actions:
 Install options:
   --server-url URL          Server base URL (scheme, host, optional port; no path).
   --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
+  --agent-api-url URL       Optional dedicated HTTPS device mTLS listener (normally port 8443).
   --non-interactive         Fail instead of prompting when required values are missing.
   -h, --help                Show this help.
 
-Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE and
-EURYPHOS_AGENT_BOOTSTRAP_TOKEN in the environment. The shared bootstrap credential
-is passed only to the one-shot enrollment process and is never written to disk.
+Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
+EURYPHOS_AGENT_API_URL and EURYPHOS_AGENT_BOOTSTRAP_TOKEN in the environment.
+The dedicated API URL is persisted as non-secret configuration. The shared
+bootstrap credential is passed only to one-shot enrollment and is never written to disk.
 EOF
 }
 
@@ -168,6 +170,7 @@ validate_server_url() {
 configure_first_enrollment() {
   local server_url="${EURYPHOS_SERVER_URL:-}"
   local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
+  local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
   local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
   unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
@@ -191,6 +194,7 @@ configure_first_enrollment() {
     fi
     [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
     [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
+    [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
   fi
 
   ui "First-time enrollment configuration"
@@ -201,6 +205,10 @@ configure_first_enrollment() {
   fi
   server_url="${server_url%/}"
   validate_server_url "$server_url"
+  if [[ -n "$agent_api_url" ]]; then
+    agent_api_url="${agent_api_url%/}"
+    validate_server_url "$agent_api_url"
+  fi
 
   if [[ -z "$bootstrap_token" ]]; then
     [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
@@ -218,17 +226,31 @@ configure_first_enrollment() {
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" '{
+  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" --arg agent_api_url "$agent_api_url" '{
     server_url: $server_url,
     interval_seconds: 30,
     inventory_interval_seconds: 900,
     job_timeout_seconds: 14400,
     privacy: {gps_collection_enabled: false}
-  } + (if $server_ca_file == "" then {} else {server_ca_file: $server_ca_file} end)' >"$temporary"
+  } + (if $server_ca_file == "" then {} else {server_ca_file: $server_ca_file} end)
+    + (if $agent_api_url == "" then {} else {agent_api_url: $agent_api_url} end)' >"$temporary"
   chmod 0600 "$temporary"
   chown root:root "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
   ok "Server configuration saved; shared bootstrap credential remains memory-only"
+}
+
+configure_dedicated_agent_api_url() {
+  local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
+  [[ -n "$agent_api_url" ]] || return 0
+  agent_api_url="${agent_api_url%/}"
+  validate_server_url "$agent_api_url"
+  local temporary
+  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
+  jq --arg agent_api_url "$agent_api_url" '. + {agent_api_url: $agent_api_url}' "$CONFIG_FILE" >"$temporary"
+  chmod 0600 "$temporary"
+  chown root:root "$temporary"
+  mv -f "$temporary" "$CONFIG_FILE"
 }
 
 validate_existing_config_transport() {
@@ -342,6 +364,7 @@ run_install_or_upgrade() {
     [[ -e "$CURRENT_LINK" ]] || die "No installed agent binary exists. Use 'install' to create a new installation."
   fi
 
+  configure_dedicated_agent_api_url
   validate_existing_config_transport
 
   check_source_and_toolchain
@@ -447,6 +470,11 @@ main() {
       --server-ca-file)
         [[ "$#" -ge 2 && -n "$2" ]] || die "--server-ca-file requires a value."
         export EURYPHOS_SERVER_CA_FILE="$2"
+        shift 2
+        ;;
+      --agent-api-url)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--agent-api-url requires a value."
+        export EURYPHOS_AGENT_API_URL="$2"
         shift 2
         ;;
       --non-interactive|-y|--yes)
