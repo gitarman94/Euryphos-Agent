@@ -340,13 +340,12 @@ func newAgentNATSInboxPrefix() (string, error) {
 // pattern that the Server auth service must include in this connection's JWT.
 // It does not grant access to another Agent's inbox or to the general _INBOX.>.
 func agentNATSInboxPermission(prefix string) (string, error) {
-	if !strings.HasPrefix(prefix, "_INBOX.EURY.") || strings.ContainsAny(prefix, "*> 	
-") {
+	if !strings.HasPrefix(prefix, "_INBOX.EURY.") {
 		return "", errors.New("Agent NATS reply inbox prefix is invalid")
 	}
 	token := strings.TrimPrefix(prefix, "_INBOX.EURY.")
 	decoded, err := hex.DecodeString(token)
-	if err != nil || len(decoded) != 16 || len(token) != 32 {
+	if err != nil || len(decoded) != 16 || len(token) != 32 || token != strings.ToLower(token) {
 		return "", errors.New("Agent NATS reply inbox prefix must contain a 128-bit random token")
 	}
 	return prefix + ".*", nil
