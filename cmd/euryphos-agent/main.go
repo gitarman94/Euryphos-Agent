@@ -53,6 +53,7 @@ func (e *HTTPStatusError) Error() string {
 }
 
 type Config struct {
+	bootstrapToken           string
 	ServerURL                string        `json:"server_url"`
 	AgentAPIURL              string        `json:"agent_api_url,omitempty"`
 	ServerCAFile             string        `json:"server_ca_file,omitempty"`
@@ -249,6 +250,10 @@ func main() {
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
+	if *enrollOnce {
+		cfg.bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+		_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
+	}
 	if cfg.ServerURL == "" {
 		fatal("EURYPHOS_SERVER_URL or config server_url is required")
 	}
@@ -347,7 +352,14 @@ func main() {
 	}
 }
 func (c *Client) enroll(path string) error {
-	bootstrapToken := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	bootstrapToken := ""
+	if c != nil {
+		bootstrapToken = c.cfg.bootstrapToken
+		c.cfg.bootstrapToken = ""
+	}
+	if bootstrapToken == "" {
+		bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	}
 	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	defer func() { bootstrapToken = "" }()
 
