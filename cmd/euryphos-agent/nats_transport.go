@@ -44,6 +44,7 @@ type AgentNATSConfig struct {
 	URL                     string
 	ServerName              string
 	CAFile                  string
+	DeploymentID            string
 	BrokerIdentities        []string
 	DeviceID                string
 	DevicePrivateKeyFile    string
@@ -84,11 +85,13 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 	if config.CAFile == "" || strings.TrimSpace(config.CAFile) != config.CAFile {
 		return agentBrokerSettings{}, errors.New("a dedicated NATS broker CA bundle is required")
 	}
+	if !brokerIdentityToken.MatchString(config.DeploymentID) {
+		return agentBrokerSettings{}, errors.New("Agent NATS deployment ID is required and must be a canonical identity token")
+	}
 	if len(config.BrokerIdentities) == 0 || len(config.BrokerIdentities) > 4096 {
 		return agentBrokerSettings{}, errors.New("Agent NATS broker SPIFFE allowlist must contain between 1 and 4096 identities")
 	}
 	identities := make(map[string]struct{}, len(config.BrokerIdentities))
-	deploymentID := ""
 	totalBytes := 0
 	for _, identity := range config.BrokerIdentities {
 		totalBytes += len(identity)
@@ -100,10 +103,8 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		}
 		parsedIdentity, _ := url.Parse(identity)
 		identityParts := strings.Split(strings.TrimPrefix(parsedIdentity.Path, "/"), "/")
-		if deploymentID == "" {
-			deploymentID = identityParts[0]
-		} else if identityParts[0] != deploymentID {
-			return agentBrokerSettings{}, errors.New("all Agent NATS broker identities must belong to the same deployment")
+		if identityParts[0] != config.DeploymentID {
+			return agentBrokerSettings{}, errors.New("Agent NATS broker identity belongs to a different deployment than the configured endpoint")
 		}
 		if _, exists := identities[identity]; exists {
 			return agentBrokerSettings{}, fmt.Errorf("duplicate Agent NATS broker SPIFFE identity %q", identity)
