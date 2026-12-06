@@ -17,8 +17,8 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
-	"sync/atomic"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -52,7 +52,6 @@ type AgentNATSConfig struct {
 }
 
 type agentBrokerSettings struct {
-	endpoint   string
 	serverName string
 	identities map[string]struct{}
 }
@@ -120,7 +119,7 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		}
 	}
 	return agentBrokerSettings{
-		endpoint: raw, serverName: serverName, identities: identities,
+		serverName: serverName, identities: identities,
 	}, nil
 }
 
