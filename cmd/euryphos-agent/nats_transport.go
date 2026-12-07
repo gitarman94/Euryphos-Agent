@@ -34,7 +34,43 @@ const (
 )
 
 var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/nats-io/nats.go"
+)
+
+const (
+	maxBrokerTrustBundleBytes = 1 << 20
+	maxBrokerTrustCertificates = 16
+	agentBrokerConnectTimeout = 10 * time.Second
+	agentBrokerBootstrapUser = "euryphos-bootstrap"
+	agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"
+	maxAgentNATSBootstrapPayload = 1 << 20
+)
+
+var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
 
 // AgentNATSConfig contains only non-secret broker connection metadata. The
 // shared bootstrap credential is passed separately and is never persisted by
