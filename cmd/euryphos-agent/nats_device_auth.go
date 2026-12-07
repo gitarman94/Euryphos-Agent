@@ -61,7 +61,7 @@ func (c *Client) verifyNATSDeviceAuthorization(ctx context.Context) error {
 		return err
 	}
 	authErrors := make(chan agentNATSAuthError, 16)
-	connection, _, err := connectAgentNATS(ctx, config, "",
+	connection, inboxPrefix, err := connectAgentNATS(ctx, config, "",
 		nats.ErrorHandler(func(_ *nats.Conn, sub *nats.Subscription, asyncErr error) {
 			subject := ""
 			if sub != nil {
@@ -100,6 +100,38 @@ func (c *Client) verifyNATSDeviceAuthorization(ctx context.Context) error {
 	defer ownSubscription.Unsubscribe()
 	if err := connection.FlushTimeout(2 * time.Second); err != nil {
 		return fmt.Errorf("flush own-device work subscription: %w", err)
+	}
+
+	// The NATS request mux uses exactly two tokens below this connection's
+	// random inbox prefix. A device may not subscribe to another session's
+	// inbox even when that session belongs to the same endpoint.
+	ownInboxSubject := inboxPrefix + ".auth.check"
+	ownInboxSubscription, err := connection.Subscribe(ownInboxSubject, func(*nats.Msg) {})
+	if err != nil {
+		return fmt.Errorf("subscribe to own NATS request inbox: %w", err)
+	}
+	defer ownInboxSubscription.Unsubscribe()
+	if err := connection.FlushTimeout(2 * time.Second); err != nil {
+		return fmt.Errorf("flush own NATS request-inbox subscription: %w", err)
+	}
+	foreignInboxPrefix, err := newAgentNATSInboxPrefix()
+	if err != nil {
+		return fmt.Errorf("generate foreign NATS inbox for isolation check: %w", err)
+	}
+	foreignInboxSubject := foreignInboxPrefix + ".auth.check"
+	foreignInboxSubscription, err := connection.Subscribe(foreignInboxSubject, func(*nats.Msg) {})
+	if err != nil {
+		if !isNATSPermissionViolation(err, foreignInboxSubject) {
+			return fmt.Errorf("attempt to subscribe to another session's NATS inbox: %w", err)
+		}
+	} else {
+		defer foreignInboxSubscription.Unsubscribe()
+		if err := connection.FlushTimeout(2 * time.Second); err != nil && !isNATSPermissionViolation(err, foreignInboxSubject) {
+			return fmt.Errorf("flush foreign NATS request-inbox subscription: %w", err)
+		}
+		if err := awaitNATSPermissionViolation(ctx, authErrors, foreignInboxSubject); err != nil {
+			return err
+		}
 	}
 
 	crossPublishSubject := otherPrefix + ".checkin"
