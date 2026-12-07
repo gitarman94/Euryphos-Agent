@@ -428,7 +428,7 @@ func main() {
 		if consecutiveFailures < ^uint32(0) {
 			consecutiveFailures++
 		}
-		if !sleepAgentContext(serviceCtx, retryDelay) {
+		if !sleepAgentContextOrNATSWork(serviceCtx.Done(), c.natsWorkWake, retryDelay) {
 			return
 		}
 	}
