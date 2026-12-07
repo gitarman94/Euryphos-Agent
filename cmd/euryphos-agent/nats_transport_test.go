@@ -305,6 +305,36 @@ func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 	}
 }
 
+func TestAgentNATSInboxSuffixRequiresSessionAndRequestTokens(t *testing.T) {
+	valid := []string{
+		"session_token.request_token",
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZ.0123456789abcdef",
+	}
+	for _, suffix := range valid {
+		if !agentNATSInboxSuffix.MatchString(suffix) {
+			t.Errorf("valid NATS request-mux suffix was rejected: %q", suffix)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"single-token",
+		".request-token",
+		"session-token.",
+		"session-token.request-token.extra",
+		"session-token.>",
+		"session-token.*",
+		"session token.request-token",
+		strings.Repeat("a", 65) + ".request-token",
+		"session-token." + strings.Repeat("b", 65),
+	}
+	for _, suffix := range invalid {
+		if agentNATSInboxSuffix.MatchString(suffix) {
+			t.Errorf("malformed NATS request-mux suffix was accepted: %q", suffix)
+		}
+	}
+}
+
 func TestLoadDedicatedBrokerCAPoolRejectsWritableAndNonCAFiles(t *testing.T) {
 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
 	writable := writeBrokerCAFile(t, fixture.rootPEM)

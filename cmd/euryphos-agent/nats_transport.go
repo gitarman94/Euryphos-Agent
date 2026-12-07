@@ -34,7 +34,7 @@ const (
 )
 
 var brokerIdentityToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var agentNATSInboxSuffix = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}$`)
 
 // AgentNATSConfig contains only non-secret broker connection metadata. The
 // shared bootstrap credential is passed separately and is never persisted by
