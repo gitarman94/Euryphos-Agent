@@ -36,9 +36,10 @@ func awaitNATSPermissionViolation(ctx context.Context, events <-chan agentNATSAu
 				(event.subject == subject && isNATSPermissionViolation(event.err, "")) {
 				return nil
 			}
-			if isNATSPermissionViolation(event.err, "") {
-				return fmt.Errorf("broker reported a permission denial for unexpected subject %q: %w", event.subject, event.err)
-			}
+			// NATS may deliver an earlier asynchronous error after the caller
+			// has started waiting. It is not evidence for this operation unless
+			// it names the exact subject being tested.
+
 		case <-timer.C:
 			return fmt.Errorf("broker did not reject unauthorized access to %q", subject)
 		case <-ctx.Done():
