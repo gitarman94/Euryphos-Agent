@@ -26,6 +26,10 @@ const (
 	agentNATSJobResultMaxBytes = 256 << 10
 	agentNATSJobResultType = "job_result"
 	agentNATSJobResultAckType = "job_result_ack"
+	agentNATSJobHeartbeatType = "job_heartbeat"
+	agentNATSJobHeartbeatAckType = "job_heartbeat_ack"
+	agentNATSJobHeartbeatMaxBytes = 16 << 10
+	agentNATSJobHeartbeatMaxSequence = uint64(1<<63 - 1)
 	agentNATSInboxKeyPrefix = "nats_inbox:"
 )
 
@@ -67,6 +71,31 @@ type agentNATSJobResultAck struct {
 	JobID           string `json:"job_id"`
 	ClaimID         string `json:"claim_id"`
 	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+
+type agentNATSJobHeartbeatMessage struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+}
+
+type agentNATSJobHeartbeatAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
 	Accepted        bool   `json:"accepted"`
 	HTTPStatus      int    `json:"http_status"`
 	Status          string `json:"status,omitempty"`
@@ -180,6 +209,116 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 	if ack.MessageID != pending.NATSResultMessageID || ack.JobID != pending.ID ||
 		ack.ClaimID != pending.ClaimID || ack.DeviceID != c.cfg.DeviceID {
 		return errors.New("NATS job result acknowledgement correlation does not match the pending claim")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
+		}
+	}
+	return nil
+}
+
+
+func newAgentNATSJobHeartbeatMessage(pending *PendingJob, deviceID string, sequence uint64) (agentNATSJobHeartbeatMessage, error) {
+	if pending == nil || pending.Phase != "executing" ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(deviceID) ||
+		sequence == 0 || sequence > agentNATSJobHeartbeatMaxSequence {
+		return agentNATSJobHeartbeatMessage{}, errors.New("pending NATS job heartbeat identity, phase, or sequence is invalid")
+	}
+	messageID, err := newAgentNATSMessageID()
+	if err != nil {
+		return agentNATSJobHeartbeatMessage{}, err
+	}
+	return agentNATSJobHeartbeatMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobHeartbeatType,
+		MessageID: messageID,
+		JobID: pending.ID,
+		ClaimID: pending.ClaimID,
+		DeviceID: deviceID,
+		Sequence: sequence,
+	}, nil
+}
+
+func encodeAgentNATSJobHeartbeat(message agentNATSJobHeartbeatMessage) ([]byte, error) {
+	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
+		message.Type != agentNATSJobHeartbeatType ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
+		message.Sequence == 0 || message.Sequence > agentNATSJobHeartbeatMaxSequence {
+		return nil, errors.New("NATS job heartbeat has an unsupported version or invalid identity/sequence")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS job heartbeat: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobHeartbeatMaxBytes {
+		return nil, errors.New("Agent NATS job heartbeat is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeAgentNATSJobHeartbeatAck(payload []byte) (agentNATSJobHeartbeatAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobHeartbeatMaxBytes {
+		return agentNATSJobHeartbeatAck{}, errors.New("Agent NATS job heartbeat acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobHeartbeatAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobHeartbeatAck{}, errors.New("Agent NATS job heartbeat acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobHeartbeatAck{}, errors.New("Agent NATS job heartbeat acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSJobHeartbeatAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		ack.Sequence == 0 || ack.Sequence > agentNATSJobHeartbeatMaxSequence ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobHeartbeatAck{}, errors.New("Agent NATS job heartbeat acknowledgement has invalid fields")
+	}
+	return ack, nil
+}
+
+func (c *Client) sendJobHeartbeatNATS(ctx context.Context, pending *PendingJob, sequence uint64) error {
+	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS job heartbeat transport is not ready")
+	}
+	if ctx == nil {
+		return errors.New("Agent NATS job heartbeat context is required")
+	}
+	message, err := newAgentNATSJobHeartbeatMessage(pending, c.cfg.DeviceID, sequence)
+	if err != nil {
+		return err
+	}
+	payload, err := encodeAgentNATSJobHeartbeat(message)
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS job heartbeat %s: %w", message.MessageID, err)
+	}
+	ack, err := decodeAgentNATSJobHeartbeatAck(response)
+	if err != nil {
+		return err
+	}
+	if ack.MessageID != message.MessageID || ack.JobID != message.JobID ||
+		ack.ClaimID != message.ClaimID || ack.DeviceID != message.DeviceID ||
+		ack.Sequence != message.Sequence {
+		return errors.New("NATS job heartbeat acknowledgement correlation does not match the active claim")
 	}
 	if !ack.Accepted {
 		return &HTTPStatusError{
