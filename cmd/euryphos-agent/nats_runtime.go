@@ -116,8 +116,14 @@ func (r *agentNATSRuntime) run() {
 			nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
 				r.setError(err)
 				emitStatus(false)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: connection lost; reconnecting:", err)
+				}
 			}),
-			nats.ReconnectHandler(func(*nats.Conn) { emitStatus(true) }),
+			nats.ReconnectHandler(func(*nats.Conn) {
+				emitStatus(true)
+				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: device certificate session reconnected")
+			}),
 			nats.ClosedHandler(func(*nats.Conn) {
 				closedOnce.Do(func() { close(closed) })
 			}),
@@ -140,7 +146,12 @@ func (r *agentNATSRuntime) run() {
 			select {
 			case <-r.ctx.Done():
 				r.setState(false, nil, connection)
-				_ = drainAgentNATSConnection(connection)
+				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: draining authenticated session")
+				if err := drainAgentNATSConnection(connection); err != nil {
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: graceful drain:", err)
+				} else {
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: authenticated session closed cleanly")
+				}
 				return
 			case connected := <-statusEvents:
 				r.setConnected(connection, connected)
