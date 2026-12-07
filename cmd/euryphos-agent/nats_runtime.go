@@ -161,6 +161,7 @@ func (r *agentNATSRuntime) run() {
 		}
 		r.setState(false, errors.New("NATS client connection closed; reconnecting"), connection)
 		connection.Close()
+		r.clearConnection(connection)
 		if r.ctx.Err() != nil {
 			return
 		}
@@ -185,6 +186,15 @@ func (r *agentNATSRuntime) setState(connected bool, err error, connection *nats.
 		r.lastError = err.Error()
 	} else if connected {
 		r.lastError = ""
+	}
+}
+
+func (r *agentNATSRuntime) clearConnection(connection *nats.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.conn == connection {
+		r.conn = nil
+		r.connected = false
 	}
 }
 
