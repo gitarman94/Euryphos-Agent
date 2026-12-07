@@ -3,9 +3,10 @@
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
 **Snapshot date:** 2026-12-07  
 **Merged:** Agent P5.1.1–P5.1.3c3, NATS WSS security/inbox foundation (PR #23) and exact per-session reply permission fix (PR #24).  
-**Merged:** Agent PR #25 (commit `85dac20d`) adds opt-in one-time NATS bootstrap enrollment.  
-**Completed cross-repository foundation:** Server loopback WSS/auth-callout (Server PR #76) and Server NATS enrollment handler (Server PR #79) are merged to Server main.  
-**Not complete:** end-to-end live enrollment qualification, NATS-based CSR/certificate exchange, normal device-certificate NATS runtime, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification.
+**Merged:** Agent PR #25 (`85dac20d`) adds opt-in one-time NATS bootstrap enrollment. Agent PR #27 (`87d186d2`) hardens NATS request-mux reply validation. Agent PR #28 (`fb21294e`) adds UUID-bound CSR submission and certificate receipt/storage over the restricted one-time NATS bootstrap exchange, including idempotent recovery.  
+**Completed cross-repository foundation:** Server PR #76 (WSS/auth-callout), PR #79 (NATS enrollment handler) and PR #81 (live Agent bootstrap qualification) are merged to Server main.  
+**In progress:** paired Server PR #82 implements NATS CSR verification, idempotent certificate issuance, storage and audit. A live-broker run with the Agent PR #28 head passed; the final workflow rerun is pinned to the merged Agent main commit.  
+**Not complete:** normal certificate-authenticated Agent NATS runtime, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -14,7 +15,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-07):** DEC-088 supersedes the older DEC-085 no-DNS-match wording: the NATS broker must pass standard DNS/IP SAN and PKIX chain/validity/ServerAuth verification plus exact provisioned SPIFFE URI verification, with `InsecureSkipVerify=false`. Agent PRs #24 and #25 are merged: private request-mux reply permissions and explicit one-time NATS enrollment via `--enroll-once --nats-bootstrap`. This path uses temporary `EURYPHOS_AGENT_NATS_*` settings and a dedicated broker CA, not the final XML configuration contract. HTTPS remains the default enrollment path, and normal heartbeat/inventory/job traffic remains HTTP. Server WSS is loopback-only; no external fleet endpoint is qualified. Current 30-second and 15-minute cadence values remain legacy facts, not approved defaults.
+**Current dependency checkpoint (2026-12-07):** DEC-088 supersedes the older DEC-085 no-DNS-match wording: the NATS broker must pass standard DNS/IP SAN and PKIX chain/validity/ServerAuth verification plus exact provisioned SPIFFE URI verification, with `InsecureSkipVerify=false`. Agent PRs #24/#25 provide private reply permissions and opt-in one-time NATS enrollment; PR #27 fixes the two-token request-mux suffix; PR #28 (`fb21294e`) adds Agent-side UUID-bound CSR submission and protected certificate receipt/storage. The Agent uses temporary `EURYPHOS_AGENT_NATS_*` settings and a dedicated broker CA, not the final XML configuration contract. **The paired Server NATS issuance handler is still under review in Server PR #82.** Routine heartbeat, inventory and job traffic remain on the transitional HTTP path. Server WSS is loopback-only; no external fleet endpoint is qualified. Current 30-second and 15-minute cadence values remain legacy facts, not approved defaults.
 
 
 | Topic | Current position |
@@ -23,9 +24,9 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 | **Owner-required platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Current platform implementation** | Linux and Windows foundations only; Windows service lifecycle and OS-family qualification remain incomplete |
 | **Approved connection** | Persistent outbound NATS WSS/TLS on TCP 443 under DEC-085; NATS remains the message switch |
-| **Current connection** | HTTPS enrollment/heartbeat/inventory/job polling remains the default and normal runtime; opt-in NATS WSS one-time enrollment is under review in PR #25 |
+| **Current connection** | Opt-in NATS WSS bootstrap enrollment and Agent-side CSR/certificate exchange are merged. Paired Server NATS issuance is in Server PR #82. Routine heartbeat/inventory/job polling remains HTTP |
 | **Identity** | Server-assigned Euryphos UUID and individual Server-issued X.509 device certificate are the approved normal NATS identity; shared bootstrap credential is enrollment-only |
-| **Next transport work** | Merge and live-test one-time NATS enrollment, then move CSR/cert exchange to NATS, activate device mTLS sessions, and build durable delivery |
+| **Next transport work** | Complete Server PR #82 live qualification/merge, then implement ordinary certificate-authenticated device NATS sessions and cross-device ACL denial tests before durable delivery |
 | **Release state** | Early development; no production qualification |
 
 **Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PRODUCT_MANUAL.md) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
