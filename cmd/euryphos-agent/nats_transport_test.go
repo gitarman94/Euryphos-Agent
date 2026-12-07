@@ -303,6 +303,13 @@ func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 	if _, err := agentNATSInboxPermission("_INBOX.>"); err == nil {
 		t.Fatal("general NATS inbox access was accepted")
 	}
+	if !agentNATSInboxSuffix.MatchString("requestId_123.replyToken_456") {
+		t.Fatal("valid two-token NATS request-mux reply suffix was rejected")
+	}
+	if agentNATSInboxSuffix.MatchString("singleToken") ||
+		agentNATSInboxSuffix.MatchString("request.reply.extra") {
+		t.Fatal("malformed NATS reply suffix was accepted")
+	}
 }
 
 func TestLoadDedicatedBrokerCAPoolRejectsWritableAndNonCAFiles(t *testing.T) {
