@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,9 @@ const (
 	agentNATSWorkReceiptType   = "work_received"
 	agentNATSWorkMessageVersion = 1
 	agentNATSWorkMessageMaxBytes = 16 << 10
+	agentNATSJobResultMaxBytes = 256 << 10
+	agentNATSJobResultType = "job_result"
+	agentNATSJobResultAckType = "job_result_ack"
 	agentNATSInboxKeyPrefix = "nats_inbox:"
 )
 
@@ -36,6 +40,146 @@ type agentNATSWorkReceipt struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	ReceivedAt      time.Time `json:"received_at"`
+}
+
+type agentNATSJobResultMessage struct {
+	ProtocolVersion int             `json:"protocol_version"`
+	Type            string          `json:"type"`
+	MessageID       string          `json:"message_id"`
+	JobID           string          `json:"job_id"`
+	ClaimID         string          `json:"claim_id"`
+	DeviceID        string          `json:"device_id"`
+	Status          string          `json:"status"`
+	Result          json.RawMessage `json:"result"`
+	Error           string          `json:"error,omitempty"`
+	EmittedAt       time.Time       `json:"emitted_at"`
+}
+
+type agentNATSJobResultAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func newAgentNATSMessageID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate NATS result message ID: %w", err)
+	}
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16]), nil
+}
+
+func encodeAgentNATSJobResult(pending *PendingJob, deviceID string, emittedAt time.Time) ([]byte, error) {
+	if pending == nil || pending.Phase != "reporting" ||
+		!validNATSBootstrapDeviceID(pending.ID) ||
+		!validNATSBootstrapDeviceID(pending.ClaimID) ||
+		!validNATSBootstrapDeviceID(pending.NATSResultMessageID) ||
+		!validNATSBootstrapDeviceID(deviceID) ||
+		emittedAt.IsZero() {
+		return nil, errors.New("pending NATS job result identity or phase is invalid")
+	}
+	if pending.Status != "succeeded" && pending.Status != "failed" &&
+		pending.Status != "cancelled" && pending.Status != "indeterminate" {
+		return nil, errors.New("pending NATS job result is not terminal")
+	}
+	if len(pending.Error) > 512 {
+		return nil, errors.New("pending NATS job result error exceeds 512 characters")
+	}
+	result, err := json.Marshal(pending.Result)
+	if err != nil {
+		return nil, fmt.Errorf("encode pending NATS job result body: %w", err)
+	}
+	if len(result) == 0 {
+		result = []byte("{}")
+	}
+	message, err := json.Marshal(agentNATSJobResultMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobResultType,
+		MessageID: pending.NATSResultMessageID,
+		JobID: pending.ID,
+		ClaimID: pending.ClaimID,
+		DeviceID: deviceID,
+		Status: pending.Status,
+		Result: result,
+		Error: pending.Error,
+		EmittedAt: emittedAt.UTC(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS job result envelope: %w", err)
+	}
+	if len(message) == 0 || len(message) > agentNATSJobResultMaxBytes {
+		return nil, errors.New("NATS job result envelope is empty or oversized")
+	}
+	return message, nil
+}
+
+func decodeAgentNATSJobResultAck(payload []byte) (agentNATSJobResultAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSWorkMessageMaxBytes {
+		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobResultAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion || ack.Type != agentNATSJobResultAckType ||
+		!validNATSBootstrapDeviceID(ack.MessageID) ||
+		!validNATSBootstrapDeviceID(ack.JobID) ||
+		!validNATSBootstrapDeviceID(ack.ClaimID) ||
+		!validNATSBootstrapDeviceID(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement has invalid fields")
+	}
+	return ack, nil
+}
+
+func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJob) error {
+	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS result transport is not ready")
+	}
+	if ctx == nil {
+		return errors.New("Agent NATS result context is required")
+	}
+	payload, err := encodeAgentNATSJobResult(pending, c.cfg.DeviceID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS job result %s: %w", pending.NATSResultMessageID, err)
+	}
+	ack, err := decodeAgentNATSJobResultAck(response)
+	if err != nil {
+		return err
+	}
+	if ack.MessageID != pending.NATSResultMessageID || ack.JobID != pending.ID ||
+		ack.ClaimID != pending.ClaimID || ack.DeviceID != c.cfg.DeviceID {
+		return errors.New("NATS job result acknowledgement correlation does not match the pending claim")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
+		}
+	}
+	return nil
 }
 
 func decodeAgentNATSWorkAvailable(payload []byte) (agentNATSWorkAvailableMessage, error) {
