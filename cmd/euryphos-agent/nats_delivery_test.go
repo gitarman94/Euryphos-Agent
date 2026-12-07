@@ -129,6 +129,41 @@ func TestPersistAgentNATSWorkAvailableRejectsForeignDeviceAndSubject(t *testing.
 	if len(keys) != 0 { t.Fatalf("invalid notification created inbox entries: %v", keys) }
 }
 
+func TestNATSInboxSnapshotDoesNotClearMessagesReceivedLater(t *testing.T) {
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-inbox-snapshot.db"), bytes.Repeat([]byte{0x65}, 32))
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+	deviceID := "33333333-3333-4333-8333-333333333333"
+	client := &Client{cfg: Config{DeviceID: deviceID}, journal: journal}
+	makeNotification := func(messageID, jobID string) ([]byte, string) {
+		message := agentNATSWorkAvailableMessage{
+			ProtocolVersion: agentNATSWorkMessageVersion,
+			Type: agentNATSWorkAvailableType,
+			MessageID: messageID,
+			JobID: jobID,
+			DeviceID: deviceID,
+			CreatedAt: time.Now().UTC(),
+		}
+		payload, marshalErr := json.Marshal(message)
+		if marshalErr != nil { t.Fatal(marshalErr) }
+		return payload, "euryphos.v1.devices." + deviceID + ".work.available"
+	}
+	firstPayload, subject := makeNotification("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222")
+	if _, _, err := persistAgentNATSWorkAvailable(client, subject, firstPayload, time.Now().UTC()); err != nil { t.Fatal(err) }
+	snapshot, err := client.natsInboxSnapshot()
+	if err != nil { t.Fatal(err) }
+	if len(snapshot) != 1 { t.Fatalf("snapshot has %d entries, want one", len(snapshot)) }
+
+	secondPayload, _ := makeNotification("44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555")
+	if _, _, err := persistAgentNATSWorkAvailable(client, subject, secondPayload, time.Now().UTC()); err != nil { t.Fatal(err) }
+	if err := client.clearNATSInboxSnapshot(snapshot); err != nil { t.Fatal(err) }
+	remaining, err := client.natsInboxSnapshot()
+	if err != nil { t.Fatal(err) }
+	if len(remaining) != 1 || remaining[0] != agentNATSInboxKeyPrefix+"44444444-4444-4444-8444-444444444444" {
+		t.Fatalf("clearing the original snapshot removed or retained the wrong messages: %v", remaining)
+	}
+}
+
 func TestSleepAgentContextOrNATSWorkWakesEarly(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	wake <- struct{}{}
