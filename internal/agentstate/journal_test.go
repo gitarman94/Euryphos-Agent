@@ -8,6 +8,66 @@ import (
 	"testing"
 )
 
+func TestJournalPutJSONIfAbsentDeduplicatesWithoutOverwriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-inbox.db")
+	key := bytes.Repeat([]byte{0x71}, keyBytes)
+	journal, err := Open(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]any{
+		"message_id": "notification-001",
+		"device_id": "device-001",
+		"type": "work_available",
+	}
+	inserted, err := journal.PutJSONIfAbsent("nats_inbox:notification-001", first)
+	if err != nil || !inserted {
+		t.Fatalf("first inbox insert = (%t, %v), want (true, nil)", inserted, err)
+	}
+	inserted, err = journal.PutJSONIfAbsent("nats_inbox:notification-001", first)
+	if err != nil || inserted {
+		t.Fatalf("duplicate inbox insert = (%t, %v), want (false, nil)", inserted, err)
+	}
+	conflicting := map[string]any{
+		"message_id": "notification-001",
+		"device_id": "different-device",
+		"type": "work_available",
+	}
+	if inserted, err := journal.PutJSONIfAbsent("nats_inbox:notification-001", conflicting); err == nil || inserted {
+		t.Fatalf("conflicting inbox duplicate = (%t, %v), want rejection", inserted, err)
+	}
+	var stored map[string]any
+	found, err := journal.GetJSON("nats_inbox:notification-001", &stored)
+	if err != nil || !found || stored["device_id"] != "device-001" {
+		t.Fatalf("original inbox value was overwritten: found=%t stored=%#v err=%v", found, stored, err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The message ID is deliberately the non-sensitive logical lookup key;
+	// the device identity and message body must remain encrypted.
+	for _, secret := range []string{"device-001", "work_available"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("SQLite database contains plaintext inbox value %q", secret)
+		}
+	}
+}
+
+func TestJournalPutJSONIfAbsentRejectsInvalidKey(t *testing.T) {
+	journal, err := Open(filepath.Join(t.TempDir(), "agent-state-invalid-key.db"), bytes.Repeat([]byte{0x72}, keyBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if _, err := journal.PutJSONIfAbsent("../nats/inbox", map[string]string{"id":"x"}); err == nil {
+		t.Fatal("path-like encrypted inbox key was accepted")
+	}
+}
+
 func TestJournalPersistsEncryptedJSONAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent-state.db")
 	key := bytes.Repeat([]byte{0x5a}, keyBytes)
