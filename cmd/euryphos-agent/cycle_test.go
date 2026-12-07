@@ -427,18 +427,18 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+		if r.Header.Get("Authorization") != "Bearer 33333333-3333-4333-8333-333333333333-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/heartbeat":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"job":{"id":"job-test","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
 			var in struct {
 				Category string          `json:"category"`
 				Payload  json.RawMessage `json:"payload"`
@@ -467,7 +467,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			}
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-test/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/job-test/result":
 			var in struct {
 				ClaimID string `json:"claim_id"`
 				Status string `json:"status"`
@@ -516,8 +516,8 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	client := &Client{
 		cfg: Config{
 			ServerURL: server.URL,
-			DeviceID: "device-test",
-			DeviceToken: "device-test-token",
+			DeviceID: "33333333-3333-4333-8333-333333333333",
+			DeviceToken: "33333333-3333-4333-8333-333333333333-token",
 			IntervalSeconds: 30,
 			InventoryIntervalSeconds: 900,
 		},
