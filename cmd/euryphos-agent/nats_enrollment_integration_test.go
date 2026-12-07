@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,16 +111,18 @@ authorization {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	serverDone := make(chan error, 1)
-	go func() { serverDone <- command.Wait() }()
+	serverDone := make(chan struct{})
+	var serverErr error
+	go func() {
+		serverErr = command.Wait()
+		close(serverDone)
+	}()
 	t.Cleanup(func() {
-		if command.ProcessState == nil || !command.ProcessState.Exited() {
-			_ = command.Process.Kill()
-		}
+		_ = command.Process.Kill()
 		<-serverDone
 	})
-	waitAgentNATSTestListener(t, nativeURL, serverDone, &serverOutput)
-	waitAgentNATSTestListener(t, fmt.Sprintf("127.0.0.1:%d", websocketPort), serverDone, &serverOutput)
+	waitAgentNATSTestListener(t, nativeURL, serverDone, &serverErr, &serverOutput)
+	waitAgentNATSTestListener(t, fmt.Sprintf("127.0.0.1:%d", websocketPort), serverDone, &serverErr, &serverOutput)
 
 	master, err := nats.Connect(nativeURL,
 		nats.UserInfo(masterUsername, masterPassword),
@@ -134,6 +136,7 @@ authorization {
 	defer master.Close()
 
 	calloutReceived := make(chan error, 1)
+	authorizedPrefix := make(chan string, 1)
 	bootstrapReceived := make(chan error, 1)
 	calloutSubscription, err := master.Subscribe("$SYS.REQ.USER.AUTH", func(message *nats.Msg) {
 		request, decodeErr := jwt.DecodeAuthorizationRequestClaims(string(message.Data))
@@ -187,6 +190,7 @@ authorization {
 			calloutReceived <- fmt.Errorf("respond to NATS authorization callout: %w", respondErr)
 			return
 		}
+		authorizedPrefix <- prefix
 		calloutReceived <- nil
 	})
 	if err != nil {
@@ -211,12 +215,17 @@ authorization {
 			bootstrapReceived <- fmt.Errorf("unexpected Agent bootstrap payload: %+v", request)
 			return
 		}
-		replyPrefix, suffix, ok := strings.Cut(message.Reply, ".")
-		_ = replyPrefix
-		_ = suffix
-		_ = ok
-		if !strings.HasPrefix(message.Reply, "_INBOX.EURY.") {
-			bootstrapReceived <- errors.New("Agent bootstrap reply was not sent to a private Euryphos inbox")
+		prefix := ""
+		select {
+		case prefix = <-authorizedPrefix:
+		case <-time.After(2 * time.Second):
+			bootstrapReceived <- errors.New("Agent bootstrap authorization session was not registered")
+			return
+		}
+		parts := strings.Split(message.Reply, ".")
+		if len(parts) != 5 || strings.Join(parts[:3], ".") != prefix ||
+			!agentNATSInboxSuffix.MatchString(strings.Join(parts[3:], ".")) {
+			bootstrapReceived <- errors.New("Agent bootstrap reply was not sent to its exact private request-mux inbox")
 			return
 		}
 		if err := message.Respond([]byte(`{"protocol_version":1,"status":"approved","device_id":"3d2f1e5a-4b6c-4d8e-9f10-112233445566","device_token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)); err != nil {
@@ -287,7 +296,7 @@ func reserveAgentNATSTestPort(t *testing.T) int {
 	return port
 }
 
-func waitAgentNATSTestListener(t *testing.T, address string, done <-chan error, output *bytes.Buffer) {
+func waitAgentNATSTestListener(t *testing.T, address string, done <-chan struct{}, serverErr *error, output *bytes.Buffer) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -297,14 +306,12 @@ func waitAgentNATSTestListener(t *testing.T, address string, done <-chan error, 
 			return
 		}
 		select {
-		case serverErr := <-done:
-			t.Fatalf("pinned NATS server exited before listening: %v
-%s", serverErr, output.String())
+		case <-done:
+			t.Fatalf("pinned NATS server exited before listening: %v\n%s", *serverErr, output.String())
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("pinned NATS listener %s did not start: %v
-%s", address, err, output.String())
+			t.Fatalf("pinned NATS listener %s did not start: %v\n%s", address, err, output.String())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
