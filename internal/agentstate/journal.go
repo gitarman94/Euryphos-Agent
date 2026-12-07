@@ -4,6 +4,7 @@
 package agentstate
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -98,6 +99,58 @@ func (j *Journal) PutJSON(key string, value any) error {
 		return fmt.Errorf("persist encrypted agent state %q: %w", key, err)
 	}
 	return nil
+}
+
+// PutJSONIfAbsent stores a value only when the logical key is new. A byte-for-byte
+// duplicate is idempotent; a different value under the same key is rejected
+// rather than overwriting previously accepted inbox state.
+func (j *Journal) PutJSONIfAbsent(key string, value any) (bool, error) {
+	if j == nil || j.db == nil {
+		return false, errors.New("agent state journal is not open")
+	}
+	if err := validateKey(key); err != nil {
+		return false, err
+	}
+	plain, err := json.Marshal(value)
+	if err != nil {
+		return false, fmt.Errorf("encode agent state %q: %w", key, err)
+	}
+	nonce := make([]byte, j.aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return false, fmt.Errorf("generate agent state nonce: %w", err)
+	}
+	ciphertext := j.aead.Seal(nil, nonce, plain, []byte(aadPrefix+key))
+	result, err := j.db.Exec(`
+		INSERT INTO encrypted_state(state_key,nonce,ciphertext,updated_at)
+		VALUES(?,?,?,CURRENT_TIMESTAMP)
+		ON CONFLICT(state_key) DO NOTHING
+	`, key, nonce, ciphertext)
+	if err != nil {
+		return false, fmt.Errorf("persist encrypted agent state %q if absent: %w", key, err)
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("inspect encrypted agent state insert result: %w", err)
+	}
+	if inserted == 1 {
+		return true, nil
+	}
+	var existingNonce, existingCiphertext []byte
+	if err := j.db.QueryRow("SELECT nonce,ciphertext FROM encrypted_state WHERE state_key=?", key).
+		Scan(&existingNonce, &existingCiphertext); err != nil {
+		return false, fmt.Errorf("read existing encrypted agent state %q after duplicate insert: %w", key, err)
+	}
+	if len(existingNonce) != j.aead.NonceSize() || len(existingCiphertext) < j.aead.Overhead() {
+		return false, fmt.Errorf("existing encrypted agent state %q is malformed", key)
+	}
+	existingPlain, err := j.aead.Open(nil, existingNonce, existingCiphertext, []byte(aadPrefix+key))
+	if err != nil {
+		return false, fmt.Errorf("authenticate existing encrypted agent state %q: %w", key, err)
+	}
+	if !bytes.Equal(existingPlain, plain) {
+		return false, fmt.Errorf("encrypted agent state %q already contains a different value", key)
+	}
+	return false, nil
 }
 
 func (j *Journal) GetJSON(key string, destination any) (bool, error) {
