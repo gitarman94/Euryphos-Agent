@@ -29,7 +29,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 | **Next transport work** | Continue P3.1.1d with durable progress/final-result events and Server acknowledgements/reconciliation backed by the encrypted pending-job journal and SQL claim IDs. Keep HTTPS result reporting as fallback until paired broker-restart, duplicate and idempotency tests pass; then P3.1.1e adds check-in/policy sync/event delivery |
 | **Release state** | Early development; no production qualification |
 
-**Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PRODUCT_MANUAL.md) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
+**Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md#consolidated-product-manual) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
 
 ### Navigate this handoff
 
