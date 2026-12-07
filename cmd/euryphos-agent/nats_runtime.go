@@ -113,7 +113,6 @@ func (r *agentNATSRuntime) run() {
 		}
 		connection, _, connectErr := connectAgentNATS(
 			connectCtx, config, "",
-			nats.ConnectedHandler(func(*nats.Conn) { emitStatus(true) }),
 			nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
 				r.setError(err)
 				emitStatus(false)
