@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,25 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+)
+
+var agentNATSResultUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go"
+)
+
 )
 
 const (
@@ -75,16 +96,19 @@ func newAgentNATSMessageID() (string, error) {
 	}
 	raw[6] = (raw[6] & 0x0f) | 0x40
 	raw[8] = (raw[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16]), nil
+	return hex.EncodeToString(raw[0:4]) + "-" +
+		hex.EncodeToString(raw[4:6]) + "-" +
+		hex.EncodeToString(raw[6:8]) + "-" +
+		hex.EncodeToString(raw[8:10]) + "-" +
+		hex.EncodeToString(raw[10:16]), nil
 }
 
 func encodeAgentNATSJobResult(pending *PendingJob, deviceID string, emittedAt time.Time) ([]byte, error) {
 	if pending == nil || pending.Phase != "reporting" ||
-		!validNATSBootstrapDeviceID(pending.ID) ||
-		!validNATSBootstrapDeviceID(pending.ClaimID) ||
-		!validNATSBootstrapDeviceID(pending.NATSResultMessageID) ||
-		!validNATSBootstrapDeviceID(deviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.NATSResultMessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(deviceID) ||
 		emittedAt.IsZero() {
 		return nil, errors.New("pending NATS job result identity or phase is invalid")
 	}
@@ -138,10 +162,10 @@ func decodeAgentNATSJobResultAck(payload []byte) (agentNATSJobResultAck, error) 
 		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement contains trailing JSON")
 	}
 	if ack.ProtocolVersion != agentNATSWorkMessageVersion || ack.Type != agentNATSJobResultAckType ||
-		!validNATSBootstrapDeviceID(ack.MessageID) ||
-		!validNATSBootstrapDeviceID(ack.JobID) ||
-		!validNATSBootstrapDeviceID(ack.ClaimID) ||
-		!validNATSBootstrapDeviceID(ack.DeviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
 		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
 		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
 		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement has invalid fields")
@@ -198,9 +222,9 @@ func decodeAgentNATSWorkAvailable(payload []byte) (agentNATSWorkAvailableMessage
 	}
 	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
 		message.Type != agentNATSWorkAvailableType ||
-		!validNATSBootstrapDeviceID(message.MessageID) ||
-		!validNATSBootstrapDeviceID(message.JobID) ||
-		!validNATSBootstrapDeviceID(message.DeviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
 		message.CreatedAt.IsZero() {
 		return agentNATSWorkAvailableMessage{}, errors.New("NATS work notification has an unsupported version or invalid identity")
 	}
@@ -210,9 +234,9 @@ func decodeAgentNATSWorkAvailable(payload []byte) (agentNATSWorkAvailableMessage
 func encodeAgentNATSWorkReceipt(message agentNATSWorkAvailableMessage, receivedAt time.Time) ([]byte, error) {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
 		message.Type != agentNATSWorkAvailableType ||
-		!validNATSBootstrapDeviceID(message.MessageID) ||
-		!validNATSBootstrapDeviceID(message.JobID) ||
-		!validNATSBootstrapDeviceID(message.DeviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
 		receivedAt.IsZero() {
 		return nil, errors.New("cannot create receipt for invalid NATS work notification")
 	}
@@ -247,7 +271,7 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if err != nil {
 		return err
 	}
-	if !validNATSBootstrapDeviceID(c.cfg.DeviceID) || work.DeviceID != c.cfg.DeviceID {
+	if !agentNATSResultUUIDPattern.MatchString(c.cfg.DeviceID) || work.DeviceID != c.cfg.DeviceID {
 		return errors.New("NATS work notification does not belong to this device")
 	}
 	workSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".work.available"
