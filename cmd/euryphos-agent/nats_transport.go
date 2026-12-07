@@ -349,7 +349,7 @@ func agentNATSInboxPermission(prefix string) (string, error) {
 	if err != nil || len(decoded) != 16 || len(token) != 32 || token != strings.ToLower(token) {
 		return "", errors.New("Agent NATS reply inbox prefix must contain a 128-bit random token")
 	}
-	return prefix + ".*", nil
+	return prefix + ".*.*", nil
 }
 
 type agentNATSDialer struct {
