@@ -133,7 +133,9 @@ func TestAgentNATSInboxCleanupRejectsOtherJournalNamespaces(t *testing.T) {
 func TestSleepAgentContextOrNATSWorkWakesImmediatelyAndHonorsCancellation(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	wake <- struct{}{}
-	if !sleepAgentContextOrNATSWork(context.Background().Done(), wake, time.Hour) {
+	liveCtx, liveCancel := context.WithCancel(context.Background())
+	defer liveCancel()
+	if !sleepAgentContextOrNATSWork(liveCtx.Done(), wake, time.Hour) {
 		t.Fatal("queued NATS work did not wake the Agent")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
