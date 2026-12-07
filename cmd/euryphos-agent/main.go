@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"sync"
 	"syscall"
 	"strings"
 	"time"
@@ -26,17 +27,26 @@ import (
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
+type PendingJobProgress struct {
+	MessageID string `json:"message_id"`
+	Sequence  uint64 `json:"sequence"`
+	Stage     string `json:"stage"`
+	Message   string `json:"message"`
+}
+
 type PendingJob struct {
-	ID                 string         `json:"id"`
-	ClaimID            string         `json:"claim_id"`
-	Action             string         `json:"action"`
-	Attempt            int            `json:"attempt"`
-	Phase              string         `json:"phase"`
-	Status             string         `json:"status,omitempty"`
-	Result             map[string]any `json:"result,omitempty"`
-	Error              string         `json:"error,omitempty"`
-	NATSResultMessageID string        `json:"nats_result_message_id,omitempty"`
-	HeartbeatSequence   uint64         `json:"heartbeat_sequence,omitempty"`
+	ID                  string              `json:"id"`
+	ClaimID             string              `json:"claim_id"`
+	Action              string              `json:"action"`
+	Attempt             int                 `json:"attempt"`
+	Phase               string              `json:"phase"`
+	Status              string              `json:"status,omitempty"`
+	Result              map[string]any      `json:"result,omitempty"`
+	Error               string              `json:"error,omitempty"`
+	NATSResultMessageID string              `json:"nats_result_message_id,omitempty"`
+	HeartbeatSequence   uint64              `json:"heartbeat_sequence,omitempty"`
+	ProgressSequence    uint64              `json:"progress_sequence,omitempty"`
+	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
 }
 
 type ClaimTombstone struct {
@@ -81,6 +91,7 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
+	jobStateMu                  sync.Mutex
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
@@ -726,6 +737,8 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	}
 
 	stopHeartbeat := c.startJobHeartbeat(ctx, pending, 30*time.Second)
+	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
+	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
 	if pending.Action == "inventory.refresh" {
@@ -753,10 +766,118 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	pending.Result = result
 	pending.Error = failureCode
 	pending.Phase = "reporting"
-	if err := c.persistConfig(); err != nil {
-		return fmt.Errorf("persist job result before reporting: %w", err)
+	c.jobStateMu.Lock()
+	persistErr := c.persistConfig()
+	c.jobStateMu.Unlock()
+	if persistErr != nil {
+		return fmt.Errorf("persist job result before reporting: %w", persistErr)
 	}
+	_ = c.reportJobProgress(ctx, pending, "reporting", "Execution returned an outcome; preparing the result report.")
 	return c.reportPendingJob(ctx)
+}
+
+func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, stage, message string) error {
+	if c == nil || pending == nil {
+		return errors.New("pending job is required for progress reporting")
+	}
+	if !validAgentNATSJobProgressStage(stage) || message == "" || strings.TrimSpace(message) != message ||
+		len(message) > agentNATSJobProgressMaxMessage || strings.ContainsAny(message, "\r\n") {
+		return errors.New("job progress stage or message is invalid")
+	}
+	c.jobStateMu.Lock()
+	if c.cfg.PendingJob != pending || (pending.Phase != "executing" && pending.Phase != "reporting") {
+		c.jobStateMu.Unlock()
+		return errors.New("job progress does not match the active pending claim")
+	}
+	if pending.ProgressSequence >= agentNATSJobProgressMaxSequence {
+		c.jobStateMu.Unlock()
+		return errors.New("Agent job progress sequence is exhausted")
+	}
+	messageID, err := newAgentNATSMessageID()
+	if err != nil {
+		c.jobStateMu.Unlock()
+		return err
+	}
+	pending.ProgressSequence++
+	pending.PendingProgress = append(pending.PendingProgress, PendingJobProgress{
+		MessageID: messageID, Sequence: pending.ProgressSequence, Stage: stage, Message: message,
+	})
+	if err := c.persistConfig(); err != nil {
+		pending.PendingProgress = pending.PendingProgress[:len(pending.PendingProgress)-1]
+		pending.ProgressSequence--
+		c.jobStateMu.Unlock()
+		return fmt.Errorf("persist pending job progress before delivery: %w", err)
+	}
+	c.jobStateMu.Unlock()
+	return c.flushPendingJobProgress(ctx, pending)
+}
+
+func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJob) error {
+	if c == nil || pending == nil || ctx == nil {
+		return errors.New("pending job and context are required to flush progress")
+	}
+	for {
+		c.jobStateMu.Lock()
+		if c.cfg.PendingJob != pending || c.cfg.PendingJob.ID != pending.ID ||
+			c.cfg.PendingJob.ClaimID != pending.ClaimID {
+			c.jobStateMu.Unlock()
+			return errors.New("pending job changed while progress was being delivered")
+		}
+		if len(pending.PendingProgress) == 0 {
+			c.jobStateMu.Unlock()
+			return nil
+		}
+		event := pending.PendingProgress[0]
+		c.jobStateMu.Unlock()
+
+		var deliveryErr error
+		if c.natsRuntime != nil && c.natsRuntime.Ready() {
+			natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobProgressTimeout)
+			deliveryErr = c.sendPendingJobProgressNATS(natsCtx, pending, event)
+			cancel()
+		}
+		if deliveryErr != nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+			httpCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			deliveryErr = c.sendPendingJobProgressHTTP(httpCtx, pending, event)
+			cancel()
+		}
+		if deliveryErr != nil {
+			return fmt.Errorf("deliver pending job progress sequence %d: %w", event.Sequence, deliveryErr)
+		}
+
+		c.jobStateMu.Lock()
+		if c.cfg.PendingJob != pending || len(pending.PendingProgress) == 0 ||
+			pending.PendingProgress[0].MessageID != event.MessageID ||
+			pending.PendingProgress[0].Sequence != event.Sequence {
+			c.jobStateMu.Unlock()
+			return errors.New("pending job progress queue changed during delivery")
+		}
+		pending.PendingProgress = append([]PendingJobProgress(nil), pending.PendingProgress[1:]...)
+		persistErr := c.persistConfig()
+		c.jobStateMu.Unlock()
+		if persistErr != nil {
+			return fmt.Errorf("retire acknowledged job progress from encrypted journal: %w", persistErr)
+		}
+	}
+}
+
+func (c *Client) sendPendingJobProgressHTTP(ctx context.Context, pending *PendingJob, event PendingJobProgress) error {
+	message, err := newAgentNATSJobProgressMessage(pending, event, c.cfg.DeviceID)
+	if err != nil {
+		return err
+	}
+	var ack struct {
+		Status   string `json:"status"`
+		Sequence uint64 `json:"sequence"`
+	}
+	path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/progress"
+	if err := c.request(ctx, "POST", path, message, &ack, c.cfg.DeviceToken); err != nil {
+		return err
+	}
+	if ack.Sequence != event.Sequence || (ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored") {
+		return errors.New("HTTPS job progress acknowledgement does not match the pending event")
+	}
+	return nil
 }
 
 func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
@@ -781,17 +902,21 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 
 				jobCtx, jobCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
 				var heartbeatErr error
+				c.jobStateMu.Lock()
+				var heartbeatSequence uint64
 				if pending.HeartbeatSequence >= agentNATSJobHeartbeatMaxSequence {
 					heartbeatErr = errors.New("Agent NATS job heartbeat sequence is exhausted")
 				} else {
 					pending.HeartbeatSequence++
+					heartbeatSequence = pending.HeartbeatSequence
 					// Commit the sequence to the encrypted journal before sending. If
 					// the broker commits but its reply is lost, a retry must use a
 					// higher sequence rather than replaying a lease refresh.
 					heartbeatErr = c.persistConfig()
-					if heartbeatErr == nil {
-						heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, pending.HeartbeatSequence)
-					}
+				}
+				c.jobStateMu.Unlock()
+				if heartbeatErr == nil {
+					heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, heartbeatSequence)
 				}
 				if heartbeatErr != nil {
 					// HTTPS remains the recovery path when NATS is disabled,
@@ -872,6 +997,20 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 	}
 	if pending.Phase != "reporting" {
 		return fmt.Errorf("job %q is not ready to report", pending.ID)
+	}
+	// Progress events are durably queued before transport. Do not retire the
+	// terminal result while any earlier progress event is still unacknowledged.
+	if err := c.flushPendingJobProgress(ctx, pending); err != nil {
+		if c.isClaimConflict(err) {
+			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
+			if reconcileErr == nil && retired {
+				return nil
+			}
+			if reconcileErr != nil {
+				return fmt.Errorf("%w (claim reconciliation: %v)", err, reconcileErr)
+			}
+		}
+		return err
 	}
 	// Persist one stable NATS result message ID before attempting the broker.
 	// If the Server commits but the reply is lost, retrying this same ID is
