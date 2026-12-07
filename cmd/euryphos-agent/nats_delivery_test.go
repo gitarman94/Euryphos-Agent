@@ -604,6 +604,7 @@ func TestAgentJobProgressHTTPFallbackRetainsAndReplaysUnacknowledgedEvent(t *tes
 	if len(pending.PendingProgress) != 0 || requests != 2 {
 		t.Fatalf("progress queue was not retired after acknowledgement: queue=%+v requests=%d", pending.PendingProgress, requests)
 	}
+	recovered = PendingJob{}
 	if found, err := journal.GetJSON("pending_job", &recovered); err != nil || !found || len(recovered.PendingProgress) != 0 {
 		t.Fatalf("acknowledged progress was not retired from journal: found=%t recovered=%+v err=%v", found, recovered, err)
 	}
