@@ -118,6 +118,8 @@ func (r *agentNATSRuntime) run() {
 				emitStatus(false)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: connection lost; reconnecting:", err)
+				} else {
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: connection lost; reconnecting")
 				}
 			}),
 			nats.ReconnectHandler(func(*nats.Conn) {
