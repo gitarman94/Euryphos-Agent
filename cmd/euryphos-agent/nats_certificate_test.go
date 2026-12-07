@@ -43,7 +43,7 @@ func TestDecodeNATSBootstrapCertificateResponse(t *testing.T) {
 	if _, err := decodeNATSBootstrapCertificateResponse(badPayload, testNATSDeviceID); err == nil {
 		t.Fatal("certificate expiry not after issuance was accepted")
 	}
-	unknown := strings.TrimSuffix(string(payload), "}") + `,\"unexpected\":true}`
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
 	if _, err := decodeNATSBootstrapCertificateResponse([]byte(unknown), testNATSDeviceID); err == nil {
 		t.Fatal("unknown response field was accepted")
 	}
@@ -54,14 +54,29 @@ func TestDecodeNATSBootstrapCertificateResponse(t *testing.T) {
 
 func TestNATSBootstrapCertificateRequestIsBoundToDeviceAndToken(t *testing.T) {
 	csr := []byte("-----BEGIN CERTIFICATE REQUEST-----\nZmFrZQ==\n-----END CERTIFICATE REQUEST-----\n")
-	if !validNATSBootstrapDeviceID(testNATSDeviceID) || !validNATSBootstrapDeviceToken(strings.Repeat("a", 64)) {
-		t.Fatal("test device identity or token is invalid")
+	token := strings.Repeat("a", 64)
+	payload, err := marshalNATSBootstrapCertificateRequest(testNATSDeviceID, token, csr)
+	if err != nil {
+		t.Fatalf("marshal valid NATS certificate request: %v", err)
 	}
-	if validNATSBootstrapDeviceToken(strings.Repeat("A", 64)) ||
-		validNATSBootstrapDeviceToken(strings.Repeat("a", 63)) {
-		t.Fatal("invalid per-device token was accepted")
+	var request natsBootstrapCertificateRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatal(err)
 	}
-	if len(csr) == 0 {
-		t.Fatal("test CSR is unexpectedly empty")
+	if request.ProtocolVersion != natsBootstrapProtocolVersion || request.Operation != "certificate" ||
+		request.DeviceID != testNATSDeviceID || request.DeviceToken != token || request.CSRPEM != string(csr) {
+		t.Fatalf("marshaled NATS certificate request is not bound to the expected identity: %+v", request)
+	}
+	if _, err := marshalNATSBootstrapCertificateRequest(testNATSDeviceID, strings.Repeat("A", 64), csr); err == nil {
+		t.Fatal("uppercase device token was accepted")
+	}
+	if _, err := marshalNATSBootstrapCertificateRequest(testNATSDeviceID, strings.Repeat("a", 63), csr); err == nil {
+		t.Fatal("short device token was accepted")
+	}
+	if _, err := marshalNATSBootstrapCertificateRequest("not-a-device-id", token, csr); err == nil {
+		t.Fatal("invalid device UUID was accepted")
+	}
+	if _, err := marshalNATSBootstrapCertificateRequest(testNATSDeviceID, token, nil); err == nil {
+		t.Fatal("empty CSR was accepted")
 	}
 }
