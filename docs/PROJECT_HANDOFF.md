@@ -3,7 +3,7 @@
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
 **Snapshot date:** 2026-12-07  
 **Merged:** Agent P5.1.1–P5.1.3c3, NATS WSS security/inbox foundation (PR #23) and exact per-session reply permission fix (PR #24).  
-**In review:** Agent PR #25 adds opt-in one-time NATS bootstrap enrollment.  
+**Merged:** Agent PR #25 (commit `85dac20d`) adds opt-in one-time NATS bootstrap enrollment.  
 **Completed cross-repository foundation:** Server loopback WSS/auth-callout (Server PR #76) and Server NATS enrollment handler (Server PR #79) are merged to Server main.  
 **Not complete:** end-to-end live enrollment qualification, NATS-based CSR/certificate exchange, normal device-certificate NATS runtime, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification.
 **Repository:** `gitarman94/Euryphos-Agent`
@@ -14,7 +14,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-07):** DEC-088 supersedes the older DEC-085 no-DNS-match wording: the NATS broker must pass standard DNS/IP SAN and PKIX chain/validity/ServerAuth verification plus exact provisioned SPIFFE URI verification, with `InsecureSkipVerify=false`. Agent PR #24 merged the request-mux reply permission fix. Agent PR #25 adds explicit one-time NATS enrollment via `--enroll-once --nats-bootstrap`; it is not yet merged. This path uses temporary `EURYPHOS_AGENT_NATS_*` settings and a dedicated broker CA, not the final XML configuration contract. HTTPS remains the default enrollment path, and normal heartbeat/inventory/job traffic remains HTTP. Server WSS is loopback-only; no external fleet endpoint is qualified. Current 30-second and 15-minute cadence values remain legacy facts, not approved defaults.
+**Current dependency checkpoint (2026-12-07):** DEC-088 supersedes the older DEC-085 no-DNS-match wording: the NATS broker must pass standard DNS/IP SAN and PKIX chain/validity/ServerAuth verification plus exact provisioned SPIFFE URI verification, with `InsecureSkipVerify=false`. Agent PRs #24 and #25 are merged: private request-mux reply permissions and explicit one-time NATS enrollment via `--enroll-once --nats-bootstrap`. This path uses temporary `EURYPHOS_AGENT_NATS_*` settings and a dedicated broker CA, not the final XML configuration contract. HTTPS remains the default enrollment path, and normal heartbeat/inventory/job traffic remains HTTP. Server WSS is loopback-only; no external fleet endpoint is qualified. Current 30-second and 15-minute cadence values remain legacy facts, not approved defaults.
 
 
 | Topic | Current position |
