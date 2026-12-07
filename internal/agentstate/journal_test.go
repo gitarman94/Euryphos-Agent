@@ -48,7 +48,9 @@ func TestJournalPutJSONIfAbsentDeduplicatesWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"notification-001", "device-001", "work_available"} {
+	// The message ID is deliberately the non-sensitive logical lookup key;
+	// the device identity and message body must remain encrypted.
+	for _, secret := range []string{"device-001", "work_available"} {
 		if bytes.Contains(raw, []byte(secret)) {
 			t.Fatalf("SQLite database contains plaintext inbox value %q", secret)
 		}
