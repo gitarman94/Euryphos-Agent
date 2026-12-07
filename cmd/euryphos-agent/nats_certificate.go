@@ -76,6 +76,24 @@ func decodeNATSBootstrapCertificateResponse(
 	return result, nil
 }
 
+func marshalNATSBootstrapCertificateRequest(
+	deviceID, deviceToken string,
+	csrPEM []byte,
+) ([]byte, error) {
+	if !validNATSBootstrapDeviceID(deviceID) || !validNATSBootstrapDeviceToken(deviceToken) ||
+		len(csrPEM) == 0 || len(csrPEM) > maxAgentNATSBootstrapPayload ||
+		!bytes.HasPrefix(csrPEM, []byte("-----BEGIN CERTIFICATE REQUEST-----")) {
+		return nil, errors.New("NATS certificate request identity, token or CSR is invalid")
+	}
+	return json.Marshal(natsBootstrapCertificateRequest{
+		ProtocolVersion: natsBootstrapProtocolVersion,
+		Operation: "certificate",
+		DeviceID: deviceID,
+		DeviceToken: deviceToken,
+		CSRPEM: string(csrPEM),
+	})
+}
+
 func requestNATSBootstrapDeviceCertificate(
 	ctx context.Context,
 	config AgentNATSConfig,
@@ -85,20 +103,9 @@ func requestNATSBootstrapDeviceCertificate(
 	if ctx == nil {
 		return natsBootstrapCertificateResponse{}, errors.New("NATS certificate request context is required")
 	}
-	if !validNATSBootstrapDeviceID(deviceID) || !validNATSBootstrapDeviceToken(deviceToken) ||
-		len(csrPEM) == 0 || len(csrPEM) > maxAgentNATSBootstrapPayload ||
-		!bytes.HasPrefix(csrPEM, []byte("-----BEGIN CERTIFICATE REQUEST-----")) {
-		return natsBootstrapCertificateResponse{}, errors.New("NATS certificate request identity, token or CSR is invalid")
-	}
-	payload, err := json.Marshal(natsBootstrapCertificateRequest{
-		ProtocolVersion: natsBootstrapProtocolVersion,
-		Operation: "certificate",
-		DeviceID: deviceID,
-		DeviceToken: deviceToken,
-		CSRPEM: string(csrPEM),
-	})
+	payload, err := marshalNATSBootstrapCertificateRequest(deviceID, deviceToken, csrPEM)
 	if err != nil {
-		return natsBootstrapCertificateResponse{}, fmt.Errorf("encode NATS certificate request: %w", err)
+		return natsBootstrapCertificateResponse{}, err
 	}
 	response, err := requestAgentNATSBootstrap(ctx, config, bootstrapToken, payload)
 	if err != nil {
