@@ -271,7 +271,7 @@ func newAgentNATSJobProgressMessage(pending *PendingJob, event PendingJobProgres
 		!validAgentNATSJobProgressStage(event.Stage) ||
 		event.Message == "" || strings.TrimSpace(event.Message) != event.Message ||
 		len(event.Message) > agentNATSJobProgressMaxMessage ||
-		strings.ContainsAny(event.Message, "\\r\\n") {
+		strings.ContainsAny(event.Message, "\r\n") {
 		return agentNATSJobProgressMessage{}, errors.New("pending NATS job progress identity, phase, sequence, stage, or message is invalid")
 	}
 	return agentNATSJobProgressMessage{
