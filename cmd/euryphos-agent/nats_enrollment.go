@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -72,7 +73,7 @@ func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollm
 		return natsBootstrapEnrollmentResponse{}, errors.New("NATS enrollment response is malformed")
 	}
 	var trailing any
-	if err := decoder.Decode(&trailing); err == nil {
+	if err := decoder.Decode(&trailing); err != io.EOF {
 		return natsBootstrapEnrollmentResponse{}, errors.New("NATS enrollment response contains trailing JSON")
 	}
 	if result.ProtocolVersion != natsBootstrapProtocolVersion {
