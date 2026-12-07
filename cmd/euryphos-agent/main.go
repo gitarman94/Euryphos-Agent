@@ -36,6 +36,7 @@ type PendingJob struct {
 	Result             map[string]any `json:"result,omitempty"`
 	Error              string         `json:"error,omitempty"`
 	NATSResultMessageID string        `json:"nats_result_message_id,omitempty"`
+	HeartbeatSequence   uint64         `json:"heartbeat_sequence,omitempty"`
 }
 
 type ClaimTombstone struct {
@@ -779,8 +780,25 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 				deviceCancel()
 
 				jobCtx, jobCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
-				_ = c.submitJobResult(jobCtx, pending.ID, pending.ClaimID, "started",
-					map[string]any{"message": "Execution heartbeat"}, "")
+				var heartbeatErr error
+				if pending.HeartbeatSequence >= agentNATSJobHeartbeatMaxSequence {
+					heartbeatErr = errors.New("Agent NATS job heartbeat sequence is exhausted")
+				} else {
+					pending.HeartbeatSequence++
+					// Commit the sequence to the encrypted journal before sending. If
+					// the broker commits but its reply is lost, a retry must use a
+					// higher sequence rather than replaying a lease refresh.
+					heartbeatErr = c.persistConfig()
+					if heartbeatErr == nil {
+						heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, pending.HeartbeatSequence)
+					}
+				}
+				if heartbeatErr != nil {
+					// HTTPS remains the recovery path when NATS is disabled,
+					// disconnected, or does not return a valid correlated ACK.
+					_ = c.submitJobResult(jobCtx, pending.ID, pending.ClaimID, "started",
+						map[string]any{"message": "Execution heartbeat"}, "")
+				}
 				jobCancel()
 			}
 		}
