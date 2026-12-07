@@ -437,7 +437,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"job":{"id":"job-test","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
+			_, _ = w.Write([]byte(`{"job":{"id":"22222222-2222-4222-8222-222222222222","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
 			var in struct {
 				Category string          `json:"category"`
@@ -467,7 +467,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			}
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/job-test/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/result":
 			var in struct {
 				ClaimID string `json:"claim_id"`
 				Status string `json:"status"`
