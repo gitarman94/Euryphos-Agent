@@ -467,6 +467,23 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			}
 			categories = append(categories, in.Category)
 			w.WriteHeader(http.StatusAccepted)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/progress":
+			var in agentNATSJobProgressMessage
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Errorf("decode progress request: %v", err)
+				http.Error(w, "invalid progress", http.StatusBadRequest)
+				return
+			}
+			if in.JobID != "22222222-2222-4222-8222-222222222222" ||
+				in.ClaimID != "12345678-1234-4234-8234-123456789abc" ||
+				in.DeviceID != "33333333-3333-4333-8333-333333333333" ||
+				in.Sequence == 0 || !validAgentNATSJobProgressStage(in.Stage) {
+				t.Errorf("invalid job progress identity or sequence: %+v", in)
+				http.Error(w, "invalid progress identity", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":in.Sequence})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/result":
 			var in struct {
 				ClaimID string `json:"claim_id"`
