@@ -130,8 +130,7 @@ authorization {
 		nats.NoReconnect(),
 	)
 	if err != nil {
-		t.Fatalf("connect test Master responder to pinned broker: %v
-%s", err, serverOutput.String())
+		t.Fatalf("connect test Master responder to pinned broker: %v\n%s", err, serverOutput.String())
 	}
 	defer master.Close()
 
@@ -256,9 +255,7 @@ authorization {
 		ctx, agentConfig, bootstrapToken, "agent-integration-01", "linux", "Debian 13",
 	)
 	if err != nil {
-		t.Fatalf("actual Agent NATS bootstrap enrollment helper failed: %v
-NATS output:
-%s", err, serverOutput.String())
+		t.Fatalf("actual Agent NATS bootstrap enrollment helper failed: %v\nNATS output:\n%s", err, serverOutput.String())
 	}
 	if result.Status != "approved" ||
 		result.DeviceID != "3d2f1e5a-4b6c-4d8e-9f10-112233445566" ||
