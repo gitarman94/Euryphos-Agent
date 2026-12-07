@@ -359,8 +359,9 @@ func TestAgentNATSJobHeartbeatEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknown := bytes.TrimSuffix(ackBytes, []byte("}"))
-	unknown = append(unknown, []byte(","+"unexpected"+":true}")...)
+	unknown := append([]byte(nil), ackBytes...)
+	unknown = bytes.TrimSuffix(unknown, []byte("}"))
+	unknown = append(unknown, []byte(",\"unexpected\":true}")...)
 	if _, err := decodeAgentNATSJobHeartbeatAck(unknown); err == nil {
 		t.Fatal("unknown field in heartbeat acknowledgement was accepted")
 	}
