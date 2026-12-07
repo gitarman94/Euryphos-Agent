@@ -77,14 +77,15 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
-	cfg                        Config
-	http                       *http.Client
-	agentHTTP                  *http.Client
-	configPath                 string
-	journal                    *agentstate.Journal
-	nextInventoryAt            time.Time
+	cfg                         Config
+	http                        *http.Client
+	agentHTTP                   *http.Client
+	configPath                  string
+	journal                     *agentstate.Journal
+	nextInventoryAt             time.Time
 	lastDeviceCertificateAttempt time.Time
-	heartbeatPayload           map[string]any
+	natsBootstrapEnrollment     bool
+	heartbeatPayload            map[string]any
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
@@ -244,7 +245,11 @@ func normalizeJobTimeoutSeconds(value int) int {
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
+	natsBootstrap := flag.Bool("nats-bootstrap", false, "use the explicitly configured NATS WSS transport for this one-time enrollment")
 	flag.Parse()
+	if *natsBootstrap && !*enrollOnce {
+		fatal("--nats-bootstrap can only be used together with --enroll-once")
+	}
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
@@ -292,7 +297,7 @@ func main() {
 	if err != nil {
 		fatal("Invalid server CA trust configuration: " + err.Error())
 	}
-	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath}
+	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
 			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
