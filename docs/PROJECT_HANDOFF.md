@@ -1340,3 +1340,18 @@ This only enables an already-implemented optional listener. Server-side provisio
 - Tests cover strict WSS URL and broker identity parsing, dedicated-root permissions, exact SPIFFE allowlisting, DNS identity verification, negotiated hybrid TLS handshake and isolated inbox permissions.
 
 **Not yet integrated / production-qualified:** Server NATS still binds the native broker to loopback and has no Agent-facing WSS listener, bootstrap auth-callout, dynamic device authorization or business subjects. Agent installer/config does not yet expose the new broker settings, and the main runtime remains on its transitional HTTPS polling path. Do not configure this helper against a live fleet or describe it as completed NATS enrollment. The next cross-repository slice is the Server WSS listener and authorization service, followed by a real pinned-NATS WSS bootstrap integration test. Debian 13 / Proxmox CT qualification remains required.
+
+
+---
+
+## Consolidated NATS device authentication qualification
+
+# NATS device authentication qualification
+
+This diagnostic is an explicit operator/developer check. It does not enable routine Agent messaging or move heartbeat, inventory, jobs, commands or results from HTTPS.
+
+Run the Agent with `--nats-auth-check` after the device UUID, protected private key and Server-issued certificate have been saved. Configure the broker URL, broker DNS name, dedicated CA, deployment ID and exact broker SPIFFE identity using the `EURYPHOS_AGENT_NATS_*` environment variables already used by one-time enrollment.
+
+The check opens an outbound WSS/TLS connection using only the individual device certificate (no shared bootstrap credential), publishes to that device's check-in subject, subscribes to that device's work subjects, then proves the broker rejects a publish and subscription for a different device UUID.
+
+A successful result proves the live broker auth-callout accepted the certificate and applied the expected device-scoped permissions. It does not claim JetStream delivery, normal Agent message handling, external broker reachability or fleet-scale qualification. Those remain later milestones.
