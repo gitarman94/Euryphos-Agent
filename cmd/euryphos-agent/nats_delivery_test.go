@@ -173,7 +173,7 @@ func TestAgentNATSResultMessageIDPersistsBeforeHTTPSFallbackAndSurvivesRetry(t *
 	deviceID := "33333333-3333-4333-8333-333333333333"
 	requests := 0
 	var firstMessageID string
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+pending.ID+"/result" {
 			t.Errorf("unexpected HTTPS fallback request: %s %s", r.Method, r.URL.Path)
