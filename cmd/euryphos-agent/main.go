@@ -27,14 +27,15 @@ import (
 )
 
 type PendingJob struct {
-	ID      string         `json:"id"`
-	ClaimID string         `json:"claim_id"`
-	Action  string         `json:"action"`
-	Attempt int            `json:"attempt"`
-	Phase   string         `json:"phase"`
-	Status  string         `json:"status,omitempty"`
-	Result  map[string]any `json:"result,omitempty"`
-	Error   string         `json:"error,omitempty"`
+	ID                 string         `json:"id"`
+	ClaimID            string         `json:"claim_id"`
+	Action             string         `json:"action"`
+	Attempt            int            `json:"attempt"`
+	Phase              string         `json:"phase"`
+	Status             string         `json:"status,omitempty"`
+	Result             map[string]any `json:"result,omitempty"`
+	Error              string         `json:"error,omitempty"`
+	NATSResultMessageID string        `json:"nats_result_message_id,omitempty"`
 }
 
 type ClaimTombstone struct {
@@ -89,6 +90,7 @@ type Client struct {
 	natsBootstrapEnrollment     bool
 	heartbeatPayload            map[string]any
 	natsWorkWake                 chan struct{}
+	natsRuntime                 *agentNATSRuntime
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
@@ -385,6 +387,7 @@ func main() {
 		if err != nil {
 			fatal("Could not configure Agent NATS runtime: " + err.Error())
 		}
+		c.natsRuntime = natsRuntime
 		defer func() {
 			if err := natsRuntime.Close(); err != nil {
 				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS shutdown:", err)
@@ -852,17 +855,43 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 	if pending.Phase != "reporting" {
 		return fmt.Errorf("job %q is not ready to report", pending.ID)
 	}
-	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, pending.Status, pending.Result, pending.Error); err != nil {
-		if c.isClaimConflict(err) {
+	// Persist one stable NATS result message ID before attempting the broker.
+	// If the Server commits but the reply is lost, retrying this same ID is
+	// safe: the SQL claim/result handler is idempotent for the same terminal claim.
+	if pending.NATSResultMessageID == "" {
+		messageID, err := newAgentNATSMessageID()
+		if err != nil {
+			return err
+		}
+		pending.NATSResultMessageID = messageID
+		if err := c.persistConfig(); err != nil {
+			pending.NATSResultMessageID = ""
+			return fmt.Errorf("persist stable NATS result message ID: %w", err)
+		}
+	}
+
+	var resultErr error
+	if c.natsRuntime != nil && c.natsRuntime.Ready() {
+		natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobResultTimeout)
+		resultErr = c.sendPendingJobResultNATS(natsCtx, pending)
+		cancel()
+	}
+	if resultErr != nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		// HTTPS remains the recovery path for a disconnected broker, malformed
+		// reply, stale claim or lost request/reply after a possible SQL commit.
+		resultErr = c.submitJobResult(ctx, pending.ID, pending.ClaimID, pending.Status, pending.Result, pending.Error)
+	}
+	if resultErr != nil {
+		if c.isClaimConflict(resultErr) {
 			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
 			if reconcileErr == nil && retired {
 				return nil
 			}
 			if reconcileErr != nil {
-				return fmt.Errorf("%w (claim reconciliation: %v)", err, reconcileErr)
+				return fmt.Errorf("%w (claim reconciliation: %v)", resultErr, reconcileErr)
 			}
 		}
-		return err
+		return resultErr
 	}
 	c.cfg.PendingJob = nil
 	if err := c.persistConfig(); err != nil {
