@@ -93,6 +93,18 @@ func validNATSBootstrapDeviceToken(value string) bool {
 	return true
 }
 
+func validNATSBootstrapErrorCode(value string) bool {
+	if len(value) == 0 || len(value) > 80 {
+		return false
+	}
+	for _, character := range value {
+		if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollmentResponse, error) {
 	if len(payload) == 0 || len(payload) > maxAgentNATSBootstrapPayload {
 		return natsBootstrapEnrollmentResponse{}, errors.New("NATS enrollment response is empty or oversized")
@@ -111,7 +123,7 @@ func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollm
 		return natsBootstrapEnrollmentResponse{}, errors.New("Server returned an unsupported NATS enrollment protocol version")
 	}
 	if result.Error != "" {
-		if len(result.Error) > 80 {
+		if !validNATSBootstrapErrorCode(result.Error) {
 			return natsBootstrapEnrollmentResponse{}, errors.New("Server returned an invalid NATS enrollment error code")
 		}
 		return natsBootstrapEnrollmentResponse{}, fmt.Errorf("NATS enrollment was rejected: %s", result.Error)
