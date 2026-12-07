@@ -281,6 +281,13 @@ func drainAgentNATSConnection(connection *nats.Conn) error {
 	if connection == nil {
 		return nil
 	}
+	// The current runtime has no business subscriptions or queued publishes.
+	// If the broker is already unavailable, close the reconnecting client
+	// directly rather than asking NATS to drain a socket that does not exist.
+	if !connection.IsConnected() {
+		connection.Close()
+		return nil
+	}
 	finished := make(chan error, 1)
 	go func() { finished <- connection.Drain() }()
 	timer := time.NewTimer(agentNATSShutdownTimeout)
@@ -288,7 +295,11 @@ func drainAgentNATSConnection(connection *nats.Conn) error {
 	select {
 	case err := <-finished:
 		if err != nil {
+			disconnected := !connection.IsConnected()
 			connection.Close()
+			if disconnected {
+				return nil
+			}
 			return fmt.Errorf("drain Agent NATS connection: %w", err)
 		}
 		return nil
