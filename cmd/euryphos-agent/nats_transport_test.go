@@ -307,9 +307,8 @@ func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 
 func TestAgentNATSInboxSuffixRequiresSessionAndRequestTokens(t *testing.T) {
 	valid := []string{
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-		"0123456789abcdef",
 		"session_token.request_token",
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZ.0123456789abcdef",
 	}
 	for _, suffix := range valid {
 		if !agentNATSInboxSuffix.MatchString(suffix) {
