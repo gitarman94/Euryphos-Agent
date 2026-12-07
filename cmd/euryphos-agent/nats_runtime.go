@@ -262,7 +262,7 @@ func (r *agentNATSRuntime) Request(ctx context.Context, subject string, payload 
 	if !connected || connection == nil || !connection.IsConnected() {
 		return nil, errors.New("Agent NATS session is not connected")
 	}
-	if !validNATSBootstrapDeviceID(r.client.cfg.DeviceID) ||
+	if r.client == nil || !agentNATSResultUUIDPattern.MatchString(r.client.cfg.DeviceID) ||
 		subject != "euryphos.v1.devices."+r.client.cfg.DeviceID+".results" {
 		return nil, errors.New("Agent NATS request subject is outside the device result permission")
 	}
