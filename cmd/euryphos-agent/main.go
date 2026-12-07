@@ -380,8 +380,8 @@ func (c *Client) enroll(path string) error {
 	if osFamily == "darwin" {
 		osFamily = "macos"
 	}
-	hostname := str(sys["hostname"])
-	osVersion := str(sys["os_version"])
+	hostname, _ := sys["hostname"].(string)
+	osVersion, _ := sys["os_version"].(string)
 
 	var deviceID, deviceToken string
 	if c.natsBootstrapEnrollment {
