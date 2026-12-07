@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -72,6 +74,166 @@ func TestEncodeAgentNATSWorkReceiptBindsOriginalMessageIdentity(t *testing.T) {
 	}
 	if _, err := encodeAgentNATSWorkReceipt(message, time.Time{}); err == nil {
 		t.Fatal("receipt with zero receive time was accepted")
+	}
+}
+
+
+func TestAgentNATSJobResultEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) {
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "reporting",
+		Status: "succeeded",
+		Result: map[string]any{"updated": true},
+		NATSResultMessageID: "11111111-1111-4111-8111-111111111111",
+	}
+	deviceID := "33333333-3333-4333-8333-333333333333"
+	payload, err := encodeAgentNATSJobResult(pending, deviceID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("encode final NATS job result: %v", err)
+	}
+	var result agentNATSJobResultMessage
+	if err := json.Unmarshal(payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.MessageID != pending.NATSResultMessageID || result.JobID != pending.ID ||
+		result.ClaimID != pending.ClaimID || result.DeviceID != deviceID ||
+		result.Status != "succeeded" || result.Type != agentNATSJobResultType {
+		t.Fatalf("NATS job result correlation = %+v", result)
+	}
+	if _, err := encodeAgentNATSJobResult(pending, deviceID, time.Time{}); err == nil {
+		t.Fatal("zero emission time was accepted")
+	}
+	invalid := *pending
+	invalid.Status = "started"
+	if _, err := encodeAgentNATSJobResult(&invalid, deviceID, time.Now()); err == nil {
+		t.Fatal("non-terminal NATS result status was accepted")
+	}
+	invalid = *pending
+	invalid.Phase = "executing"
+	if _, err := encodeAgentNATSJobResult(&invalid, deviceID, time.Now()); err == nil {
+		t.Fatal("NATS result outside reporting phase was accepted")
+	}
+
+	ack := agentNATSJobResultAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobResultAckType,
+		MessageID: pending.NATSResultMessageID,
+		JobID: pending.ID,
+		ClaimID: pending.ClaimID,
+		DeviceID: deviceID,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "recorded",
+	}
+	ackBytes, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobResultAck(ackBytes)
+	if err != nil {
+		t.Fatalf("decode valid result ack: %v", err)
+	}
+	if !decodedAck.Accepted || decodedAck.MessageID != pending.NATSResultMessageID {
+		t.Fatalf("decoded result ack = %+v", decodedAck)
+	}
+	unknown := bytes.TrimSuffix(ackBytes, []byte("}"))
+	unknown = append(unknown, []byte(`,"unexpected":true}`)...)
+	if _, err := decodeAgentNATSJobResultAck(unknown); err == nil {
+		t.Fatal("unknown result ack field was accepted")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusConflict
+	ackBytes, _ = json.Marshal(ack)
+	if decoded, err := decodeAgentNATSJobResultAck(ackBytes); err != nil || decoded.Accepted || decoded.HTTPStatus != http.StatusConflict {
+		t.Fatalf("valid negative result ack = %+v, err=%v", decoded, err)
+	}
+	ack.Accepted = true
+	ack.HTTPStatus = http.StatusConflict
+	ackBytes, _ = json.Marshal(ack)
+	if _, err := decodeAgentNATSJobResultAck(ackBytes); err == nil {
+		t.Fatal("inconsistent accepted/status acknowledgement was accepted")
+	}
+}
+
+func TestAgentNATSResultMessageIDPersistsBeforeHTTPSFallbackAndSurvivesRetry(t *testing.T) {
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-result-fallback.db"), bytes.Repeat([]byte{0x71}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Action: "inventory.refresh",
+		Phase: "reporting",
+		Status: "succeeded",
+		Result: map[string]any{"message": "done"},
+	}
+	deviceID := "33333333-3333-4333-8333-333333333333"
+	requests := 0
+	var firstMessageID string
+	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+pending.ID+"/result" {
+			t.Errorf("unexpected HTTPS fallback request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer device-token" {
+			t.Errorf("HTTPS fallback omitted device bearer authorization")
+		}
+		var persisted PendingJob
+		found, err := journal.GetJSON("pending_job", &persisted)
+		if err != nil || !found || persisted.NATSResultMessageID == "" {
+			t.Errorf("stable NATS result message ID was not persisted before HTTP fallback: found=%t pending=%+v err=%v", found, persisted, err)
+		}
+		if requests == 1 {
+			firstMessageID = persisted.NATSResultMessageID
+		} else if persisted.NATSResultMessageID != firstMessageID {
+			t.Errorf("result message ID changed across retries: first=%q current=%q", firstMessageID, persisted.NATSResultMessageID)
+		}
+		var body struct {
+			ClaimID string `json:"claim_id"`
+			Status string `json:"status"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode HTTP fallback body: %v", err)
+		}
+		if body.ClaimID != pending.ClaimID || body.Status != pending.Status {
+			t.Errorf("HTTP fallback body = %+v", body)
+		}
+		if requests == 1 {
+			http.Error(w, `{"error":"temporary_failure"}`, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"recorded"}`))
+	}))
+	defer httpServer.Close()
+	client := &Client{
+		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID, DeviceToken: "device-token", PendingJob: pending},
+		http: httpServer.Client(),
+		journal: journal,
+	}
+	if err := client.persistConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.reportPendingJob(context.Background()); err == nil {
+		t.Fatal("first HTTPS fallback failure was ignored")
+	}
+	var afterFirst PendingJob
+	found, err := journal.GetJSON("pending_job", &afterFirst)
+	if err != nil || !found || afterFirst.NATSResultMessageID == "" {
+		t.Fatalf("pending result was not retained after fallback failure: found=%t pending=%+v err=%v", found, afterFirst, err)
+	}
+	if err := client.reportPendingJob(context.Background()); err != nil {
+		t.Fatalf("HTTPS fallback retry failed: %v", err)
+	}
+	if requests != 2 || firstMessageID == "" {
+		t.Fatalf("HTTP fallback requests=%d first message ID=%q", requests, firstMessageID)
+	}
+	var cleared PendingJob
+	if found, err := journal.GetJSON("pending_job", &cleared); err != nil || found {
+		t.Fatalf("pending result journal was not cleared after successful fallback: found=%t err=%v", found, err)
 	}
 }
 
