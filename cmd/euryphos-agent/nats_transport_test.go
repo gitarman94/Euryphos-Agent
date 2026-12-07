@@ -296,7 +296,7 @@ func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if permission != first+".*" || strings.Contains(permission, ">") ||
+	if permission != first+".*.*" || strings.Contains(permission, ">") ||
 		permission == "_INBOX.>" || permission == "_INBOX.EURY.>" {
 		t.Fatalf("reply-inbox permission is not session-scoped: %q", permission)
 	}
