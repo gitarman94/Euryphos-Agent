@@ -1,10 +1,11 @@
 # Euryphos-Agent — Project Context and Continuation Handoff
 
 **Canonical continuation document for the endpoint client. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-05  
-**Merged:** Agent P5.1.1–P5.1.3c3, including the legacy Agent mTLS client foundations.  
-**Open:** Agent certificate staging PR #11; DEC-085 TLS prototype PR #13 is draft and blocked; proof-of-possession activation, revocation and real Debian 13 qualification remain.  
-**Not implemented:** DEC-053 persistent Agent-to-NATS transport, secure broker bootstrap, durable messaging and reconnect recovery.
+**Snapshot date:** 2026-12-07  
+**Merged:** Agent P5.1.1–P5.1.3c3, NATS WSS security/inbox foundation (PR #23) and exact per-session reply permission fix (PR #24).  
+**In review:** Agent PR #25 adds opt-in one-time NATS bootstrap enrollment.  
+**Completed cross-repository foundation:** Server loopback WSS/auth-callout (Server PR #76) and Server NATS enrollment handler (Server PR #79) are merged to Server main.  
+**Not complete:** end-to-end live enrollment qualification, NATS-based CSR/certificate exchange, normal device-certificate NATS runtime, durable messaging/reconnect recovery, proof-of-possession activation/revocation and real Debian 13 qualification.
 **Repository:** `gitarman94/Euryphos-Agent`
 **Companion server:** [Euryphos](https://github.com/gitarman94/Euryphos)
 **Project status:** Early development. Not production-ready.
@@ -13,7 +14,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 
 ## Read this first
 
-**Current dependency checkpoint (2026-12-05):** NATS over WSS/TLS on outbound TCP 443 is the selected Agent transport; it is not implemented. The Agent's NATS broker trust follows the owner's earlier explicit requirement: provisioned NATS root CA, chain/validity/server-authentication-purpose validation, and no DNS hostname/SAN matching. Normal HTTPS API trust remains standard hostname and chain verification. Heartbeat/check-in and full inventory cadence remain open; current 30-second and 15-minute values are legacy code settings, not approved defaults. The Agent's current JSON configuration, HTTP polling, bearer identity and pending-approval enrollment are transitional and must not be mistaken for the target model.
+**Current dependency checkpoint (2026-12-07):** DEC-088 supersedes the older DEC-085 no-DNS-match wording: the NATS broker must pass standard DNS/IP SAN and PKIX chain/validity/ServerAuth verification plus exact provisioned SPIFFE URI verification, with `InsecureSkipVerify=false`. Agent PR #24 merged the request-mux reply permission fix. Agent PR #25 adds explicit one-time NATS enrollment via `--enroll-once --nats-bootstrap`; it is not yet merged. This path uses temporary `EURYPHOS_AGENT_NATS_*` settings and a dedicated broker CA, not the final XML configuration contract. HTTPS remains the default enrollment path, and normal heartbeat/inventory/job traffic remains HTTP. Server WSS is loopback-only; no external fleet endpoint is qualified. Current 30-second and 15-minute cadence values remain legacy facts, not approved defaults.
 
 
 | Topic | Current position |
@@ -22,9 +23,9 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 | **Owner-required platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Current platform implementation** | Linux and Windows foundations only; Windows service lifecycle and OS-family qualification remain incomplete |
 | **Approved connection** | Persistent outbound NATS WSS/TLS on TCP 443 under DEC-085; NATS remains the message switch |
-| **Current connection** | Legacy HTTPS enrollment, heartbeat, inventory and job polling |
+| **Current connection** | HTTPS enrollment/heartbeat/inventory/job polling remains the default and normal runtime; opt-in NATS WSS one-time enrollment is under review in PR #25 |
 | **Identity** | Server-assigned Euryphos UUID and individual Server-issued X.509 device certificate are the approved normal NATS identity; shared bootstrap credential is enrollment-only |
-| **Next transport work** | Restricted bootstrap, dedicated broker trust, per-device identity/ACLs, message contracts and reconnect delivery |
+| **Next transport work** | Merge and live-test one-time NATS enrollment, then move CSR/cert exchange to NATS, activate device mTLS sessions, and build durable delivery |
 | **Release state** | Early development; no production qualification |
 
 **Choose a section:** use the [Agent README](../README.md) for build/install overview, [Server Product Manual](https://github.com/gitarman94/Euryphos/blob/main/docs/PRODUCT_MANUAL.md) for operator behavior, and [Component Lifecycle Reference](https://github.com/gitarman94/Euryphos/blob/main/docs/SYSTEM_LIFECYCLE_FLOWS.md) for cross-repository flows. This handoff contains source paths, exact implementation facts and historical evidence.
@@ -773,13 +774,17 @@ When continuing after loss of chat history:
 10. Avoid unrelated refactoring and broad speculative abstraction. Preserve existing tokens/config and user data.
 11. If blocked, record the exact failing job/test/log and next smallest action; do not obscure it with optimistic status language.
 
-### Immediate next task
+### Immediate next task — dependency order
 
-1. **Historical legacy-flow qualification only — not the approved target:** the old HTTP installer prompted for an `admin` or `enroller` account and the Server created a pending device for manual approval. This test documents the current code mismatch. The replacement qualification must test restricted NATS bootstrap and successful authorized enrollment without a second manual approval.
-2. Verify normalized device detail on the server, then run `inventory.refresh` and one safe service-control operation. Record endpoint OS/version, server and agent commits, journal logs, inventory category/status, and audit evidence.
-3. Test Linux agent restart, service boot/reboot persistence, upgrade with unchanged device ID/token, failed-upgrade rollback, repair, preserving uninstall, and purge only on a disposable VM.
-4. Repeat the server-agent vertical slice on a disposable Windows VM. The Windows installer/service lifecycle is not implemented; use a controlled development launch only and do not claim Windows support from cross-compilation.
-5. Fix runtime failures demonstrated by those tests. Then add the performance-sampling pipeline and coordinate its sample/API/retention design with the server project. Keep OS patch execution disabled until the real Linux/Windows job lifecycle is verified; do not add general software install/remove.
+1. **Merge Agent PR #25 only after both Go validation and FOSS supply-chain CI pass.** It adds the explicitly selected one-time NATS bootstrap caller; it does not switch normal runtime or persist temporary broker settings.
+2. **Run a true cross-repository live enrollment test.** Use the pinned Server NATS broker/auth-callout/bootstrap configuration and the Agent's NATS enrollment path. Verify one approved device row, exactly one audit row, correct source IP, private reply correlation, and denial of replay, wrong-session reply and unauthorized subjects.
+3. **Move CSR/certificate issuance onto the NATS enrollment flow.** Agent generates its private key locally and submits a UUID-bound CSR after receiving the Server-assigned UUID; Server issues and returns the certificate chain; Agent validates/stores the identity securely. Preserve idempotent retries and indeterminate-recovery behavior.
+4. **Activate the normal device-certificate NATS runtime.** Connect using the issued device certificate and verify only own-device check-in, inventory, result, work and private reply subjects are allowed. Prove revoked, expired, merged, wrong-device and cross-device denial.
+5. **Build durable delivery.** Add versioned contracts, Server SQLite outbox, encrypted Agent journal, idempotency/deduplication, receipt/progress/result acknowledgements, offline replay and restart reconciliation.
+6. **Add push and logical check-in.** Push policy, information requests and urgent commands, then reconcile policy revisions, device facts, certificate state and queued results with measured staggering. Cadence remains an owner decision.
+7. **Qualify Linux and Windows real-host lifecycle and scale.** Test install, enrollment, service restart/reboot, identity renewal/revocation, upgrade/rollback/recovery, inventory and safe service control. macOS remains later; do not claim Windows production support from cross-compilation alone.
+
+**Parallel workstream:** continue the source/specification audit one subsystem at a time. Keep OS patch execution disabled until endpoint identity, authorization, durable delivery and result verification are proven.
 ---
 
 ## 16. Product completion definition

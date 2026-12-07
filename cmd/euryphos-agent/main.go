@@ -77,14 +77,15 @@ type PrivacyConfig struct {
 	GPSCollectionEnabled bool `json:"gps_collection_enabled"`
 }
 type Client struct {
-	cfg                        Config
-	http                       *http.Client
-	agentHTTP                  *http.Client
-	configPath                 string
-	journal                    *agentstate.Journal
-	nextInventoryAt            time.Time
+	cfg                         Config
+	http                        *http.Client
+	agentHTTP                   *http.Client
+	configPath                  string
+	journal                     *agentstate.Journal
+	nextInventoryAt             time.Time
 	lastDeviceCertificateAttempt time.Time
-	heartbeatPayload           map[string]any
+	natsBootstrapEnrollment     bool
+	heartbeatPayload            map[string]any
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
@@ -244,7 +245,11 @@ func normalizeJobTimeoutSeconds(value int) int {
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
+	natsBootstrap := flag.Bool("nats-bootstrap", false, "use the explicitly configured NATS WSS transport for this one-time enrollment")
 	flag.Parse()
+	if *natsBootstrap && !*enrollOnce {
+		fatal("--nats-bootstrap can only be used together with --enroll-once")
+	}
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
@@ -292,7 +297,7 @@ func main() {
 	if err != nil {
 		fatal("Invalid server CA trust configuration: " + err.Error())
 	}
-	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath}
+	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
 			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
@@ -366,7 +371,7 @@ func (c *Client) enroll(path string) error {
 	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
 		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 characters; supply it temporarily through the installer")
 	}
-	if c == nil || c.http == nil || path == "" {
+	if c == nil || path == "" || (!c.natsBootstrapEnrollment && c.http == nil) {
 		return errors.New("Agent enrollment transport and configuration path are required")
 	}
 
@@ -375,28 +380,44 @@ func (c *Client) enroll(path string) error {
 	if osFamily == "darwin" {
 		osFamily = "macos"
 	}
-	body := map[string]any{
-		"hostname":   sys["hostname"],
-		"os_family":  osFamily,
-		"os_version": sys["os_version"],
-	}
-	var out struct {
-		DeviceID    string `json:"device_id"`
-		DeviceToken string `json:"device_token"`
-		Status      string `json:"status"`
-	}
-	err := c.request(context.Background(), http.MethodPost, "/api/v1/enrollment", body, &out, bootstrapToken)
-	bootstrapToken = ""
-	if err != nil {
-		return fmt.Errorf("restricted Agent bootstrap enrollment failed: %w", err)
-	}
-	if !validEndpointDeviceID(out.DeviceID) || strings.TrimSpace(out.DeviceToken) == "" ||
-		len(out.DeviceToken) > 256 || out.Status != "approved" {
-		return errors.New("Server returned an incomplete or non-approved restricted enrollment response")
+	hostname, _ := sys["hostname"].(string)
+	osVersion, _ := sys["os_version"].(string)
+
+	var deviceID, deviceToken string
+	if c.natsBootstrapEnrollment {
+		result, err := requestNATSBootstrapEnrollmentFromEnvironment(
+			bootstrapToken, hostname, osFamily, osVersion,
+		)
+		bootstrapToken = ""
+		if err != nil {
+			return fmt.Errorf("restricted Agent NATS bootstrap enrollment failed: %w", err)
+		}
+		deviceID, deviceToken = result.DeviceID, result.DeviceToken
+	} else {
+		body := map[string]any{
+			"hostname": hostname,
+			"os_family": osFamily,
+			"os_version": osVersion,
+		}
+		var out struct {
+			DeviceID    string `json:"device_id"`
+			DeviceToken string `json:"device_token"`
+			Status      string `json:"status"`
+		}
+		err := c.request(context.Background(), http.MethodPost, "/api/v1/enrollment", body, &out, bootstrapToken)
+		bootstrapToken = ""
+		if err != nil {
+			return fmt.Errorf("restricted Agent bootstrap enrollment failed: %w", err)
+		}
+		if !validEndpointDeviceID(out.DeviceID) || strings.TrimSpace(out.DeviceToken) == "" ||
+			len(out.DeviceToken) > 256 || out.Status != "approved" {
+			return errors.New("Server returned an incomplete or non-approved restricted enrollment response")
+		}
+		deviceID, deviceToken = out.DeviceID, out.DeviceToken
 	}
 
-	c.cfg.DeviceID = out.DeviceID
-	c.cfg.DeviceToken = out.DeviceToken
+	c.cfg.DeviceID = deviceID
+	c.cfg.DeviceToken = deviceToken
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device enrolled but its unique device credential could not be saved: %w", err)
 	}
