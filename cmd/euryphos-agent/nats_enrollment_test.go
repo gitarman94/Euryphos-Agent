@@ -89,6 +89,7 @@ func TestDecodeNATSBootstrapEnrollmentResponseRejectsInvalidResponses(t *testing
 		{name: "server denial", raw: `{"protocol_version":1,"error":"enrollment_rate_limited"}`},
 		{name: "invalid device ID", raw: `{"protocol_version":1,"status":"approved","device_id":"not-a-uuid","device_token":"` + token + `"}`},
 		{name: "empty device token", raw: `{"protocol_version":1,"status":"approved","device_id":"` + validID + `","device_token":""}`},
+		{name: "non-hex device token", raw: `{"protocol_version":1,"status":"approved","device_id":"` + validID + `","device_token":"` + strings.Repeat("g", 64) + `"}`},
 		{name: "unknown field", raw: `{"protocol_version":1,"status":"approved","device_id":"` + validID + `","device_token":"` + token + `","unexpected":true}`},
 		{name: "trailing JSON", raw: `{"protocol_version":1,"status":"approved","device_id":"` + validID + `","device_token":"` + token + `"}{}`},
 		{name: "not approved", raw: `{"protocol_version":1,"status":"pending","device_id":"` + validID + `","device_token":"` + token + `"}`},
