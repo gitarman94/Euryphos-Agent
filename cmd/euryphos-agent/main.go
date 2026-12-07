@@ -246,9 +246,13 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
 	natsBootstrap := flag.Bool("nats-bootstrap", false, "use the explicitly configured NATS WSS transport for this one-time enrollment")
+	natsAuthCheck := flag.Bool("nats-auth-check", false, "verify the issued device certificate and device-scoped NATS permissions without enabling routine messaging")
 	flag.Parse()
 	if *natsBootstrap && !*enrollOnce {
 		fatal("--nats-bootstrap can only be used together with --enroll-once")
+	}
+	if *natsAuthCheck && (*natsBootstrap || *enrollOnce) {
+		fatal("--nats-auth-check cannot be combined with enrollment flags")
 	}
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
@@ -298,6 +302,15 @@ func main() {
 		fatal("Invalid server CA trust configuration: " + err.Error())
 	}
 	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap}
+	if *natsAuthCheck {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := c.verifyNATSDeviceAuthorization(ctx); err != nil {
+			fatal("NATS device authentication/authorization check failed: " + err.Error())
+		}
+		fmt.Println("Euryphos Agent device certificate authenticated; own-device NATS permissions verified.")
+		return
+	}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
 			if !*natsBootstrap {

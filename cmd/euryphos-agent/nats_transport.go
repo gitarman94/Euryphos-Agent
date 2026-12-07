@@ -395,6 +395,7 @@ func connectAgentNATS(
 	ctx context.Context,
 	config AgentNATSConfig,
 	bootstrapToken string,
+	extraOptions ...nats.Option,
 ) (*nats.Conn, string, error) {
 	if ctx == nil {
 		return nil, "", errors.New("Agent NATS connection context is required")
@@ -438,6 +439,7 @@ func connectAgentNATS(
 	if !config.UseDeviceCertificate {
 		options = append(options, nats.UserInfo(agentBrokerBootstrapUser, bootstrapToken))
 	}
+	options = append(options, extraOptions...)
 	connection, err := nats.Connect(config.URL, options...)
 	if err != nil {
 		return nil, "", fmt.Errorf("connect to Euryphos NATS broker over verified hybrid WSS: %w", err)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -32,6 +33,27 @@ type natsBootstrapEnrollmentResponse struct {
 // agentNATSBootstrapConfigFromEnvironment loads only non-secret, one-time
 // enrollment transport settings. Nothing from this structure is persisted in
 // the Agent config; normal runtime transport selection remains a separate step.
+func agentNATSDeviceConfigFromEnvironment(cfg Config) (AgentNATSConfig, error) {
+	config, err := agentNATSBootstrapConfigFromEnvironment()
+	if err != nil {
+		return AgentNATSConfig{}, err
+	}
+	if runtime.GOOS != "linux" {
+		return AgentNATSConfig{}, errors.New("protected file-backed device NATS identity is currently supported only on Linux")
+	}
+	if !validNATSBootstrapDeviceID(cfg.DeviceID) || cfg.DevicePrivateKeyFile == "" || cfg.DeviceCertificateFile == "" {
+		return AgentNATSConfig{}, errors.New("a valid device UUID and protected private-key/certificate paths are required")
+	}
+	config.DeviceID = cfg.DeviceID
+	config.DevicePrivateKeyFile = cfg.DevicePrivateKeyFile
+	config.DeviceCertificateFile = cfg.DeviceCertificateFile
+	config.UseDeviceCertificate = true
+	if _, err := validateAgentNATSConfig(config); err != nil {
+		return AgentNATSConfig{}, fmt.Errorf("validate certificate-authenticated Agent NATS configuration: %w", err)
+	}
+	return config, nil
+}
+
 func agentNATSBootstrapConfigFromEnvironment() (AgentNATSConfig, error) {
 	url := os.Getenv("EURYPHOS_AGENT_NATS_URL")
 	serverName := os.Getenv("EURYPHOS_AGENT_NATS_SERVER_NAME")
