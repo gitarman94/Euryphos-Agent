@@ -780,10 +780,10 @@ When continuing after loss of chat history:
 2. **Complete claim/outbox restart reconciliation and cancellation recovery.** Define recovery for broker outage, Master/Server restart, Agent restart, late/duplicate terminal results, stale claims and cancellation against SQL and the encrypted Agent journal.
 
 3. **Implement P3.1.1e logical check-in and policy/event synchronization.** Push policy revisions, administrator information requests and urgent work; reconcile certificate state, device facts and queued results over the authenticated session. Keep cadence/stagger values configurable and owner-approved.
-3. **Finalize the Agent XML configuration contract and JSON migration.** Move broker identity, trust paths, bootstrap settings, privacy controls, check-in/stagger settings and retry bounds into the approved XML format. Test upgrades, invalid config and rollback before removing compatibility.
-4. **Provision public WSS ingress and deployment integration.** Add DNS/SAN provisioning, external reachability, broker placement and health/upgrade/rollback handling only after Setup and Maintenance can manage the full lifecycle.
-5. **Complete P3.1.1f capacity/failure qualification.** Test broker/Master restarts, long disconnects, queue saturation, reconnect storms, message replay and progressive fleet loads; document p95/p99 latency and resource ceilings.
-6. **Qualify the real Server-Agent vertical slice on Debian 13/Proxmox CT and supported Windows hosts.** Test install, enrollment, reboot, service lifecycle, identity renewal/revocation, inventory, job execution/result and upgrade/recovery. macOS remains later.
+4. **Finalize the Agent XML configuration contract and JSON migration.** Move broker identity, trust paths, bootstrap settings, privacy controls, check-in/stagger settings and retry bounds into the approved XML format. Test upgrades, invalid config and rollback before removing compatibility.
+5. **Provision public WSS ingress and deployment integration.** Add DNS/SAN provisioning, external reachability, broker placement and health/upgrade/rollback handling only after Setup and Maintenance can manage the full lifecycle.
+6. **Complete P3.1.1f capacity/failure qualification.** Test broker/Master restarts, long disconnects, queue saturation, reconnect storms, message replay and progressive fleet loads; document p95/p99 latency and resource ceilings.
+7. **Qualify the real Server-Agent vertical slice on Debian 13/Proxmox CT and supported Windows hosts.** Test install, enrollment, reboot, service lifecycle, identity renewal/revocation, inventory, job execution/result and upgrade/recovery. macOS remains later.
 
 **Parallel workstream:** continue the source/specification audit one subsystem at a time. Keep OS patch execution disabled until endpoint identity, authorization, durable delivery and result verification are proven.
 ---
