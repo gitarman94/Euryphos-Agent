@@ -28,6 +28,12 @@ const (
 	agentNATSJobResultAckType = "job_result_ack"
 	agentNATSJobHeartbeatType = "job_heartbeat"
 	agentNATSJobHeartbeatAckType = "job_heartbeat_ack"
+	agentNATSJobProgressType = "job_progress"
+	agentNATSJobProgressAckType = "job_progress_ack"
+	agentNATSJobProgressMaxBytes = 16 << 10
+	agentNATSJobProgressMaxSequence = uint64(1<<63 - 1)
+	agentNATSJobProgressMaxMessage = 512
+	agentNATSJobProgressTimeout = 5 * time.Second
 	agentNATSJobHeartbeatMaxBytes = 16 << 10
 	agentNATSJobHeartbeatMaxSequence = uint64(1<<63 - 1)
 	agentNATSInboxKeyPrefix = "nats_inbox:"
@@ -77,6 +83,32 @@ type agentNATSJobResultAck struct {
 	Error           string `json:"error,omitempty"`
 }
 
+
+type agentNATSJobProgressMessage struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+	Stage           string `json:"stage"`
+	Message         string `json:"message"`
+}
+
+type agentNATSJobProgressAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
 
 type agentNATSJobHeartbeatMessage struct {
 	ProtocolVersion int    `json:"protocol_version"`
@@ -219,6 +251,134 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 	return nil
 }
 
+
+func validAgentNATSJobProgressStage(stage string) bool {
+	switch stage {
+	case "preparing", "executing", "reporting":
+		return true
+	default:
+		return false
+	}
+}
+
+func newAgentNATSJobProgressMessage(pending *PendingJob, event PendingJobProgress, deviceID string) (agentNATSJobProgressMessage, error) {
+	if pending == nil || (pending.Phase != "executing" && pending.Phase != "reporting") ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(deviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(event.MessageID) ||
+		event.Sequence == 0 || event.Sequence > agentNATSJobProgressMaxSequence ||
+		!validAgentNATSJobProgressStage(event.Stage) ||
+		event.Message == "" || strings.TrimSpace(event.Message) != event.Message ||
+		len(event.Message) > agentNATSJobProgressMaxMessage ||
+		strings.ContainsAny(event.Message, "\\r\\n") {
+		return agentNATSJobProgressMessage{}, errors.New("pending NATS job progress identity, phase, sequence, stage, or message is invalid")
+	}
+	return agentNATSJobProgressMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobProgressType,
+		MessageID: event.MessageID,
+		JobID: pending.ID,
+		ClaimID: pending.ClaimID,
+		DeviceID: deviceID,
+		Sequence: event.Sequence,
+		Stage: event.Stage,
+		Message: event.Message,
+	}, nil
+}
+
+func encodeAgentNATSJobProgress(message agentNATSJobProgressMessage) ([]byte, error) {
+	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
+		message.Type != agentNATSJobProgressType ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
+		message.Sequence == 0 || message.Sequence > agentNATSJobProgressMaxSequence ||
+		!validAgentNATSJobProgressStage(message.Stage) ||
+		message.Message == "" || strings.TrimSpace(message.Message) != message.Message ||
+		len(message.Message) > agentNATSJobProgressMaxMessage ||
+		strings.ContainsAny(message.Message, "\\r\\n") {
+		return nil, errors.New("Agent NATS job progress has an unsupported version or invalid identity, sequence, stage, or message")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS job progress: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobProgressMaxBytes {
+		return nil, errors.New("Agent NATS job progress is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeAgentNATSJobProgressAck(payload []byte) (agentNATSJobProgressAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobProgressMaxBytes {
+		return agentNATSJobProgressAck{}, errors.New("Agent NATS job progress acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobProgressAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobProgressAck{}, errors.New("Agent NATS job progress acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobProgressAck{}, errors.New("Agent NATS job progress acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSJobProgressAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		ack.Sequence == 0 || ack.Sequence > agentNATSJobProgressMaxSequence ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobProgressAck{}, errors.New("Agent NATS job progress acknowledgement has invalid fields")
+	}
+	return ack, nil
+}
+
+func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *PendingJob, event PendingJobProgress) error {
+	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS job progress transport is not ready")
+	}
+	if ctx == nil {
+		return errors.New("Agent NATS job progress context is required")
+	}
+	message, err := newAgentNATSJobProgressMessage(pending, event, c.cfg.DeviceID)
+	if err != nil {
+		return err
+	}
+	payload, err := encodeAgentNATSJobProgress(message)
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS job progress %s: %w", message.MessageID, err)
+	}
+	ack, err := decodeAgentNATSJobProgressAck(response)
+	if err != nil {
+		return err
+	}
+	if ack.MessageID != message.MessageID || ack.JobID != message.JobID ||
+		ack.ClaimID != message.ClaimID || ack.DeviceID != message.DeviceID ||
+		ack.Sequence != message.Sequence {
+		return errors.New("NATS job progress acknowledgement correlation does not match the active claim")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/progress",
+		}
+	}
+	if ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored" {
+		return errors.New("NATS job progress acknowledgement has an unsupported status")
+	}
+	return nil
+}
 
 func newAgentNATSJobHeartbeatMessage(pending *PendingJob, deviceID string, sequence uint64) (agentNATSJobHeartbeatMessage, error) {
 	if pending == nil || pending.Phase != "executing" ||
