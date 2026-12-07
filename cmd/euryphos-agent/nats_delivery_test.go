@@ -424,3 +424,116 @@ func TestAgentPendingJobHeartbeatSequencePersistsInEncryptedJournal(t *testing.T
 		t.Fatalf("recovered pending job = %+v, want sequence %d", recovered, pending.HeartbeatSequence)
 	}
 }
+
+
+func TestAgentNATSJobProgressEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "executing",
+	}
+	event := PendingJobProgress{
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		Sequence: 1,
+		Stage: "executing",
+		Message: "The requested action is executing.",
+	}
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	message, err := newAgentNATSJobProgressMessage(pending, event, deviceID)
+	if err != nil {
+		t.Fatalf("create progress message: %v", err)
+	}
+	payload, err := encodeAgentNATSJobProgress(message)
+	if err != nil {
+		t.Fatalf("encode progress message: %v", err)
+	}
+	var decoded agentNATSJobProgressMessage
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.MessageID != event.MessageID || decoded.JobID != pending.ID ||
+		decoded.ClaimID != pending.ClaimID || decoded.DeviceID != deviceID ||
+		decoded.Sequence != event.Sequence || decoded.Stage != event.Stage ||
+		decoded.Message != event.Message {
+		t.Fatalf("decoded progress = %+v, want %+v", decoded, message)
+	}
+	ack := agentNATSJobProgressAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobProgressAckType,
+		MessageID: message.MessageID,
+		JobID: message.JobID,
+		ClaimID: message.ClaimID,
+		DeviceID: message.DeviceID,
+		Sequence: message.Sequence,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "progress_recorded",
+	}
+	ackBytes, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobProgressAck(ackBytes)
+	if err != nil {
+		t.Fatalf("decode progress acknowledgement: %v", err)
+	}
+	if !decodedAck.Accepted || decodedAck.MessageID != message.MessageID ||
+		decodedAck.JobID != message.JobID || decodedAck.ClaimID != message.ClaimID ||
+		decodedAck.DeviceID != deviceID || decodedAck.Sequence != event.Sequence {
+		t.Fatalf("decoded acknowledgement does not match progress event: %+v", decodedAck)
+	}
+	unknown := append([]byte(nil), ackBytes...)
+	unknown = bytes.TrimSuffix(unknown, []byte("}"))
+	unknown = append(unknown, []byte(`,\"unexpected\":true}`)...)
+	if _, err := decodeAgentNATSJobProgressAck(unknown); err == nil {
+		t.Fatal("unknown progress acknowledgement field was accepted")
+	}
+	if _, err := decodeAgentNATSJobProgressAck(append(append([]byte(nil), ackBytes...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON in progress acknowledgement was accepted")
+	}
+	invalid := *pending
+	invalid.Phase = "reporting"
+	if _, err := newAgentNATSJobProgressMessage(&invalid, event, deviceID); err != nil {
+		t.Fatalf("reporting-phase progress must be deliverable before terminal result: %v", err)
+	}
+	event.Stage = "completed"
+	if _, err := newAgentNATSJobProgressMessage(pending, event, deviceID); err == nil {
+		t.Fatal("unsupported progress stage was accepted")
+	}
+}
+
+func TestAgentPendingJobProgressQueuePersistsInEncryptedJournal(t *testing.T) {
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-progress.db"), bytes.Repeat([]byte{0x73}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "reporting",
+		ProgressSequence: 2,
+		PendingProgress: []PendingJobProgress{
+			{MessageID:"11111111-1111-4111-8111-111111111111",Sequence:1,Stage:"preparing",Message:"The Agent accepted the job and is preparing execution."},
+			{MessageID:"55555555-5555-4555-8555-555555555555",Sequence:2,Stage:"executing",Message:"The requested action is executing."},
+		},
+	}
+	if err := journal.PutJSON("pending_job", pending); err != nil {
+		t.Fatal(err)
+	}
+	var recovered PendingJob
+	found, err := journal.GetJSON("pending_job", &recovered)
+	if err != nil || !found {
+		t.Fatalf("recover pending job progress: found=%t err=%v", found, err)
+	}
+	if recovered.ID != pending.ID || recovered.ClaimID != pending.ClaimID ||
+		recovered.ProgressSequence != pending.ProgressSequence ||
+		len(recovered.PendingProgress) != len(pending.PendingProgress) {
+		t.Fatalf("recovered progress journal = %+v, want %+v", recovered, pending)
+	}
+	for i, event := range pending.PendingProgress {
+		if recovered.PendingProgress[i] != event {
+			t.Fatalf("recovered event %d = %+v, want %+v", i, recovered.PendingProgress[i], event)
+		}
+	}
+}
