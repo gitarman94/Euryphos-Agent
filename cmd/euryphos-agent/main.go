@@ -15,9 +15,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"syscall"
 	"strings"
 	"time"
 
@@ -247,12 +249,18 @@ func main() {
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
 	natsBootstrap := flag.Bool("nats-bootstrap", false, "use the explicitly configured NATS WSS transport for this one-time enrollment")
 	natsAuthCheck := flag.Bool("nats-auth-check", false, "verify the issued device certificate and device-scoped NATS permissions without enabling routine messaging")
+	natsRuntimeCheck := flag.Bool("nats-runtime-check", false, "start the persistent certificate-authenticated NATS runtime and verify readiness/shutdown")
 	flag.Parse()
+	serviceCtx, stopService := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopService()
 	if *natsBootstrap && !*enrollOnce {
 		fatal("--nats-bootstrap can only be used together with --enroll-once")
 	}
-	if *natsAuthCheck && (*natsBootstrap || *enrollOnce) {
-		fatal("--nats-auth-check cannot be combined with enrollment flags")
+	if *natsAuthCheck && (*natsBootstrap || *enrollOnce || *natsRuntimeCheck) {
+		fatal("--nats-auth-check cannot be combined with enrollment or runtime-check flags")
+	}
+	if *natsRuntimeCheck && (*natsBootstrap || *enrollOnce) {
+		fatal("--nats-runtime-check cannot be combined with enrollment flags")
 	}
 	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
 		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
@@ -294,8 +302,8 @@ func main() {
 	if err != nil {
 		fatal("Could not generate randomized Agent startup/enrollment delay: " + err.Error())
 	}
-	if initialDelay > 0 {
-		time.Sleep(initialDelay)
+	if initialDelay > 0 && !sleepAgentContext(serviceCtx, initialDelay) {
+		return
 	}
 	httpClient, err := newHTTPClientWithCAFile(cfg.ServerCAFile)
 	if err != nil {
@@ -309,6 +317,33 @@ func main() {
 			fatal("NATS device authentication/authorization check failed: " + err.Error())
 		}
 		fmt.Println("Euryphos Agent device certificate authenticated; own-device NATS permissions verified.")
+		return
+	}
+	if *natsRuntimeCheck {
+		if cfg.DeviceID == "" || cfg.DeviceToken == "" {
+			fatal("--nats-runtime-check requires an enrolled device identity")
+		}
+		ctx, cancel := context.WithTimeout(serviceCtx, 25*time.Second)
+		defer cancel()
+		runtime, err := startAgentNATSRuntime(ctx, c)
+		if err != nil {
+			fatal("Could not start Agent NATS runtime: " + err.Error())
+		}
+		if runtime == nil {
+			fatal("NATS runtime settings are not configured")
+		}
+		if err := runtime.WaitReady(ctx); err != nil {
+			_ = runtime.Close()
+			fatal("Agent NATS runtime did not become ready: " + err.Error())
+		}
+		if !sleepAgentContext(ctx, 250*time.Millisecond) || !runtime.Ready() {
+			_ = runtime.Close()
+			fatal("Agent NATS runtime did not remain connected after startup")
+		}
+		if err := runtime.Close(); err != nil {
+			fatal("Agent NATS runtime did not shut down cleanly: " + err.Error())
+		}
+		fmt.Println("Euryphos Agent NATS runtime connected and shut down cleanly.")
 		return
 	}
 	if *enrollOnce {
@@ -344,11 +379,26 @@ func main() {
 	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
 	}
+	if natsRuntimeConfigured() {
+		natsRuntime, err := startAgentNATSRuntime(serviceCtx, c)
+		if err != nil {
+			fatal("Could not configure Agent NATS runtime: " + err.Error())
+		}
+		defer func() {
+			if err := natsRuntime.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS shutdown:", err)
+			}
+		}()
+		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: persistent device-authenticated session manager started")
+	}
 	c.scheduleNextInventory()
 	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
 	var consecutiveFailures uint32
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.cfg.JobTimeoutSeconds)*time.Second)
+		if serviceCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(serviceCtx, time.Duration(c.cfg.JobTimeoutSeconds)*time.Second)
 		cycleErr := c.cycle(ctx)
 		cancel()
 		if cycleErr == nil {
@@ -360,8 +410,13 @@ func main() {
 				fmt.Fprintln(os.Stderr, "Euryphos agent: check-in jitter unavailable:", delayErr)
 				checkinDelay = interval
 			}
-			time.Sleep(checkinDelay)
+			if !sleepAgentContext(serviceCtx, checkinDelay) {
+				return
+			}
 			continue
+		}
+		if serviceCtx.Err() != nil {
+			return
 		}
 		fmt.Fprintln(os.Stderr, "Euryphos agent:", cycleErr)
 		retryDelay, delayErr := randomizedRetryDelay(interval, staggerWindow, consecutiveFailures)
@@ -372,7 +427,9 @@ func main() {
 		if consecutiveFailures < ^uint32(0) {
 			consecutiveFailures++
 		}
-		time.Sleep(retryDelay)
+		if !sleepAgentContext(serviceCtx, retryDelay) {
+			return
+		}
 	}
 }
 func (c *Client) enroll(path string) error {
