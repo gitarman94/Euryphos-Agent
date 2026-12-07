@@ -85,58 +85,13 @@ jobs:
           curl --fail --location --silent --show-error \
             "https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz" \
             -o "$archive"
-          printf '%s  %s\\n' '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' "$archive" | sha256sum -c -
+          printf '%s  %s\n' '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' "$archive" | sha256sum -c -
           tar -xzf "$archive" -C "$nats_dir"
           nats_bin="$(find "$nats_dir" -type f -name nats-server -print -quit)"
           test -n "$nats_bin"
           chmod 0755 "$nats_bin"
           EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
-            go test ./cmd/euryphos-agent -run '^TestAgentNATSBootstrapEnrollmentAgainstPinnedServer        run: go vet ./...
-      - name: Build Linux agent
-        run: go build -trimpath ./cmd/euryphos-agent
-      - name: Cross-build Windows agent
-        env:
-          GOOS: windows
-          GOARCH: amd64
-        run: go build -trimpath ./cmd/euryphos-agent
-      - name: Cross-build macOS agent
-        env:
-          GOOS: darwin
-          GOARCH: arm64
-        run: go build -trimpath ./cmd/euryphos-agent
-
-  supply-chain:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.4'
-          cache: true
-
-      - name: Verify module metadata is tidy
-        run: go mod tidy -diff
-
-      - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
-
-      - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
-        run: bash scripts/ci-sbom.sh
-
-      - name: Retain SBOM, license and vulnerability reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: euryphos-agent-supply-chain
-          path: artifacts/supply-chain/
-          if-no-files-found: warn
-          retention-days: 90
- -count=1 -v
-
+            go test ./cmd/euryphos-agent -run '^TestAgentNATSBootstrapEnrollmentAgainstPinnedServer$' -count=1 -v
       - name: Run vet
         run: go vet ./...
       - name: Build Linux agent
