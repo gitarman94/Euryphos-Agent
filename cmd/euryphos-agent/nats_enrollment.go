@@ -62,6 +62,37 @@ func agentNATSBootstrapConfigFromEnvironment() (AgentNATSConfig, error) {
 	return config, nil
 }
 
+func validNATSBootstrapDeviceID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for index, character := range value {
+		switch index {
+		case 8, 13, 18, 23:
+			if character != '-' {
+				return false
+			}
+		default:
+			if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validNATSBootstrapDeviceToken(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, character := range value {
+		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollmentResponse, error) {
 	if len(payload) == 0 || len(payload) > maxAgentNATSBootstrapPayload {
 		return natsBootstrapEnrollmentResponse{}, errors.New("NATS enrollment response is empty or oversized")
@@ -85,8 +116,8 @@ func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollm
 		}
 		return natsBootstrapEnrollmentResponse{}, fmt.Errorf("NATS enrollment was rejected: %s", result.Error)
 	}
-	if result.Status != "approved" || !validEndpointDeviceID(result.DeviceID) ||
-		strings.TrimSpace(result.DeviceToken) == "" || len(result.DeviceToken) > 256 {
+	if result.Status != "approved" || !validNATSBootstrapDeviceID(result.DeviceID) ||
+		!validNATSBootstrapDeviceToken(result.DeviceToken) {
 		return natsBootstrapEnrollmentResponse{}, errors.New("Server returned an incomplete or invalid NATS enrollment response")
 	}
 	return result, nil
