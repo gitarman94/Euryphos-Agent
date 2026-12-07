@@ -537,3 +537,74 @@ func TestAgentPendingJobProgressQueuePersistsInEncryptedJournal(t *testing.T) {
 		}
 	}
 }
+
+
+func TestAgentJobProgressHTTPFallbackRetainsAndReplaysUnacknowledgedEvent(t *testing.T) {
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "executing",
+	}
+	reject := true
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method != http.MethodPost ||
+			r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+pending.ID+"/progress" ||
+			r.Header.Get("Authorization") != "Bearer device-token" {
+			http.Error(w, "unexpected progress request", http.StatusBadRequest)
+			return
+		}
+		var message agentNATSJobProgressMessage
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+			http.Error(w, "invalid progress body", http.StatusBadRequest)
+			return
+		}
+		if message.JobID != pending.ID || message.ClaimID != pending.ClaimID ||
+			message.DeviceID != deviceID || message.Sequence != 1 {
+			http.Error(w, "progress identity mismatch", http.StatusBadRequest)
+			return
+		}
+		if reject {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":message.Sequence})
+	}))
+	defer server.Close()
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "progress-fallback.db"), bytes.Repeat([]byte{0x45}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	client := &Client{
+		cfg: Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:pending},
+		http: server.Client(),
+		journal: journal,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution."); err == nil {
+		t.Fatal("unavailable HTTPS fallback unexpectedly acknowledged progress")
+	}
+	if len(pending.PendingProgress) != 1 || pending.ProgressSequence != 1 {
+		t.Fatalf("progress event was not retained after failed fallback: %+v", pending)
+	}
+	var recovered PendingJob
+	found, err := journal.GetJSON("pending_job", &recovered)
+	if err != nil || !found || len(recovered.PendingProgress) != 1 ||
+		recovered.PendingProgress[0].MessageID != pending.PendingProgress[0].MessageID {
+		t.Fatalf("encrypted progress queue was not durable: found=%t recovered=%+v err=%v", found, recovered, err)
+	}
+	reject = false
+	if err := client.flushPendingJobProgress(ctx, pending); err != nil {
+		t.Fatalf("replay pending progress through HTTPS fallback: %v", err)
+	}
+	if len(pending.PendingProgress) != 0 || requests != 2 {
+		t.Fatalf("progress queue was not retired after acknowledgement: queue=%+v requests=%d", pending.PendingProgress, requests)
+	}
+	if found, err := journal.GetJSON("pending_job", &recovered); err != nil || !found || len(recovered.PendingProgress) != 0 {
+		t.Fatalf("acknowledged progress was not retired from journal: found=%t recovered=%+v err=%v", found, recovered, err)
+	}
+}
