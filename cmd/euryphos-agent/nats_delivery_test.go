@@ -306,3 +306,93 @@ func TestSleepAgentContextOrNATSWorkWakesImmediatelyAndHonorsCancellation(t *tes
 		t.Fatal("cancelled Agent service continued waiting")
 	}
 }
+
+
+func TestAgentNATSJobHeartbeatEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) {
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "executing",
+	}
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	message, err := newAgentNATSJobHeartbeatMessage(pending, deviceID, 7)
+	if err != nil {
+		t.Fatalf("create valid heartbeat: %v", err)
+	}
+	payload, err := encodeAgentNATSJobHeartbeat(message)
+	if err != nil {
+		t.Fatalf("encode valid heartbeat: %v", err)
+	}
+	var decoded agentNATSJobHeartbeatMessage
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ProtocolVersion != agentNATSWorkMessageVersion ||
+		decoded.Type != agentNATSJobHeartbeatType ||
+		decoded.MessageID != message.MessageID ||
+		decoded.JobID != pending.ID || decoded.ClaimID != pending.ClaimID ||
+		decoded.DeviceID != deviceID || decoded.Sequence != 7 {
+		t.Fatalf("heartbeat envelope = %+v, want %+v", decoded, message)
+	}
+	unknown := bytes.TrimSuffix(payload, []byte("}"))
+	unknown = append(unknown, []byte(`,\"unexpected\":true}`)...)
+	if _, err := decodeAgentNATSJobHeartbeatAck(unknown); err == nil {
+		t.Fatal("unknown field in heartbeat acknowledgement was accepted")
+	}
+	if _, err := decodeAgentNATSJobHeartbeatAck(append(append([]byte(nil), payload...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON in heartbeat acknowledgement was accepted")
+	}
+	if _, err := encodeAgentNATSJobHeartbeat(agentNATSJobHeartbeatMessage{ProtocolVersion:1,Type:agentNATSJobHeartbeatType,MessageID:message.MessageID,JobID:message.JobID,ClaimID:message.ClaimID,DeviceID:deviceID}); err == nil {
+		t.Fatal("zero heartbeat sequence was accepted")
+	}
+	invalid := *pending
+	invalid.Phase = "reporting"
+	if _, err := newAgentNATSJobHeartbeatMessage(&invalid, deviceID, 8); err == nil {
+		t.Fatal("heartbeat outside active execution phase was accepted")
+	}
+
+	ack := agentNATSJobHeartbeatAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobHeartbeatAckType,
+		MessageID: message.MessageID,
+		JobID: message.JobID,
+		ClaimID: message.ClaimID,
+		DeviceID: deviceID,
+		Sequence: message.Sequence,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "heartbeat_recorded",
+	}
+	ackBytes, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobHeartbeatAck(ackBytes)
+	if err != nil {
+		t.Fatalf("decode valid heartbeat acknowledgement: %v", err)
+	}
+	if !decodedAck.Accepted || decodedAck.Sequence != message.Sequence ||
+		decodedAck.MessageID != message.MessageID || decodedAck.ClaimID != message.ClaimID {
+		t.Fatalf("decoded heartbeat acknowledgement = %+v", decodedAck)
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusConflict
+	ackBytes, _ = json.Marshal(ack)
+	if decoded, err := decodeAgentNATSJobHeartbeatAck(ackBytes); err != nil ||
+		decoded.Accepted || decoded.HTTPStatus != http.StatusConflict {
+		t.Fatalf("valid negative heartbeat acknowledgement = %+v, err=%v", decoded, err)
+	}
+	ack.Accepted = true
+	if _, err := decodeAgentNATSJobHeartbeatAck(mustMarshalHeartbeatAck(t, ack)); err == nil {
+		t.Fatal("inconsistent heartbeat acknowledgement was accepted")
+	}
+}
+
+func mustMarshalHeartbeatAck(t *testing.T, ack agentNATSJobHeartbeatAck) []byte {
+	t.Helper()
+	payload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
