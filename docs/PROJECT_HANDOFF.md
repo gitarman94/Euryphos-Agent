@@ -23,7 +23,7 @@ The agent is a separate Go endpoint project. The matching server handoff is [Eur
 | **Owner-required platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Current platform implementation** | Linux and Windows foundations only; Windows service lifecycle and OS-family qualification remain incomplete |
 | **Approved connection** | Persistent outbound NATS WSS/TLS on TCP 443 under DEC-085; NATS remains the message switch |
-| **Current connection** | Legacy HTTPS enrollment, heartbeat, inventory and job polling |
+| **Current connection** | HTTPS enrollment/heartbeat/inventory/job polling remains the default and normal runtime; opt-in NATS WSS one-time enrollment is under review in PR #25 |
 | **Identity** | Server-assigned Euryphos UUID and individual Server-issued X.509 device certificate are the approved normal NATS identity; shared bootstrap credential is enrollment-only |
 | **Next transport work** | Merge and live-test one-time NATS enrollment, then move CSR/cert exchange to NATS, activate device mTLS sessions, and build durable delivery |
 | **Release state** | Early development; no production qualification |
