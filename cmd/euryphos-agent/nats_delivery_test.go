@@ -334,14 +334,6 @@ func TestAgentNATSJobHeartbeatEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) 
 		decoded.DeviceID != deviceID || decoded.Sequence != 7 {
 		t.Fatalf("heartbeat envelope = %+v, want %+v", decoded, message)
 	}
-	unknown := bytes.TrimSuffix(payload, []byte("}"))
-	unknown = append(unknown, []byte(`,\"unexpected\":true}`)...)
-	if _, err := decodeAgentNATSJobHeartbeatAck(unknown); err == nil {
-		t.Fatal("unknown field in heartbeat acknowledgement was accepted")
-	}
-	if _, err := decodeAgentNATSJobHeartbeatAck(append(append([]byte(nil), payload...), []byte("{}")...)); err == nil {
-		t.Fatal("trailing JSON in heartbeat acknowledgement was accepted")
-	}
 	if _, err := encodeAgentNATSJobHeartbeat(agentNATSJobHeartbeatMessage{ProtocolVersion:1,Type:agentNATSJobHeartbeatType,MessageID:message.MessageID,JobID:message.JobID,ClaimID:message.ClaimID,DeviceID:deviceID}); err == nil {
 		t.Fatal("zero heartbeat sequence was accepted")
 	}
@@ -366,6 +358,14 @@ func TestAgentNATSJobHeartbeatEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) 
 	ackBytes, err := json.Marshal(ack)
 	if err != nil {
 		t.Fatal(err)
+	}
+	unknown := bytes.TrimSuffix(ackBytes, []byte("}"))
+	unknown = append(unknown, []byte(`,\"unexpected\":true}`)...)
+	if _, err := decodeAgentNATSJobHeartbeatAck(unknown); err == nil {
+		t.Fatal("unknown field in heartbeat acknowledgement was accepted")
+	}
+	if _, err := decodeAgentNATSJobHeartbeatAck(append(append([]byte(nil), ackBytes...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON in heartbeat acknowledgement was accepted")
 	}
 	decodedAck, err := decodeAgentNATSJobHeartbeatAck(ackBytes)
 	if err != nil {
@@ -395,4 +395,31 @@ func mustMarshalHeartbeatAck(t *testing.T, ack agentNATSJobHeartbeatAck) []byte 
 		t.Fatal(err)
 	}
 	return payload
+}
+
+
+func TestAgentPendingJobHeartbeatSequencePersistsInEncryptedJournal(t *testing.T) {
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-heartbeat-sequence.db"), bytes.Repeat([]byte{0x62}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "executing",
+		HeartbeatSequence: 19,
+	}
+	if err := journal.PutJSON("pending_job", pending); err != nil {
+		t.Fatal(err)
+	}
+	var recovered PendingJob
+	found, err := journal.GetJSON("pending_job", &recovered)
+	if err != nil || !found {
+		t.Fatalf("recover pending job heartbeat sequence: found=%t err=%v", found, err)
+	}
+	if recovered.HeartbeatSequence != pending.HeartbeatSequence ||
+		recovered.ClaimID != pending.ClaimID || recovered.ID != pending.ID {
+		t.Fatalf("recovered pending job = %+v, want sequence %d", recovered, pending.HeartbeatSequence)
+	}
 }
