@@ -88,6 +88,7 @@ type Client struct {
 	lastDeviceCertificateAttempt time.Time
 	natsBootstrapEnrollment     bool
 	heartbeatPayload            map[string]any
+	natsWorkWake                 chan struct{}
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
@@ -309,7 +310,7 @@ func main() {
 	if err != nil {
 		fatal("Invalid server CA trust configuration: " + err.Error())
 	}
-	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap}
+	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap, natsWorkWake: make(chan struct{}, 1)}
 	if *natsAuthCheck {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -410,7 +411,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, "Euryphos agent: check-in jitter unavailable:", delayErr)
 				checkinDelay = interval
 			}
-			if !sleepAgentContext(serviceCtx, checkinDelay) {
+			if !sleepAgentContextOrNATSWork(serviceCtx.Done(), c.natsWorkWake, checkinDelay) {
 				return
 			}
 			continue
@@ -562,6 +563,11 @@ func (c *Client) cycle(ctx context.Context) error {
 		return c.resumePendingJob(ctx)
 	}
 
+	inboxSnapshot, err := c.natsInboxSnapshot()
+	if err != nil {
+		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
+	}
+
 	var next struct {
 		Job *struct {
 			ID      string         `json:"id"`
@@ -587,7 +593,13 @@ func (c *Client) cycle(ctx context.Context) error {
 			c.cfg.PendingJob = nil
 			return fmt.Errorf("persist received job before execution: %w", err)
 		}
+		if err := c.clearNATSInboxSnapshot(inboxSnapshot); err != nil {
+			return err
+		}
 		return c.runClaimedJob(ctx, next.Job.Payload)
+	}
+	if err := c.clearNATSInboxSnapshot(inboxSnapshot); err != nil {
+		return err
 	}
 
 	if c.nextInventoryAt.IsZero() || !time.Now().Before(c.nextInventoryAt) {
