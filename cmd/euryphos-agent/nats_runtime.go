@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	agentNATSJobResultTimeout      = 5 * time.Second
 	agentNATSConnectAttemptTimeout = 15 * time.Second
 	agentNATSReconnectInitialDelay = time.Second
 	agentNATSReconnectMaximumDelay = 30 * time.Second
@@ -242,6 +243,42 @@ func (r *agentNATSRuntime) setError(err error) {
 	r.mu.Lock()
 	r.lastError = err.Error()
 	r.mu.Unlock()
+}
+
+// Request sends a request/reply message on the persistent device-authenticated
+// session. Callers must provide an exact device-owned subject and a bounded
+// context; a disconnect or lost reply is a caller-visible failure.
+func (r *agentNATSRuntime) Request(ctx context.Context, subject string, payload []byte) ([]byte, error) {
+	if r == nil || ctx == nil {
+		return nil, errors.New("Agent NATS request runtime and context are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	connection := r.conn
+	connected := r.connected
+	r.mu.RUnlock()
+	if !connected || connection == nil || !connection.IsConnected() {
+		return nil, errors.New("Agent NATS session is not connected")
+	}
+	if !validNATSBootstrapDeviceID(r.client.cfg.DeviceID) ||
+		subject != "euryphos.v1.devices."+r.client.cfg.DeviceID+".results" {
+		return nil, errors.New("Agent NATS request subject is outside the device result permission")
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobResultMaxBytes {
+		return nil, errors.New("Agent NATS request payload is empty or oversized")
+	}
+	message := nats.NewMsg(subject)
+	message.Data = append([]byte(nil), payload...)
+	response, err := connection.RequestMsgWithContext(ctx, message)
+	if err != nil {
+		return nil, fmt.Errorf("NATS request/reply failed: %w", err)
+	}
+	if response == nil || len(response.Data) == 0 {
+		return nil, errors.New("NATS request/reply returned an empty application response")
+	}
+	return append([]byte(nil), response.Data...), nil
 }
 
 func (r *agentNATSRuntime) Ready() bool {
