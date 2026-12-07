@@ -336,8 +336,9 @@ func newAgentNATSInboxPrefix() (string, error) {
 	return "_INBOX.EURY." + hex.EncodeToString(random[:]), nil
 }
 
-// agentNATSInboxPermission returns the exact one-token reply-inbox subscription
+// agentNATSInboxPermission returns the exact two-token request-mux reply
 // pattern that the Server auth service must include in this connection's JWT.
+// NATS 1.48 subscribes at <prefix>.<request-id>.*, so both tokens are wildcarded.
 // It does not grant access to another Agent's inbox or to the general _INBOX.>.
 func agentNATSInboxPermission(prefix string) (string, error) {
 	if !strings.HasPrefix(prefix, "_INBOX.EURY.") {
