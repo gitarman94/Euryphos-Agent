@@ -30,9 +30,10 @@ type natsBootstrapEnrollmentResponse struct {
 	Error           string `json:"error,omitempty"`
 }
 
-// agentNATSBootstrapConfigFromEnvironment loads only non-secret, one-time
-// enrollment transport settings. Nothing from this structure is persisted in
-// the Agent config; normal runtime transport selection remains a separate step.
+// agentNATSBootstrapConfigFromEnvironment loads non-secret broker transport
+// settings. They are currently provisioned through the environment for both
+// one-time enrollment and the persistent certificate-authenticated runtime;
+// they are not part of the final XML configuration contract yet.
 func agentNATSDeviceConfigFromEnvironment(cfg Config) (AgentNATSConfig, error) {
 	config, err := agentNATSBootstrapConfigFromEnvironment()
 	if err != nil {
