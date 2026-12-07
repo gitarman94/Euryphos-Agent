@@ -300,7 +300,13 @@ func main() {
 	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap}
 	if *enrollOnce {
 		if cfg.DeviceID != "" {
-			fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
+			if !*natsBootstrap {
+				fatal("This endpoint already has a device identity; use the existing agent installation or purge it before enrolling as a new device.")
+			}
+			if err := c.resumeNATSBootstrapCertificate(*configPath); err != nil {
+				fatal("NATS certificate enrollment recovery failed: " + err.Error())
+			}
+			return
 		}
 		if err := c.enroll(*configPath); err != nil {
 			fatal("Initial enrollment failed: " + err.Error())
@@ -388,7 +394,6 @@ func (c *Client) enroll(path string) error {
 		result, err := requestNATSBootstrapEnrollmentFromEnvironment(
 			bootstrapToken, hostname, osFamily, osVersion,
 		)
-		bootstrapToken = ""
 		if err != nil {
 			return fmt.Errorf("restricted Agent NATS bootstrap enrollment failed: %w", err)
 		}
@@ -427,6 +432,14 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
+	if c.natsBootstrapEnrollment && runtime.GOOS == "linux" {
+		if err := c.ensureNATSBootstrapDeviceCertificate(bootstrapToken); err != nil {
+			return fmt.Errorf("device was enrolled and its local key/CSR were saved, but NATS certificate issuance failed: %w", err)
+		}
+	} else if c.natsBootstrapEnrollment {
+		fmt.Fprintln(os.Stderr, "Euryphos Agent: NATS certificate issuance is deferred until protected native key storage is supported on this platform")
+	}
+	bootstrapToken = ""
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
 	return nil
 }
