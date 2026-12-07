@@ -781,7 +781,7 @@ func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, sta
 		return errors.New("pending job is required for progress reporting")
 	}
 	if !validAgentNATSJobProgressStage(stage) || message == "" || strings.TrimSpace(message) != message ||
-		len(message) > agentNATSJobProgressMaxMessage || strings.ContainsAny(message, "\\r\\n") {
+		len(message) > agentNATSJobProgressMaxMessage || strings.ContainsAny(message, "\r\n") {
 		return errors.New("job progress stage or message is invalid")
 	}
 	c.jobStateMu.Lock()
