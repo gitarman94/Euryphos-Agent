@@ -241,7 +241,7 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 	claimID := "12345678-1234-4234-8234-123456789abc"
 	pending := &PendingJob{
-		ID: "job-deadline",
+		ID: "22222222-2222-4222-8222-222222222222",
 		ClaimID: claimID,
 		Action: "inventory.refresh",
 		Attempt: 1,
@@ -267,13 +267,13 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-deadline/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/result":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/force-cancellations":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"items":[],"count":0}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-deadline/progress":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/progress":
 			var event struct {
 				Sequence uint64 `json:"sequence"`
 			}
