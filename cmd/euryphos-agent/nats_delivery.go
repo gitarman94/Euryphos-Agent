@@ -326,7 +326,7 @@ func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessa
 	if len(message.Reason) > agentNATSJobForceCancelMaxReason {
 		return errors.New("Agent NATS Force cancel reason is oversized")
 	}
-	if strings.TrimSpace(message.Reason) != message.Reason || strings.ContainsAny(message.Reason, "\\r\\n") {
+	if strings.TrimSpace(message.Reason) != message.Reason || strings.ContainsAny(message.Reason, "\r\n") {
 		return errors.New("Agent NATS Force cancel reason is not normalized")
 	}
 	return nil
