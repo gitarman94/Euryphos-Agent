@@ -39,6 +39,9 @@ type PendingJob struct {
 	ClaimID             string              `json:"claim_id"`
 	Action              string              `json:"action"`
 	Attempt             int                 `json:"attempt"`
+	Payload             map[string]any      `json:"payload,omitempty"`
+	AcceptanceID        string              `json:"acceptance_id,omitempty"`
+	AcceptedAt          string              `json:"accepted_at,omitempty"`
 	Phase               string              `json:"phase"`
 	Status              string              `json:"status,omitempty"`
 	Result              map[string]any      `json:"result,omitempty"`
@@ -615,7 +618,7 @@ func (c *Client) cycle(ctx context.Context) error {
 		}
 		pending := &PendingJob{
 			ID: next.Job.ID, ClaimID: next.Job.ClaimID, Action: next.Job.Action,
-			Attempt: next.Job.Attempt, Phase: "received",
+			Attempt: next.Job.Attempt, Payload: next.Job.Payload, Phase: "received",
 		}
 		c.cfg.PendingJob = pending
 		if err := c.persistConfig(); err != nil {
@@ -864,8 +867,28 @@ func executeActionWithPatchExecutor(ctx context.Context, action string, payload 
 
 func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) error {
 	pending := c.cfg.PendingJob
-	if pending == nil || pending.Phase != "received" {
-		return errors.New("no newly received job is available for execution")
+	if pending == nil || (pending.Phase != "received" && pending.Phase != "accepted") {
+		return errors.New("no newly received or accepted job is available for execution")
+	}
+	if payload != nil {
+		pending.Payload = payload
+	}
+	if pending.Payload == nil {
+		pending.Payload = map[string]any{}
+	}
+	if pending.Phase == "received" {
+		if err := c.acknowledgeDurableJobAcceptance(ctx, pending); err != nil {
+			if c.isClaimConflict(err) {
+				retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
+				if reconcileErr == nil && retired {
+					return nil
+				}
+				if reconcileErr != nil {
+					return fmt.Errorf("acknowledge durable job acceptance: %w (claim reconciliation: %v)", err, reconcileErr)
+				}
+			}
+			return fmt.Errorf("acknowledge durable job acceptance: %w", err)
+		}
 	}
 	pending.Phase = "starting"
 	if err := c.persistConfig(); err != nil {
@@ -1140,13 +1163,25 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending == nil {
 		return nil
 	}
+	if pending.Phase == "received" && pending.Payload != nil {
+		// Retry the same durable acceptance record before asking the Server
+		// whether the claim was reclaimed. The stable acceptance ID makes a
+		// lost response safe to retry without changing the receipt timestamp.
+		return c.runClaimedJob(ctx, pending.Payload)
+	}
+	if pending.Phase == "accepted" {
+		if pending.Payload == nil {
+			return errors.New("accepted job journal has no persisted payload; refusing to execute an incomplete record")
+		}
+		return c.runClaimedJob(ctx, pending.Payload)
+	}
 	if pending.Phase == "received" {
-		// A received claim has not passed the start acknowledgement. If its
-		// receive lease was reclaimed while this agent was offline, the server
-		// can authorize retiring this unstarted local entry.
+		// Legacy journals did not persist the job payload or an acceptance ID.
+		// They cannot safely resume execution, so retain the previous retirement
+		// reconciliation behavior rather than inventing an empty payload.
 		retired, err := c.retirePendingJobAfterServerResolution(ctx, pending)
 		if err != nil {
-			return fmt.Errorf("reconcile unstarted job claim: %w", err)
+			return fmt.Errorf("reconcile legacy unstarted job claim: %w", err)
 		}
 		if retired {
 			return nil
