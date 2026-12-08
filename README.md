@@ -40,7 +40,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 
 - Linux and Windows inventory-provider foundations.
 - Systemd service install/upgrade/repair/uninstall foundations for selected Linux distributions.
-- Device-specific credential and Linux certificate/CSR foundations.
+- Device-specific credentials and Linux certificate/CSR foundations, including staged renewal over device mTLS: separate protected replacement key/CSR/chain/rotation metadata, Server-controlled eligibility, validated prior-certificate binding and idempotent recovery. Active identity cutover/revocation remain separate.
 - Ordinary device-presence heartbeat, periodic inventory, claim acquisition, start acknowledgement and some trust/renewal requests still use transitional HTTPS/device-mTLS routes; terminal results, progress and running-job lease heartbeats use the persistent NATS session. All these Agent operations must move to NATS; HTTPS remains for browser/admin/Setup ingress only.
 - Initial typed service-control actions.
 - Linux patch scanning and installation through native apt-get, dnf and pacman package managers; patch installation requires the Agent to run as root. Windows/macOS patch execution is not yet implemented.
