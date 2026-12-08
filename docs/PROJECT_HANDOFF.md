@@ -50,22 +50,21 @@ The following still use transitional HTTPS/device-mTLS routes and are not yet mi
 
 Complete each migration with versioned NATS contracts, durable local state, acknowledgements, replay/recovery and integration coverage, then retire the Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns logical check-in/policy/event synchronization, claim/start/presence/inventory migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
 
-## P0.3 implementation status
+## Delivery TTL and claim acceptance
 
-- **Implemented:** claim-bound durable acceptance, protected ML-DSA-87 signer custody/registry, Server signed-expiry enforcement, Agent trust synchronization/verification and encrypted persistence, plus Setup registration/activation/rotation/revocation workflow (Server #97–#104, #111; Agent #40–#44).
-- **P0.3.1 / Server #95 complete and closed:** deterministic Server #109 and Agent #49 before/at/after expiry tests use injected clocks. The paired actual Agent + Server + pinned-NATS run covers lost receipts, Agent/Server/broker restart and replay; required CI passed.
-- **Agent trust regression merged:** Agent PR [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) tests device-mTLS trust removal, rejects a new claim signed by a removed signer, preserves active signer acceptance, reopens the encrypted journal and rejects stale trust reintroduction. Go validation, Windows process-tree and supply-chain workflows passed.
-- **Still open / Server #96:** Setup lifecycle retry/restart qualification on reference Debian 13; owner decision for maximum offline signer-trust age and fail-closed behavior. Server #118/#120 cover live Setup rotation/revocation, device-mTLS trust refresh and stale-claim rejection after Agent restart. No default has been invented.
-- Delivery TTL remains disabled unless explicitly configured. Agent-supplied time does not override the Server durable-acceptance clock.
+- Optional delivery TTL is a plain Server-owned deadline persisted with the job claim.
+- Agent persists the received job and stable acceptance receipt in encrypted SQLite before sending the acceptance request.
+- Server uses its own clock. A first acceptance after expiry returns `410 delivery_expired`; Agent then removes that still-unaccepted claim from the local journal.
+- A Server-recorded acceptance remains valid after expiry. Retrying the exact persisted acceptance after a lost acknowledgement remains idempotent.
+- No delivery-expiry signing key, signer registry, signature envelope or Agent signer-trust snapshot is used.
 
-See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md#p03--correct-instruction-lifecycle-before-expanding-execution) for current acceptance gates.
+The former additional claim-expiry signing mechanism is being removed. Device certificate trust and instruction code-signing certificate trust remain the two separate product security systems. See the [Server implementation backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) for Server-side status.
 
 ## Current Agent issues
 
 - [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): implemented on Agent main at [8e55843](https://github.com/gitarman94/Euryphos-Agent/commit/8e558436749f18905308789f4c3fbd173b4b0aa9), with JSON wire-tag correction [f66fad5](https://github.com/gitarman94/Euryphos-Agent/commit/f66fad5f78801eab982b3507a93b5e9f43de047b). Full CI run [48144374246](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48144374246) passed Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks. Renewal uses only active-device mTLS, obeys Server #106 eligibility, validates CSR/key/device/chain/fingerprint/serial/previous-certificate/expiry bindings, and stores staged key/CSR/chain/rotation metadata as protected files with idempotent partial-write recovery. Active key/certificate are unchanged; proof-of-possession/cutover/rollback/revocation remains a separate milestone.
 - [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): implemented on Agent main (latest commit [4192799](https://github.com/gitarman94/Euryphos-Agent/commit/41927994cc83d1f80f0e4334457e82f7163db0d2)); full Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks passed. Server HTTP/NATS result paths persist `indeterminate`, aggregate it as completed-with-errors and audit the exact outcome. Deadline expiry and restart from `executing` report indeterminate; earlier `starting` recovery remains a confirmed pre-execution failure. Reporting retries preserve the stable error and result and never replay the action.
 - [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
-- [Server #96](https://github.com/gitarman94/Euryphos/issues/96): Debian 13 Setup qualification and owner offline-trust-age decision. Live Setup/claim-path and Agent restart tests passed in Server #118/#120. Server #95 is closed.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
 
 ## Platform and release boundaries
@@ -79,11 +78,8 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 ## Source map
 
 - `cmd/euryphos-agent/main.go`: Agent startup, main cycle, claim lifecycle and service runtime.
-- `cmd/euryphos-agent/job_delivery_expiry.go`: signed claim verification and pending-claim re-verification.
-- `cmd/euryphos-agent/instruction_signing_trust.go`: signer trust synchronization/persistence (verify path in current tree).
 - `cmd/euryphos-agent/force_cancel.go` (and related job runner files): cancellation state and control handling (verify current paths before editing).
 - `internal/agentstate`: encrypted local SQLite journal.
-- `internal/signing`: canonical manifest/signature parsing and verification.
 - Agent workflows: `.github/workflows/`.
 - Cross-repo authoritative backlog: Server `docs/IMPLEMENTATION_BACKLOG.md`.
 
@@ -91,12 +87,9 @@ Check file paths against current main before relying on this map.
 
 ## Work order
 
-1. Complete Debian 13 Setup qualification and obtain the offline-trust-age owner decision; live Setup-driven revocation and Agent restart tests are merged in Server #118/#120.
-2. Qualify Setup signer registration, activation/rotation, revocation, retry and restart on Debian 13 (#22/#96).
-3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
-4. Implement proof-of-possession activation/cutover, rollback and revocation for the staged certificate as a separate lifecycle milestone; Agent #47 staging is complete.
-5. Continue P3.1.1e check-in/policy sync after the completed Agent #48 outcome work.
-6. Qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow (#22/#53); migrate normal claim/start/presence/inventory through P3.1.1e.
-7. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
+1. Implement proof-of-possession activation/cutover, overlap, rollback and revocation for the staged device certificate (#47).
+2. Continue P3.1.1e check-in/policy sync after Agent #48 outcome handling.
+3. Qualify the NATS-only Linux installer/package and Setup-provisioned broker workflow (#22/#53); migrate claim/start/presence/inventory through P3.1.1e.
+4. Complete Debian 13 and real Windows endpoint qualification before broad release claims.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
