@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 )
 
 func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.T) {
