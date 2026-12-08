@@ -233,39 +233,41 @@ func validateInstructionSigningTrustSnapshot(snapshot instructionSigningTrustSna
 
 func reconcileInstructionSigningTrust(previous, next instructionSigningTrustSnapshot) ([]instructionSigningTrustTombstone, error) {
 	tombstones := append([]instructionSigningTrustTombstone(nil), previous.Tombstones...)
-	knownIDs := make(map[string]string, len(tombstones)+len(previous.Keys))
-	knownFingerprints := make(map[string]string, len(tombstones)+len(previous.Keys))
+	retiredIDs := make(map[string]string, len(tombstones))
+	retiredFingerprints := make(map[string]string, len(tombstones))
+	previousIDs := make(map[string]string, len(previous.Keys))
+	previousFingerprints := make(map[string]string, len(previous.Keys))
 	for _, tombstone := range tombstones {
-		knownIDs[tombstone.KeyID] = tombstone.FingerprintSHA256
-		knownFingerprints[tombstone.FingerprintSHA256] = tombstone.KeyID
+		retiredIDs[tombstone.KeyID] = tombstone.FingerprintSHA256
+		retiredFingerprints[tombstone.FingerprintSHA256] = tombstone.KeyID
+	}
+	for _, key := range previous.Keys {
+		previousIDs[key.KeyID] = key.FingerprintSHA256
+		previousFingerprints[key.FingerprintSHA256] = key.KeyID
 	}
 	nextIDs := make(map[string]string, len(next.Keys))
-	nextFingerprints := make(map[string]string, len(next.Keys))
 	for _, key := range next.Keys {
 		nextIDs[key.KeyID] = key.FingerprintSHA256
-		nextFingerprints[key.FingerprintSHA256] = key.KeyID
-		if previousFingerprint, ok := knownIDs[key.KeyID]; ok {
+		if previousFingerprint, ok := retiredIDs[key.KeyID]; ok {
 			return nil, fmt.Errorf("Server attempted to reintroduce retired instruction signer key ID %q (previous fingerprint %s)", key.KeyID, previousFingerprint)
 		}
-		if previousID, ok := knownFingerprints[key.FingerprintSHA256]; ok {
+		if previousID, ok := retiredFingerprints[key.FingerprintSHA256]; ok {
 			return nil, fmt.Errorf("Server attempted to reintroduce retired signer fingerprint under key ID %q (previous ID %s)", key.KeyID, previousID)
+		}
+		if previousFingerprint, ok := previousIDs[key.KeyID]; ok && previousFingerprint != key.FingerprintSHA256 {
+			return nil, fmt.Errorf("Server changed public key material for existing instruction signer ID %q", key.KeyID)
+		}
+		if previousID, ok := previousFingerprints[key.FingerprintSHA256]; ok && previousID != key.KeyID {
+			return nil, fmt.Errorf("Server attempted to alias existing signer fingerprint under key ID %q (previous ID %s)", key.KeyID, previousID)
 		}
 	}
 	for _, previousKey := range previous.Keys {
-		if fingerprint, ok := nextIDs[previousKey.KeyID]; ok {
-			if fingerprint != previousKey.FingerprintSHA256 {
-				return nil, fmt.Errorf("Server changed public key material for existing instruction signer ID %q", previousKey.KeyID)
-			}
+		if _, ok := nextIDs[previousKey.KeyID]; ok {
 			continue
 		}
 		tombstones = append(tombstones, instructionSigningTrustTombstone{
 			KeyID: previousKey.KeyID, FingerprintSHA256: previousKey.FingerprintSHA256,
 		})
-	}
-	for _, nextKey := range next.Keys {
-		if previousID, ok := knownFingerprints[nextKey.FingerprintSHA256]; ok {
-			return nil, fmt.Errorf("Server attempted to reuse retired key fingerprint under key ID %q (previous ID %s)", nextKey.KeyID, previousID)
-		}
 	}
 	return tombstones, nil
 }
