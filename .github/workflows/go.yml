@@ -102,7 +102,7 @@ jobs:
           go-version: '1.27.4'
           cache: true
       - name: Test Windows Force Cancel process-tree termination
-        run: go test ./cmd/euryphos-agent -run TestRunManagedProcessKillsWindowsProcessTreeOnForceCancel -count=1 -v
+        run: go test ./cmd/euryphos-agent -run 'TestRunManagedProcess.*(ForceCancel|NaturalExit).*' -count=1 -v
 
   supply-chain:
     runs-on: ubuntu-latest

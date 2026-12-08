@@ -107,3 +107,73 @@ func windowsProcessExists(pid int) (bool, error) {
 	}
 	return strings.Contains(string(output), fmt.Sprintf(",\"%d\",", pid)), nil
 }
+
+func TestRunManagedProcessPreservesNaturalExitWhenForceCancelArrivesAfterExit(t *testing.T) {
+	tempDir := t.TempDir()
+	pidPath := filepath.Join(tempDir, "parent.pid")
+	scriptPath := filepath.Join(tempDir, "exit.ps1")
+	script := `$ErrorActionPreference = 'Stop'
+[System.IO.File]::WriteAllText($env:EURYPHOS_TEST_EXIT_PID_FILE, [string]$PID)
+exit 0
+`
+	if err := os.WriteFile(scriptPath, []byte(script), 0600); err != nil {
+		t.Fatalf("write natural-exit test script: %v", err)
+	}
+	t.Setenv("EURYPHOS_TEST_EXIT_PID_FILE", pidPath)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(context.Canceled)
+	type processResult struct {
+		output  string
+		stopped bool
+		err     error
+	}
+	done := make(chan processResult, 1)
+	go func() {
+		output, stopped, err := runManagedProcess(ctx, "powershell.exe",
+			"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath)
+		done <- processResult{output: output, stopped: stopped, err: err}
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	parentPID := 0
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(pidPath)
+		if err == nil {
+			parentPID, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			if parentPID > 0 {
+				exists, checkErr := windowsProcessExists(parentPID)
+				if checkErr != nil {
+					t.Fatalf("check process after natural exit: %v", checkErr)
+				}
+				if !exists {
+					break
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if parentPID <= 0 {
+		t.Fatal("managed PowerShell process did not write its PID")
+	}
+	exists, err := windowsProcessExists(parentPID)
+	if err != nil {
+		t.Fatalf("verify natural process exit: %v", err)
+	}
+	if exists {
+		t.Fatalf("managed process %d has not exited", parentPID)
+	}
+
+	// The parent has exited and its result is waiting for the caller. A late
+	// Force Cancel must not turn natural completion into a stopped outcome.
+	cancel(errAgentForceCancelRequested)
+	select {
+	case result := <-done:
+		if result.stopped || result.err != nil {
+			t.Fatalf("natural completion was misreported as Force Cancel: output=%q stopped=%t err=%v",
+				result.output, result.stopped, result.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("managed process completion was not returned after its natural exit")
+	}
+}
