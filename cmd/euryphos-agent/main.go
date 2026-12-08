@@ -1161,6 +1161,39 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending == nil {
 		return nil
 	}
+	// Recheck the claim before interpreting a persisted phase. This covers
+	// the case where Force cancel committed while the Agent was offline and
+	// its NATS control has not yet arrived after reconnect.
+	if pending.ForceCancelRequestID=="" && (pending.Phase=="received"||pending.Phase=="starting"||pending.Phase=="executing") {
+		requested,err:=c.forceCancelForClaim(ctx,pending)
+		if err!=nil{return fmt.Errorf("resolve Force cancel for recovered job: %w",err)}
+		if requested {
+			if pending.Phase=="received"||pending.Phase=="starting" {
+				return c.finishForceCancelBeforeStart(ctx,pending,"Force cancel was recovered before this Agent resumed the action: "+pending.ForceCancelReason)
+			}
+			pending.Status="failed"
+			pending.Error="agent_interrupted_outcome_unknown"
+			pending.Result=map[string]any{"message":"The Agent restarted while the instruction was executing and the Server has a pending Force cancel. The prior process tree cannot be verified or safely reattached, so termination is unconfirmed and the action will not be repeated."}
+			pending.ForceCancelOutcome="failed"
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist interrupted Force cancel outcome: %w",err)}
+			return c.reportPendingJob(ctx)
+		}
+	}
+	if pending.ForceCancelRequestID!="" {
+		if pending.Phase=="received"||pending.Phase=="starting" {
+			return c.finishForceCancelBeforeStart(ctx,pending,"Force cancel was recovered before this Agent started the action: "+pending.ForceCancelReason)
+		}
+		if pending.Phase=="executing" {
+			pending.Status="failed"
+			pending.Error="agent_interrupted_outcome_unknown"
+			pending.Result=map[string]any{"message":"The Agent restarted while the instruction was executing. The matching process tree cannot be verified after restart; Force cancel termination is unconfirmed and the action will not be repeated."}
+			pending.ForceCancelOutcome="failed"
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist interrupted Force cancel outcome: %w",err)}
+			return c.reportPendingJob(ctx)
+		}
+	}
 	if pending.Phase == "received" {
 		// A received claim has not passed the start acknowledgement. If its
 		// receive lease was reclaimed while this agent was offline, the server
