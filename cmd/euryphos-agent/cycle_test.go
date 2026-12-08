@@ -447,6 +447,36 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"job":{"id":"22222222-2222-4222-8222-222222222222","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/accept":
+			var in struct {
+				ClaimID string `json:"claim_id"`
+				AcceptanceID string `json:"acceptance_id"`
+				AcceptedAt string `json:"accepted_at"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Errorf("decode durable acceptance: %v", err)
+				http.Error(w, "invalid acceptance", http.StatusBadRequest)
+				return
+			}
+			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" || in.AcceptanceID == "" || in.AcceptedAt == "" {
+				t.Errorf("invalid durable acceptance: %#v", in)
+			}
+			configBytes, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Errorf("Agent acceptance was not persisted before Server request: %v", err)
+			} else {
+				var saved Config
+				if err := json.Unmarshal(configBytes, &saved); err != nil {
+					t.Errorf("decode durable acceptance journal: %v", err)
+				} else if saved.PendingJob == nil || saved.PendingJob.Phase != "received" ||
+					saved.PendingJob.AcceptanceID != in.AcceptanceID || saved.PendingJob.AcceptedAt != in.AcceptedAt {
+					t.Errorf("Agent did not persist exact acceptance before sending it: %#v", saved.PendingJob)
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "accepted", "acceptance_id": in.AcceptanceID, "accepted_at": in.AcceptedAt,
+			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
 			var in struct {
 				Category string          `json:"category"`
