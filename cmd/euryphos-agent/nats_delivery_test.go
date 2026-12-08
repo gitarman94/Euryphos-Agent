@@ -981,7 +981,12 @@ func TestAgentForceCancelDuringStartingPhasePreventsExecutionAndReportsStopped(t
 		DeviceID:deviceID,Reason:"Prevent pending instruction",RequestedAt:time.Now().UTC(),
 	}
 	if _,err:=journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID,control);err!=nil{t.Fatal(err)}
-	var jobResult agentNATSJobResultMessage
+	var jobResult struct {
+		ClaimID string `json:"claim_id"`
+		Status string `json:"status"`
+		Error string `json:"error"`
+		Result json.RawMessage `json:"result"`
+	}
 	var cancelResult agentNATSJobForceCancelResultMessage
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.Header.Get("Authorization")!="Bearer force-token"{http.Error(w,"unauthorized",http.StatusUnauthorized);return}
