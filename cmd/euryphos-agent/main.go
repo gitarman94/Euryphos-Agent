@@ -760,25 +760,6 @@ func (c *Client) forceCancelForClaim(ctx context.Context,pending *PendingJob) (b
 	return true,nil
 }
 
-func (c *Client) setPendingForceCancelOutcome(pending *PendingJob,outcome,detail string) error {
-	if c==nil||pending==nil{return errors.New("pending job required to record Force cancel outcome")}
-	if outcome!="not_started"&&outcome!="stopped"&&outcome!="already_completed"&&outcome!="failed" {
-		return errors.New("unsupported Force cancel outcome")
-	}
-	c.jobStateMu.Lock()
-	defer c.jobStateMu.Unlock()
-	if c.cfg.PendingJob!=pending||pending.ForceCancelRequestID=="" {
-		return errors.New("Force cancel outcome does not match the active pending request")
-	}
-	pending.ForceCancelOutcome=outcome
-	if detail!="" {
-		if len(detail)>1024 { detail=detail[:1024] }
-		if strings.ContainsAny(detail,"\r\n") { detail=strings.ReplaceAll(strings.ReplaceAll(detail,"\r"," "), "\n"," ") }
-		pending.Result=map[string]any{"message":detail}
-	}
-	return c.persistConfig()
-}
-
 func (c *Client) reportPendingForceCancelOutcome(ctx context.Context,pending *PendingJob) error {
 	if c==nil||pending==nil||pending.ForceCancelRequestID=="" { return nil }
 	outcome:=pending.ForceCancelOutcome
@@ -827,37 +808,54 @@ func (c *Client) finishForceCancelBeforeStart(ctx context.Context,pending *Pendi
 	return c.reportPendingJob(ctx)
 }
 
-func (c *Client) cancelActiveJob(jobID,claimID string) {
-	if c==nil{return}
-	c.activeJobMu.Lock()
-	defer c.activeJobMu.Unlock()
-	if c.activeJobID==jobID&&c.activeJobClaimID==claimID&&c.activeJobCancel!=nil {
-		c.activeJobCancel()
-	}
-}
-
 func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) error {
 	pending := c.cfg.PendingJob
 	if pending == nil || pending.Phase != "received" {
 		return errors.New("no newly received job is available for execution")
 	}
+
+	// Query the authoritative claim before start acknowledgement. This closes
+	// the race where Force cancel committed in SQL immediately before the
+	// Agent received/polled the job but before its NATS control was observed.
+	if pending.ForceCancelRequestID=="" {
+		requested,err:=c.forceCancelForClaim(ctx,pending)
+		if err!=nil{return fmt.Errorf("check Force cancel before job start: %w",err)}
+		if requested {
+			return c.finishForceCancelBeforeStart(ctx,pending,"Force cancel was requested before this Agent started the action.")
+		}
+	}
+	if pending.ForceCancelRequestID!="" {
+		return c.finishForceCancelBeforeStart(ctx,pending,pending.ForceCancelReason)
+	}
+
+	jobCtx, cancelJob := context.WithCancel(ctx)
+	if err:=c.registerActiveJob(pending.ID,pending.ClaimID,cancelJob);err!=nil {
+		cancelJob()
+		return err
+	}
+	defer func(){ cancelJob(); c.unregisterActiveJob(pending.ID,pending.ClaimID) }()
+
 	pending.Phase = "starting"
 	if err := c.persistConfig(); err != nil {
 		pending.Phase = "received"
 		return fmt.Errorf("persist job start phase before acknowledgement: %w", err)
 	}
-	// Tell the server this claim is now owned by an executing agent before
-	// starting work. The server handles a repeated acknowledgement idempotently.
-	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
+	if jobCtx.Err()!=nil||pending.ForceCancelRequestID!="" {
+		return c.finishForceCancelBeforeStart(ctx,pending,pending.ForceCancelReason)
+	}
+	// Tell the Server this claim is now owned by an executing Agent before
+	// starting work. The Server rejects a start that races an accepted cancel.
+	if err := c.submitJobResult(jobCtx, pending.ID, pending.ClaimID, "started",
 		map[string]any{"message": "Agent accepted execution"}, ""); err != nil {
 		if c.isClaimConflict(err) {
+			requested,reconcileErr:=c.forceCancelForClaim(ctx,pending)
+			if reconcileErr!=nil{return fmt.Errorf("reconcile Force cancel after start conflict: %w",reconcileErr)}
+			if requested {
+				return c.finishForceCancelBeforeStart(ctx,pending,pending.ForceCancelReason)
+			}
 			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
-			if reconcileErr == nil && retired {
-				return nil
-			}
-			if reconcileErr != nil {
-				return fmt.Errorf("acknowledge job start: %w (claim reconciliation: %v)", err, reconcileErr)
-			}
+			if reconcileErr == nil && retired { return nil }
+			if reconcileErr != nil { return fmt.Errorf("acknowledge job start: %w (claim reconciliation: %v)", err, reconcileErr) }
 		}
 		return fmt.Errorf("acknowledge job start: %w", err)
 	}
@@ -866,13 +864,13 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job execution phase before action: %w", err)
 	}
 
-	stopHeartbeat := c.startJobHeartbeat(ctx, pending, 30*time.Second)
-	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
-	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
+	stopHeartbeat := c.startJobHeartbeat(jobCtx, pending, 30*time.Second)
+	_ = c.reportJobProgress(jobCtx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
+	_ = c.reportJobProgress(jobCtx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
 	if pending.Action == "inventory.refresh" {
-		if err := c.uploadInventory(ctx); err != nil {
+		if err := c.uploadInventory(jobCtx); err != nil {
 			state = "failed"
 			failureCode = "inventory_refresh_failed"
 			result = map[string]any{"message": err.Error()}
@@ -882,27 +880,37 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 			result = map[string]any{"message": "Inventory refreshed"}
 		}
 	} else {
-		state, result, failureCode = executeAction(ctx, pending.Action, payload)
+		state, result, failureCode = executeAction(jobCtx, pending.Action, payload)
 	}
-	if ctx.Err() != nil {
-		state = "failed"
-		failureCode = "agent_interrupted_outcome_unknown"
-		result = map[string]any{
-			"message": "The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
+	c.jobStateMu.Lock()
+	forceCancelID:=pending.ForceCancelRequestID
+	c.jobStateMu.Unlock()
+	if jobCtx.Err()!=nil && forceCancelID!="" {
+		state="cancelled"
+		failureCode="force_cancelled"
+		result=map[string]any{"message":"The matching action context was cancelled by an authenticated Force cancel request."}
+		pending.ForceCancelOutcome="stopped"
+	} else if ctx.Err()!=nil {
+		state="failed"
+		failureCode="agent_interrupted_outcome_unknown"
+		result=map[string]any{
+			"message":"The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
 		}
+	} else if forceCancelID!="" {
+		// Completion won the race: the terminal job result will be reported
+		// unchanged and the separate cancel request records already_completed.
+		pending.ForceCancelOutcome="already_completed"
 	}
 	stopHeartbeat()
-	pending.Status = state
-	pending.Result = result
-	pending.Error = failureCode
-	pending.Phase = "reporting"
+	pending.Status=state
+	pending.Result=result
+	pending.Error=failureCode
+	pending.Phase="reporting"
 	c.jobStateMu.Lock()
-	persistErr := c.persistConfig()
+	persistErr:=c.persistConfig()
 	c.jobStateMu.Unlock()
-	if persistErr != nil {
-		return fmt.Errorf("persist job result before reporting: %w", persistErr)
-	}
-	_ = c.reportJobProgress(ctx, pending, "reporting", "Execution returned an outcome; preparing the result report.")
+	if persistErr!=nil{return fmt.Errorf("persist job result before reporting: %w",persistErr)}
+	_ = c.reportJobProgress(ctx,pending,"reporting","Execution returned an outcome; preparing the result report.")
 	return c.reportPendingJob(ctx)
 }
 
