@@ -989,11 +989,11 @@ func TestAgentForceCancelDuringStartingPhasePreventsExecutionAndReportsStopped(t
 		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
 			if err:=json.NewDecoder(r.Body).Decode(&jobResult);err!=nil{http.Error(w,"invalid job result",http.StatusBadRequest);return}
 			w.Header().Set("Content-Type","application/json")
-			_,_=w.Write([]byte(\`{"status":"recorded"}\`))
+			_,_=w.Write([]byte(`{"status":"recorded"}`))
 		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result":
 			if err:=json.NewDecoder(r.Body).Decode(&cancelResult);err!=nil{http.Error(w,"invalid cancel result",http.StatusBadRequest);return}
 			w.Header().Set("Content-Type","application/json")
-			_,_=w.Write([]byte(\`{"status":"completed"}\`))
+			_,_=w.Write([]byte(`{"status":"completed"}`))
 		default:http.NotFound(w,r)
 		}
 	}))
