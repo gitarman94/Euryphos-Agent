@@ -91,7 +91,7 @@ authorization {
   ]
   auth_callout {
     issuer: %q
-    auth_users: ["euryphos-bootstrap"]
+    auth_users: ["euryphos-test-master"]
   }
 }
 `, fmt.Sprintf("127.0.0.1:%d", nativePort),
