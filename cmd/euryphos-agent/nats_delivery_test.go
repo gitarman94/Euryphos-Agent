@@ -836,3 +836,153 @@ func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplay(t *testin
 		t.Fatalf("interrupted executing journal not retired after acknowledged result: found=%t err=%v",found,err)
 	}
 }
+
+
+func TestAgentNATSForceCancelEnvelopeReceiptAndEncryptedDeduplication(t *testing.T) {
+	message:=agentNATSJobCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		DeviceID:"44444444-4444-4444-8444-444444444444",
+		ClaimID:"55555555-5555-4555-8555-555555555555",
+		Reason:"Operator requested Force cancel.",
+		CreatedAt:time.Date(2026,12,8,12,0,0,0,time.UTC),
+	}
+	payload,err:=json.Marshal(message)
+	if err!=nil{t.Fatal(err)}
+	decoded,err:=decodeAgentNATSJobCancelMessage(payload)
+	if err!=nil{t.Fatalf("decode valid Force cancel: %v",err)}
+	if decoded!=message{t.Fatalf("decoded Force cancel=%+v, want %+v",decoded,message)}
+	unknown:=bytes.TrimSuffix(append([]byte(nil),payload...),[]byte("}"))
+	unknown=append(unknown,[]byte(`,\"unexpected\":true}`)...)
+	if _,err:=decodeAgentNATSJobCancelMessage(unknown);err==nil{t.Fatal("unknown Force cancel field was accepted")}
+	invalid:=message
+	invalid.Reason="first line\nsecond line"
+	invalidBytes,_:=json.Marshal(invalid)
+	if _,err:=decodeAgentNATSJobCancelMessage(invalidBytes);err==nil{t.Fatal("multiline Force cancel reason was accepted")}
+	invalid=message
+	invalid.ClaimID="not-a-claim"
+	invalidBytes,_=json.Marshal(invalid)
+	if _,err:=decodeAgentNATSJobCancelMessage(invalidBytes);err==nil{t.Fatal("invalid Force cancel claim was accepted")}
+
+	receiptBytes,err:=encodeAgentNATSJobCancelReceipt(message,time.Now().UTC())
+	if err!=nil{t.Fatalf("encode Force cancel receipt: %v",err)}
+	var receipt agentNATSJobCancelReceipt
+	if err:=json.Unmarshal(receiptBytes,&receipt);err!=nil{t.Fatal(err)}
+	if receipt.Type!=agentNATSJobCancelReceiptType||receipt.MessageID!=message.MessageID||
+		receipt.RequestID!=message.RequestID||receipt.JobID!=message.JobID||
+		receipt.DeviceID!=message.DeviceID||receipt.ClaimID!=message.ClaimID {
+		t.Fatalf("Force cancel receipt identity mismatch: %+v",receipt)
+	}
+
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-inbox.db"),bytes.Repeat([]byte{0x5a},32))
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	key:=agentNATSJobCancelJournalPrefix+message.RequestID
+	first,err:=journal.PutJSONIfAbsent(key,message)
+	if err!=nil{t.Fatal(err)}
+	message.Reason="changed duplicate"
+	second,err:=journal.PutJSONIfAbsent(key,message)
+	if err!=nil{t.Fatal(err)}
+	if first==second{t.Fatal("Force cancel journal failed to report duplicate stable request ID")}
+	var stored agentNATSJobCancelMessage
+	found,err:=journal.GetJSON(key,&stored)
+	if err!=nil||!found{t.Fatalf("read encrypted Force cancel journal: found=%t err=%v",found,err)}
+	if stored.Reason!="Operator requested Force cancel."||stored.ClaimID!="55555555-5555-4555-8555-555555555555"{
+		t.Fatalf("duplicate Force cancel overwrote the first encrypted request: %+v",stored)
+	}
+}
+
+func TestAgentActiveJobForceCancelOnlyCancelsMatchingClaim(t *testing.T) {
+	client:=&Client{}
+	ctx,cancel:=context.WithCancel(context.Background())
+	defer cancel()
+	if err:=client.registerActiveJob("33333333-3333-4333-8333-333333333333","55555555-5555-4555-8555-555555555555",cancel);err!=nil{
+		t.Fatal(err)
+	}
+	client.cancelActiveJob("33333333-3333-4333-8333-333333333333","66666666-6666-4666-8666-666666666666")
+	select{
+	case <-ctx.Done():t.Fatal("Force cancel for another claim cancelled active execution")
+	default:
+	}
+	client.cancelActiveJob("33333333-3333-4333-8333-333333333333","55555555-5555-4555-8555-555555555555")
+	select{
+	case <-ctx.Done():
+	case <-time.After(time.Second):t.Fatal("matching Force cancel did not interrupt active job context")
+	}
+	client.unregisterActiveJob("33333333-3333-4333-8333-333333333333","55555555-5555-4555-8555-555555555555")
+}
+
+func TestAgentForceCancelBeforeStartReportsTerminalAndNotStartedOutcome(t *testing.T) {
+	const deviceID="44444444-4444-4444-8444-444444444444"
+	const jobID="33333333-3333-4333-8333-333333333333"
+	const claimID="55555555-5555-4555-8555-555555555555"
+	const requestID="22222222-2222-4222-8222-222222222222"
+	const messageID="11111111-1111-4111-8111-111111111111"
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-before-start.db"),bytes.Repeat([]byte{0x6a},32))
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	pending:=&PendingJob{ID:jobID,ClaimID:claimID,Action:"patch.install",Attempt:1,Phase:"received"}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	var order []string
+	var resultBody map[string]any
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Header.Get("Authorization")!="Bearer device-token"{http.Error(w,"unauthorized",http.StatusUnauthorized);return}
+		switch r.URL.Path{
+		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID:
+			if r.Method!=http.MethodGet{t.Errorf("claim resolution method=%s",r.Method)}
+			order=append(order,"resolve")
+			w.Header().Set("Content-Type","application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"journal_action":"force_cancel","cancel_request_id":requestID,"cancel_reason":"Operator requested Force cancel.",
+				"job_id":jobID,"device_id":deviceID,"claim_id":claimID,
+			})
+		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
+			if r.Method!=http.MethodPost{t.Errorf("result method=%s",r.Method)}
+			if err:=json.NewDecoder(r.Body).Decode(&resultBody);err!=nil{t.Errorf("decode terminal result: %v",err)}
+			order=append(order,"result")
+			w.Header().Set("Content-Type","application/json")
+			_,_=w.Write([]byte(`{"status":"recorded"}`))
+		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/cancellations/"+requestID+"/outcome":
+			var body map[string]any
+			if err:=json.NewDecoder(r.Body).Decode(&body);err!=nil{t.Errorf("decode cancel outcome: %v",err)}
+			if body["claim_id"]!=claimID||body["outcome"]!="not_started"{
+				t.Errorf("Force cancel before-start outcome body=%#v",body)
+			}
+			order=append(order,"outcome")
+			w.Header().Set("Content-Type","application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status":"recorded","outcome":"not_started"})
+		default:
+			t.Errorf("unexpected request during Force cancel before start: %s %s",r.Method,r.URL.Path)
+			http.NotFound(w,r)
+		}
+	}))
+	defer server.Close()
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:pending},
+		http:server.Client(),journal:journal,
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+	defer cancel()
+	requested,err:=client.forceCancelForClaim(ctx,pending)
+	if err!=nil||!requested{t.Fatalf("reconcile Force cancel before start: requested=%t err=%v",requested,err)}
+	if err:=client.finishForceCancelBeforeStart(ctx,pending,"Force cancel was requested before this Agent started the action.");err!=nil{
+		t.Fatalf("finish Force cancel before start: %v",err)
+	}
+	if len(order)!=3||order[0]!="resolve"||order[1]!="result"||order[2]!="outcome"{
+		t.Fatalf("Force cancel request order=%v; want [resolve result outcome]",order)
+	}
+	if resultBody["claim_id"]!=claimID||resultBody["status"]!="cancelled"{
+		t.Fatalf("Force cancel terminal job result=%#v",resultBody)
+	}
+	if client.cfg.PendingJob!=nil{t.Fatalf("pending job remains after confirmed not_started report: %+v",client.cfg.PendingJob)}
+	var leftover PendingJob
+	if found,err:=journal.GetJSON("pending_job",&leftover);err!=nil||found{
+		t.Fatalf("pending job journal not cleared after Force cancel: found=%t err=%v",found,err)
+	}
+	var cancelRecord agentNATSJobCancelMessage
+	if found,err:=journal.GetJSON(agentNATSJobCancelJournalPrefix+requestID,&cancelRecord);err!=nil||found{
+		t.Fatalf("Force cancel journal was not retired after outcome ACK: found=%t err=%v",found,err)
+	}
+}
