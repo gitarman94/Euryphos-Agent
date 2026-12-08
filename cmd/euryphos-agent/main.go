@@ -409,6 +409,9 @@ func main() {
 	}
 	c.journal = journal
 	defer c.journal.Close()
+	if err := c.journal.Delete("instruction_signing.trust"); err != nil {
+		fatal("Could not remove obsolete delivery-expiry signer trust state: " + err.Error())
+	}
 	if err := loadPendingJobFromJournal(c); err != nil {
 		fatal("Could not recover encrypted local Agent state: " + err.Error())
 	}
