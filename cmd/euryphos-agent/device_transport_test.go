@@ -5,12 +5,10 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
