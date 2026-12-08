@@ -4,6 +4,8 @@ import (
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/base64"
+	"errors"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -119,6 +121,16 @@ func TestParseInstructionExpiryRejectsAmbiguousJSON(t *testing.T) {
 	}
 }
 
-func signForAgentTest(privateKey *mldsa.PrivateKey,keyID string,manifest []byte)(DetachedSignature,error){
-	return signWithAgentPurpose(privateKey,keyID,PurposeInstruction,manifest)
+func signForAgentTest(privateKey *mldsa.PrivateKey, keyID string, manifest []byte) (DetachedSignature, error) {
+	if privateKey == nil {
+		return DetachedSignature{}, errors.New("test signing key is nil")
+	}
+	signature, err := privateKey.Sign(nil, manifest, &mldsa.Options{Context: signatureContext(keyID, PurposeInstruction)})
+	if err != nil {
+		return DetachedSignature{}, err
+	}
+	return DetachedSignature{
+		Version: SignatureVersion, Algorithm: Algorithm, KeyID: keyID,
+		Purpose: PurposeInstruction, Signature: base64.StdEncoding.EncodeToString(signature),
+	}, nil
 }
