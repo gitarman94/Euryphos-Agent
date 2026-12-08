@@ -631,6 +631,7 @@ func (r *agentNATSRuntime) run() {
 		)
 		cancel()
 		var workSubscription *nats.Subscription
+		var cancelSubscription *nats.Subscription
 		if connectErr == nil && r.client.journal != nil {
 			if !validNATSBootstrapDeviceID(r.client.cfg.DeviceID) {
 				connectErr = errors.New("Agent NATS work subscription requires a canonical device UUID")
@@ -642,15 +643,26 @@ func (r *agentNATSRuntime) run() {
 					}
 				})
 				if connectErr == nil {
+					cancelSubject := "euryphos.v1.devices." + r.client.cfg.DeviceID + ".work.cancel"
+					cancelSubscription, connectErr = connection.Subscribe(cancelSubject, func(message *nats.Msg) {
+						if err := r.client.receiveNATSJobCancel(connection, message); err != nil {
+							fmt.Fprintln(os.Stderr, "Euryphos Agent NATS Force cancel:", err)
+						}
+					})
+				}
+				if connectErr == nil {
 					connectErr = connection.FlushTimeout(2 * time.Second)
 				}
 			}
 			if connectErr != nil {
+				if cancelSubscription != nil {
+					_ = cancelSubscription.Unsubscribe()
+				}
 				if workSubscription != nil {
 					_ = workSubscription.Unsubscribe()
 				}
 				connection.Close()
-				connectErr = fmt.Errorf("activate device-scoped NATS work subscription: %w", connectErr)
+				connectErr = fmt.Errorf("activate device-scoped NATS work/cancel subscriptions: %w", connectErr)
 			}
 		}
 		if connectErr != nil {
