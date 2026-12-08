@@ -14,7 +14,7 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 - No inbound management listener; normal connectivity is outbound to the assigned NATS broker over WSS/TLS TCP 443.
 - No Agent-to-Agent access, arbitrary network relay/proxy or unrestricted remote-shell product.
 - General software installation/removal is not an Euryphos action. Installed-software inventory and OS patch management are distinct; Linux package patch scanning/install currently supports apt-get, dnf and pacman.
-- Devices are visible independently of optional groups. Groups select policy/question/action/task targets but do not grant authorization.
+- Devices are visible independently of optional groups. The Server resolves direct-device selections and optional static/dynamic group membership into an immutable per-device target snapshot for each operation. The Agent receives device-scoped work only; it does not expand group rules, and membership never grants cross-device authority.
 - macOS is deferred. Do not advertise or certify it as supported.
 
 ## Approved architecture and invariants
