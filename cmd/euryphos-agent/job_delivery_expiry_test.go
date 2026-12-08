@@ -4,6 +4,7 @@ import (
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
@@ -47,7 +48,7 @@ func TestVerifyNewDeliveryExpiryPersistsSignerKeyForPendingClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	detached, err := signForAgentTest(key, "server-key-a", manifestBytes)
+	detached, err := signInstructionExpiryForAgentTest(key, "server-key-a", manifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestVerifyNewDeliveryExpiryRejectsMissingIndependentTrustOrExpiredManifest(
 	if err != nil {
 		t.Fatal(err)
 	}
-	detached, err := signForAgentTest(key, "server-key-a", manifestBytes)
+	detached, err := signInstructionExpiryForAgentTest(key, "server-key-a", manifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestPendingAcceptedDeliveryCanBeReverifiedAfterExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	detached, err := signForAgentTest(key, "server-key-a", manifestBytes)
+	detached, err := signInstructionExpiryForAgentTest(key, "server-key-a", manifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,7 @@ func TestVerifyNewDeliveryExpiryRequiresDeviceMTLSAndRejectsWrongClaim(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	detached, err := signForAgentTest(key, "server-key-a", manifestBytes)
+	detached, err := signInstructionExpiryForAgentTest(key, "server-key-a", manifestBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,4 +252,23 @@ func TestVerifyNewDeliveryExpiryRequiresDeviceMTLSAndRejectsWrongClaim(t *testin
 		manifest.JobID, manifest.ClaimID, time.Now().UTC()); err == nil {
 		t.Fatal("accepted a tampered signature envelope")
 	}
+}
+
+func signInstructionExpiryForAgentTest(privateKey *mldsa.PrivateKey, keyID string, manifest []byte) (signing.DetachedSignature, error) {
+	if privateKey == nil {
+		return signing.DetachedSignature{}, errors.New("test signing key is nil")
+	}
+	signature, err := privateKey.Sign(nil, manifest, &mldsa.Options{
+		Context: "euryphos/v1/instruction/" + keyID,
+	})
+	if err != nil {
+		return signing.DetachedSignature{}, err
+	}
+	return signing.DetachedSignature{
+		Version: signing.SignatureVersion,
+		Algorithm: signing.Algorithm,
+		KeyID: keyID,
+		Purpose: signing.PurposeInstruction,
+		Signature: base64.StdEncoding.EncodeToString(signature),
+	}, nil
 }
