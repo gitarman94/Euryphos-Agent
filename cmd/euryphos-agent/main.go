@@ -902,14 +902,15 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	if cancelPending{cancelExecution(errAgentForceCancelRequested)}
 	stopHeartbeat := c.startJobHeartbeat(executionCtx, pending, 30*time.Second)
 	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
-	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
 	if errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested) {
 		state="cancelled"
 		failureCode="force_cancelled"
 		result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
-	} else if pending.Action == "inventory.refresh" {
+	} else {
+		_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
+		if pending.Action == "inventory.refresh" {
 		if err := c.uploadInventory(executionCtx); err != nil {
 			state = "failed"
 			failureCode = "inventory_refresh_failed"
@@ -919,8 +920,9 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 			state = "succeeded"
 			result = map[string]any{"message": "Inventory refreshed"}
 		}
-	} else {
-		state, result, failureCode = executeAction(executionCtx, pending.Action, payload)
+		} else {
+			state, result, failureCode = executeAction(executionCtx, pending.Action, payload)
+		}
 	}
 	c.clearActiveJob(pending)
 	forceCancelCause := errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested)
