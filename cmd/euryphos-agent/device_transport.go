@@ -34,6 +34,12 @@ func validateAgentMTLSURLs(serverURL, agentAPIURL string) error {
 // token. The certificate and key are re-read and revalidated at each TLS
 // handshake so replacement, expiry or local tampering fails closed.
 func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
+	return newDeviceMTLSHTTPClientWithCRL(cfg, "")
+}
+
+// newDeviceMTLSHTTPClientWithCRL retains normal TLS chain verification and
+// additionally checks the verified Server leaf against the protected CRL.
+func newDeviceMTLSHTTPClientWithCRL(cfg Config, crlPath string) (*http.Client, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errors.New("file-backed device mTLS identity is supported only on Linux")
 	}
@@ -62,6 +68,11 @@ func newDeviceMTLSHTTPClient(cfg Config) (*http.Client, error) {
 		MaxVersion:       tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs:          rootPool,
+	}
+	if crlPath != "" {
+		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			return validateEndpointDeviceServerCRLForTLS(state, crlPath, time.Now().UTC())
+		}
 	}
 	tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)

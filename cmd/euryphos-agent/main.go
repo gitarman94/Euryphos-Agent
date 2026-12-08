@@ -119,6 +119,9 @@ type Client struct {
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
+	agentCRLHTTP                *http.Client
+	serverCRLMu                 sync.Mutex
+	lastServerCRLRefresh        time.Time
 	configPath                  string
 	journal                     *agentstate.Journal
 	nextInventoryAt             time.Time
@@ -1610,10 +1613,17 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	requestClient := c.http
 	useDeviceMTLS := c.cfg.AgentAPIURL != "" && strings.HasPrefix(path, "/api/v1/devices/") && !strings.HasSuffix(path, "/identity/certificate")
 	if useDeviceMTLS {
+		if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
+			return fmt.Errorf("refresh and verify Server certificate revocation list: %w", err)
+		}
 		if c.agentHTTP == nil {
-			client, err := newDeviceMTLSHTTPClient(c.cfg)
+			crlPath, err := endpointDeviceServerCRLPath(c.configPath)
 			if err != nil {
-				return fmt.Errorf("initialize required device mTLS transport: %w", err)
+				return err
+			}
+			client, err := newDeviceMTLSHTTPClientWithCRL(c.cfg, crlPath)
+			if err != nil {
+				return fmt.Errorf("initialize required device mTLS transport with CRL enforcement: %w", err)
 			}
 			c.agentHTTP = client
 		}
