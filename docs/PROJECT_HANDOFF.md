@@ -1352,3 +1352,10 @@ Run the Agent with `--nats-auth-check` after the device UUID, protected private 
 The check opens an outbound WSS/TLS connection using only the individual device certificate (no shared bootstrap credential), publishes to that device's check-in subject, subscribes to that device's work subjects, then proves the broker rejects a publish and subscription for a different device UUID.
 
 A successful result proves the live broker auth-callout accepted the certificate and applied the expected device-scoped permissions. It does not claim JetStream delivery, normal Agent message handling, external broker reachability or fleet-scale qualification. Those remain later milestones.
+
+
+## Job and delivery-claim identity validation — 2026-12-08
+
+The current-main Agent code now validates a Server-supplied job ID as a bounded, ASCII alphanumeric/hyphen/underscore path segment and a delivery claim ID as a canonical, non-nil UUID before accepting a new job. The same validator is applied before job execution, result submission, claim reconciliation, tombstone persistence/replay and pending-job restart recovery. This protects HTTP path construction and durable claim-key bindings from path/query/fragment injection or malformed claim identities.
+
+Regression tests cover valid identifiers, path separators, percent-encoded separators, query/fragment delimiters, backslashes, overlong IDs, malformed UUIDs and nil UUIDs. This is identifier validation only; it does not change claim authority, expiry semantics, or force-cancel policy. The correction is on a fresh branch and requires full Go, Windows process-tree, platform cross-build and FOSS supply-chain CI before merge.
