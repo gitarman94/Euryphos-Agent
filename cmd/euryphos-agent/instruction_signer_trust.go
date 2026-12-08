@@ -119,7 +119,7 @@ func validateInstructionSigningTrustResponse(response instructionSigningTrustRes
 	seenFingerprints := make(map[string]string, len(response.Keys))
 	activeCount := 0
 	for index, key := range response.Keys {
-		if err := validateInstructionSignerTrustKey(key); err != nil {
+		if err := validateInstructionSigningTrustKey(key); err != nil {
 			return fmt.Errorf("trust key %d: %w", index, err)
 		}
 		if key.Status == "active" {
