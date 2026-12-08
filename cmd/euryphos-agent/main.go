@@ -545,6 +545,87 @@ func (c *Client) enroll(path string) error {
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
 	return nil
 }
+func (c *Client) reconcileForceCancelJournal(ctx context.Context) error {
+	if c==nil||c.journal==nil{return nil}
+	keys,err:=c.journal.KeysWithPrefix(agentNATSJobCancelJournalPrefix)
+	if err!=nil{return err}
+	for _,key:=range keys {
+		var message agentNATSJobCancelMessage
+		found,err:=c.journal.GetJSON(key,&message)
+		if err!=nil{return err}
+		if !found{continue}
+		if key!=agentNATSJobCancelJournalPrefix+message.RequestID||
+			message.DeviceID!=c.cfg.DeviceID||
+			!agentNATSResultUUIDPattern.MatchString(message.RequestID)||
+			!agentNATSResultUUIDPattern.MatchString(message.JobID)||
+			(message.ClaimID!=""&&!agentNATSResultUUIDPattern.MatchString(message.ClaimID)) {
+			return errors.New("encrypted Force cancel record has invalid identity binding")
+		}
+		pending:=c.cfg.PendingJob
+		if pending!=nil&&pending.ID==message.JobID&&pending.ClaimID==message.ClaimID {
+			c.jobStateMu.Lock()
+			pending.ForceCancelRequestID=message.RequestID
+			pending.ForceCancelReason=message.Reason
+			persistErr:=c.persistConfig()
+			c.jobStateMu.Unlock()
+			if persistErr!=nil{return fmt.Errorf("persist recovered Force cancel binding: %w",persistErr)}
+			switch pending.Phase {
+			case "received","starting":
+				if err:=c.finishForceCancelBeforeStart(ctx,pending,"Force cancel was recovered before the action started: "+message.Reason);err!=nil{return err}
+			case "executing":
+				// After process restart there is no safe way to prove the prior
+				// process tree has stopped. Never rerun the action or claim it was
+				// stopped; report an unknown/failed cancellation outcome.
+				pending.Status="failed"
+				pending.Error="agent_interrupted_outcome_unknown"
+				pending.Result=map[string]any{"message":"The Agent restarted while this instruction was executing. The matching process tree could not be verified or safely reattached, so Force cancel termination is unconfirmed and the action will not be repeated."}
+				pending.ForceCancelOutcome="failed"
+				pending.Phase="reporting"
+				c.jobStateMu.Lock()
+				persistErr=c.persistConfig()
+				c.jobStateMu.Unlock()
+				if persistErr!=nil{return fmt.Errorf("persist interrupted Force cancel outcome: %w",persistErr)}
+				if err:=c.reportPendingJob(ctx);err!=nil{return fmt.Errorf("report interrupted Force cancel outcome: %w",err)}
+			case "reporting":
+				// The persisted terminal result is authoritative. The reporting
+				// path records it before acknowledging the cancellation request.
+			default:
+				return fmt.Errorf("unknown pending job phase %q while reconciling Force cancel",pending.Phase)
+			}
+			continue
+		}
+
+		// A Force cancel can outlive the local job journal (for example, the
+		// Agent process was reinstalled). Ask the Server whether this exact
+		// request is still active. If so, report an unconfirmed outcome rather
+		// than silently forgetting it or claiming the process was stopped.
+		var resolution forceCancelClaimResolution
+		path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+message.JobID+"/claims/"+message.ClaimID
+		if err:=c.request(ctx,http.MethodGet,path,nil,&resolution,c.cfg.DeviceToken);err!=nil {
+			return fmt.Errorf("resolve orphaned Force cancel %s: %w",message.RequestID,err)
+		}
+		if resolution.JobID!=""&&(resolution.JobID!=message.JobID||resolution.DeviceID!=c.cfg.DeviceID||resolution.ClaimID!=message.ClaimID) {
+			return errors.New("orphaned Force cancel resolution identity mismatch")
+		}
+		if resolution.JournalAction=="force_cancel"&&resolution.CancelRequestID==message.RequestID {
+			var ack struct { Status string `json:"status"`; Outcome string `json:"outcome"` }
+			outcomePath:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+message.JobID+"/cancellations/"+message.RequestID+"/outcome"
+			body:=map[string]any{
+				"claim_id":message.ClaimID,"outcome":"failed",
+				"detail":"The Agent has no matching pending execution journal after restart; termination cannot be confirmed.",
+			}
+			if err:=c.request(ctx,http.MethodPost,outcomePath,body,&ack,c.cfg.DeviceToken);err!=nil {
+				return fmt.Errorf("report orphaned Force cancel %s: %w",message.RequestID,err)
+			}
+			if (ack.Status!="recorded"&&ack.Status!="already_recorded")||ack.Outcome!="failed" {
+				return errors.New("orphaned Force cancel acknowledgement did not confirm failed/unconfirmed outcome")
+			}
+		}
+		if err:=c.journal.Delete(key);err!=nil{return fmt.Errorf("retire reconciled orphan Force cancel %s: %w",message.RequestID,err)}
+	}
+	return nil
+}
+
 func (c *Client) cycle(ctx context.Context) error {
 	if c.cfg.AgentAPIURL != "" {
 		if runtime.GOOS != "linux" {
@@ -579,6 +660,9 @@ func (c *Client) cycle(ctx context.Context) error {
 	}
 	if err := c.reconcileCancellationTombstones(ctx); err != nil {
 		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
+	}
+	if err := c.reconcileForceCancelJournal(ctx); err != nil {
+		return fmt.Errorf("reconcile Force cancel requests before ordinary work: %w", err)
 	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
