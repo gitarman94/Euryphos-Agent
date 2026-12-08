@@ -962,3 +962,53 @@ func TestAgentForceCancelTargetsOnlyMatchingActiveClaim(t *testing.T) {
 	if context.Cause(ctx2)!=nil{t.Fatalf("unrelated active execution was cancelled: %v",context.Cause(ctx2))}
 	client.clearActiveJob(pending2)
 }
+
+
+func TestAgentForceCancelDuringStartingPhasePreventsExecutionAndReportsStopped(t *testing.T) {
+	const deviceID="55555555-5555-4555-8555-555555555555"
+	const jobID="33333333-3333-4333-8333-333333333333"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const requestID="22222222-2222-4222-8222-222222222222"
+	const messageID="11111111-1111-4111-8111-111111111111"
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-starting.db"),bytes.Repeat([]byte{0x19},32))
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	pending:=&PendingJob{ID:jobID,ClaimID:claimID,Action:"patch.install",Attempt:1,Phase:"starting"}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:messageID,RequestID:requestID,JobID:jobID,ClaimID:claimID,
+		DeviceID:deviceID,Reason:"Prevent pending instruction",RequestedAt:time.Now().UTC(),
+	}
+	if _,err:=journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID,control);err!=nil{t.Fatal(err)}
+	var jobResult agentNATSJobResultMessage
+	var cancelResult agentNATSJobForceCancelResultMessage
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Header.Get("Authorization")!="Bearer force-token"{http.Error(w,"unauthorized",http.StatusUnauthorized);return}
+		switch r.URL.Path{
+		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
+			if err:=json.NewDecoder(r.Body).Decode(&jobResult);err!=nil{http.Error(w,"invalid job result",http.StatusBadRequest);return}
+			w.Header().Set("Content-Type","application/json")
+			_,_=w.Write([]byte(\`{"status":"recorded"}\`))
+		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result":
+			if err:=json.NewDecoder(r.Body).Decode(&cancelResult);err!=nil{http.Error(w,"invalid cancel result",http.StatusBadRequest);return}
+			w.Header().Set("Content-Type","application/json")
+			_,_=w.Write([]byte(\`{"status":"completed"}\`))
+		default:http.NotFound(w,r)
+		}
+	}))
+	defer server.Close()
+	client:=&Client{cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},http:server.Client(),journal:journal}
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	if err:=client.processForceCancel(ctx,control);err!=nil{t.Fatalf("process starting-phase Force cancel: %v",err)}
+	if jobResult.Status!="cancelled"||jobResult.ClaimID!=claimID||jobResult.Error!="force_cancelled"{
+		t.Fatalf("starting-phase job outcome=%+v",jobResult)
+	}
+	if cancelResult.Outcome!="stopped"||cancelResult.MessageID!=messageID||cancelResult.RequestID!=requestID||cancelResult.ClaimID!=claimID{
+		t.Fatalf("starting-phase Force cancel outcome=%+v",cancelResult)
+	}
+	if client.cfg.PendingJob!=nil{t.Fatalf("starting-phase job journal remained after acknowledged result: %+v",client.cfg.PendingJob)}
+	var tombstone agentNATSJobForceCancelMessage
+	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID,&tombstone)
+	if err!=nil||found{t.Fatalf("starting-phase cancellation tombstone remained after outcome ACK: found=%t err=%v",found,err)}
+}
