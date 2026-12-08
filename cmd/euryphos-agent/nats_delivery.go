@@ -43,6 +43,7 @@ const (
 	agentNATSJobHeartbeatMaxBytes = 16 << 10
 	agentNATSJobHeartbeatMaxSequence = uint64(1<<63 - 1)
 	agentNATSInboxKeyPrefix = "nats_inbox:"
+	agentNATSForceCancelKeyPrefix = "force_cancel:"
 )
 
 type agentNATSWorkAvailableMessage struct {
