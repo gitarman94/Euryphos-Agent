@@ -577,6 +577,9 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.reconcileCancellationTombstones(ctx); err != nil {
 		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
 	}
+	if err := c.reconcileForceCancellations(ctx); err != nil {
+		return fmt.Errorf("reconcile Force cancel requests before ordinary work: %w", err)
+	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
 		c.lastDeviceCertificateAttempt = time.Now()
@@ -635,6 +638,125 @@ func (c *Client) cycle(ctx context.Context) error {
 			return err
 		}
 		c.scheduleNextInventory()
+	}
+	return nil
+}
+
+func (c *Client) registerActiveJob(pending *PendingJob,cancel context.CancelCauseFunc){
+	if c==nil||pending==nil{return}
+	c.activeJobMu.Lock()
+	c.activeJobID=pending.ID
+	c.activeJobClaim=pending.ClaimID
+	c.activeJobCancel=cancel
+	c.activeJobMu.Unlock()
+}
+
+func (c *Client) clearActiveJob(pending *PendingJob){
+	if c==nil||pending==nil{return}
+	c.activeJobMu.Lock()
+	if c.activeJobID==pending.ID&&c.activeJobClaim==pending.ClaimID{
+		c.activeJobID=""
+		c.activeJobClaim=""
+		c.activeJobCancel=nil
+	}
+	c.activeJobMu.Unlock()
+}
+
+func (c *Client) cancelActiveJobForControl(control agentNATSJobForceCancelMessage)bool{
+	if c==nil{return false}
+	c.activeJobMu.Lock()
+	defer c.activeJobMu.Unlock()
+	if c.activeJobCancel==nil||c.activeJobID!=control.JobID||c.activeJobClaim!=control.ClaimID{return false}
+	c.activeJobCancel(errAgentForceCancelRequested)
+	return true
+}
+
+func (c *Client) reportForceCancelOutcome(ctx context.Context,control agentNATSJobForceCancelMessage,outcome,detail string)error{
+	if c==nil||ctx==nil{return errors.New("Agent Force cancel client and context are required")}
+	result:=agentNATSJobForceCancelResultMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelResultType,
+		MessageID:control.MessageID,RequestID:control.RequestID,JobID:control.JobID,
+		ClaimID:control.ClaimID,DeviceID:c.cfg.DeviceID,Outcome:outcome,Detail:detail,ReportedAt:time.Now().UTC(),
+	}
+	if err:=validateAgentNATSJobForceCancelResult(result);err!=nil{return err}
+	var deliveryErr error
+	if c.natsRuntime!=nil&&c.natsRuntime.Ready(){
+		natsCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
+		deliveryErr=c.sendJobForceCancelResultNATS(natsCtx,result)
+		cancel()
+	}
+	if deliveryErr!=nil||c.natsRuntime==nil||!c.natsRuntime.Ready(){
+		httpCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
+		var ack struct{Status string `json:"status"`}
+		path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+control.JobID+"/force-cancel-result"
+		deliveryErr=c.request(httpCtx,"POST",path,result,&ack,c.cfg.DeviceToken)
+		cancel()
+		if deliveryErr==nil&&ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
+			deliveryErr=errors.New("HTTPS Force cancel acknowledgement has an unsupported status")
+		}
+	}
+	if deliveryErr!=nil{return fmt.Errorf("report Force cancel outcome %s: %w",control.RequestID,deliveryErr)}
+	if c.journal!=nil{
+		if err:=c.journal.Delete(agentNATSForceCancelKeyPrefix+control.RequestID);err!=nil{
+			return fmt.Errorf("retire acknowledged Force cancel tombstone: %w",err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForceCancelMessage)error{
+	if err:=validateAgentNATSJobForceCancelMessage(control);err!=nil{return err}
+	if control.DeviceID!=c.cfg.DeviceID{return errors.New("Force cancel request belongs to a different device")}
+	if c.journal==nil{return errors.New("Force cancel requires the encrypted Agent journal")}
+	if _,err:=c.journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+control.RequestID,control);err!=nil{
+		return fmt.Errorf("persist Force cancel tombstone before reconciliation: %w",err)
+	}
+	pending:=c.cfg.PendingJob
+	if pending!=nil&&pending.ID==control.JobID&&pending.ClaimID==control.ClaimID{
+		switch pending.Phase{
+		case "executing","starting":
+			if c.cancelActiveJobForControl(control){
+				return nil
+			}
+			// A process that survived an Agent restart cannot be declared stopped
+			// unless the platform process-tree recovery can positively verify it.
+			pending.Status="indeterminate"
+			pending.Error="force_cancel_process_state_unknown"
+			pending.Result=map[string]any{"message":"The Agent restarted while this action was active and could not verify that its process tree stopped."}
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist uncertain Force cancel outcome: %w",err)}
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			return c.reportForceCancelOutcome(ctx,control,"failed","The Agent restarted during execution and could not verify process-tree termination.")
+		case "received":
+			pending.Status="cancelled"
+			pending.Error="force_cancelled"
+			pending.Result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist pending instruction cancellation: %w",err)}
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			return c.reportForceCancelOutcome(ctx,control,"stopped","The instruction was still pending and was prevented from starting.")
+		case "reporting":
+			previousError:=pending.Error
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			if previousError=="force_cancelled"{return c.reportForceCancelOutcome(ctx,control,"stopped","The Agent had already confirmed termination and recorded the cancellation result.")}
+			return c.reportForceCancelOutcome(ctx,control,"already_completed","The original terminal execution result was preserved and reported before Force cancel reconciliation.")
+		default:
+			return fmt.Errorf("Force cancel encountered unsupported pending-job phase %q",pending.Phase)
+		}
+	}
+	if control.ClaimID==""{
+		return c.reportForceCancelOutcome(ctx,control,"stopped","The instruction was not locally claimed and was prevented from starting.")
+	}
+	return c.reportForceCancelOutcome(ctx,control,"already_completed","No matching local execution remains; the original claim result was already retired from the Agent journal.")
+}
+
+func (c *Client) reconcileForceCancellations(ctx context.Context)error{
+	if c==nil||ctx==nil{return errors.New("Force cancel reconciliation requires Agent and context")}
+	var queue struct{Items []agentNATSJobForceCancelMessage `json:"items"`}
+	path:="/api/v1/devices/"+c.cfg.DeviceID+"/force-cancellations"
+	if err:=c.request(ctx,"GET",path,nil,&queue,c.cfg.DeviceToken);err!=nil{return err}
+	for _,control:=range queue.Items{
+		if err:=c.processForceCancel(ctx,control);err!=nil{return fmt.Errorf("reconcile Force cancel %s: %w",control.RequestID,err)}
 	}
 	return nil
 }
