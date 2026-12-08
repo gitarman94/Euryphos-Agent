@@ -105,6 +105,10 @@ func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
 	if err != nil {
 		t.Fatal(err)
 	}
+	brokerURI, err := url.Parse("spiffe://euryphos/deployment-01/broker-01/nats")
+	if err != nil {
+		t.Fatal(err)
+	}
 	serverTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(3),
 		Subject: pkix.Name{CommonName: "agent.example.test"},
@@ -114,6 +118,7 @@ func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
 		KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		URIs: []*url.URL{brokerURI},
 		AuthorityKeyId: issuer.SubjectKeyId,
 	}
 	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, issuer, &serverKey.PublicKey, issuerKey)
@@ -145,6 +150,15 @@ func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
 		serverPair: serverPair,
 		serverLeaf: serverLeaf,
 	}
+}
+
+func (a *agentServerCRLTestAuthority) rootCertificate() *x509.Certificate {
+	block, _ := pem.Decode(a.rootPEM)
+	if block == nil {
+		return nil
+	}
+	root, _ := x509.ParseCertificate(block.Bytes)
+	return root
 }
 
 func (a *agentServerCRLTestAuthority) makeCRL(t *testing.T, number int64, revokeServer bool) []byte {
@@ -302,6 +316,50 @@ func TestAgentDeviceMTLSRefreshesAndEnforcesServerCRL(t *testing.T) {
 	updated, exists, err := inspectProtectedIdentityFile(fixture.crlPath, maxEndpointDeviceServerCRLBytes)
 	if err != nil || !exists || !bytes.Equal(updated, fixture.state.crlPEM) {
 		t.Fatalf("new signed CRL was not persisted before rejecting Server: exists=%v err=%v", exists, err)
+	}
+}
+
+func TestAgentNATSTLSRejectsCRLRevokedBroker(t *testing.T) {
+	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
+	deviceID := fixture.client.cfg.DeviceID
+	if err := fixture.client.request(context.Background(), http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/heartbeat",
+		map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken); err != nil {
+		t.Fatalf("provision current signed Server CRL: %v", err)
+	}
+	config := AgentNATSConfig{
+		URL: "wss://127.0.0.1:443",
+		ServerName: "127.0.0.1",
+		CAFile: fixture.client.cfg.ServerCAFile,
+		DeploymentID: "deployment-01",
+		BrokerIdentities: []string{"spiffe://euryphos/deployment-01/broker-01/nats"},
+		DeviceID: fixture.client.cfg.DeviceID,
+		DevicePrivateKeyFile: fixture.client.cfg.DevicePrivateKeyFile,
+		DeviceCertificateFile: fixture.client.cfg.DeviceCertificateFile,
+		CRLFile: fixture.crlPath,
+		UseDeviceCertificate: true,
+	}
+	tlsConfig, err := newAgentNATSTLSConfig(config)
+	if err != nil {
+		t.Fatalf("construct CRL-enforcing NATS TLS config: %v", err)
+	}
+	state := tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{fixture.state.authority.serverLeaf, fixture.state.authority.issuer},
+		VerifiedChains: [][]*x509.Certificate{{
+			fixture.state.authority.serverLeaf,
+			fixture.state.authority.issuer,
+			fixture.state.authority.rootCertificate(),
+		}},
+	}
+	if err := tlsConfig.VerifyConnection(state); err != nil {
+		t.Fatalf("current non-revoking CRL rejected a valid NATS broker: %v", err)
+	}
+	revoked := fixture.state.authority.makeCRL(t, 2, true)
+	if err := atomicReplaceEndpointDeviceServerCRL(fixture.crlPath, revoked); err != nil {
+		t.Fatalf("publish higher-numbered CRL revoking NATS broker: %v", err)
+	}
+	if err := tlsConfig.VerifyConnection(state); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("NATS broker TLS accepted a certificate revoked by the protected CRL: %v", err)
 	}
 }
 

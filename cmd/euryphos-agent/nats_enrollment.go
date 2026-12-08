@@ -34,7 +34,7 @@ type natsBootstrapEnrollmentResponse struct {
 // settings. They are currently provisioned through the environment for both
 // one-time enrollment and the persistent certificate-authenticated runtime;
 // they are not part of the final XML configuration contract yet.
-func agentNATSDeviceConfigFromEnvironment(cfg Config) (AgentNATSConfig, error) {
+func agentNATSDeviceConfigFromEnvironment(cfg Config, configPath string) (AgentNATSConfig, error) {
 	config, err := agentNATSBootstrapConfigFromEnvironment()
 	if err != nil {
 		return AgentNATSConfig{}, err
@@ -48,6 +48,10 @@ func agentNATSDeviceConfigFromEnvironment(cfg Config) (AgentNATSConfig, error) {
 	config.DeviceID = cfg.DeviceID
 	config.DevicePrivateKeyFile = cfg.DevicePrivateKeyFile
 	config.DeviceCertificateFile = cfg.DeviceCertificateFile
+	config.CRLFile, err = endpointDeviceServerCRLPath(configPath)
+	if err != nil {
+		return AgentNATSConfig{}, fmt.Errorf("resolve protected Server CRL path for Agent NATS: %w", err)
+	}
 	config.UseDeviceCertificate = true
 	if _, err := validateAgentNATSConfig(config); err != nil {
 		return AgentNATSConfig{}, fmt.Errorf("validate certificate-authenticated Agent NATS configuration: %w", err)

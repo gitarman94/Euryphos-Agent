@@ -338,6 +338,9 @@ func (c *Client) refreshServerCertificateRevocationList(ctx context.Context) err
 			transport.CloseIdleConnections()
 		}
 	}
+	if changed && c.natsRuntime != nil {
+		c.natsRuntime.reconnectForCRLUpdate()
+	}
 	c.lastServerCRLRefresh = now
 	return nil
 }

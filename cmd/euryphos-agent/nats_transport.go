@@ -50,6 +50,7 @@ type AgentNATSConfig struct {
 	DeviceID                string
 	DevicePrivateKeyFile    string
 	DeviceCertificateFile   string
+	CRLFile                 string
 	UseDeviceCertificate    bool
 }
 
@@ -118,6 +119,12 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 		}
 		if !validEndpointDeviceID(config.DeviceID) || config.DevicePrivateKeyFile == "" || config.DeviceCertificateFile == "" {
 			return agentBrokerSettings{}, errors.New("Agent NATS device mTLS requires a valid device ID and protected key/certificate paths")
+		}
+		if config.CRLFile == "" {
+			return agentBrokerSettings{}, errors.New("Agent NATS device mTLS requires the protected current Server CRL file")
+		}
+		if _, exists, err := inspectProtectedIdentityFile(config.CRLFile, maxEndpointDeviceServerCRLBytes); err != nil || !exists {
+			return agentBrokerSettings{}, errors.New("Agent NATS device mTLS requires an available protected Server CRL file")
 		}
 	}
 	return agentBrokerSettings{
@@ -255,10 +262,17 @@ func newAgentNATSTLSConfig(config AgentNATSConfig) (*tls.Config, error) {
 		ServerName: settings.serverName,
 		InsecureSkipVerify: false,
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyAgentBrokerCertificate(
+			now := time.Now().UTC()
+			if err := verifyAgentBrokerCertificate(
 				state.PeerCertificates, state.VerifiedChains,
-				roots, settings.identities, settings.serverName, time.Now().UTC(),
-			)
+				roots, settings.identities, settings.serverName, now,
+			); err != nil {
+				return err
+			}
+			if config.UseDeviceCertificate {
+				return validateEndpointDeviceServerCRLForTLS(state, config.CRLFile, now)
+			}
+			return nil
 		},
 	}
 	if config.UseDeviceCertificate {
@@ -562,7 +576,10 @@ func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRu
 	if !natsRuntimeConfigured() {
 		return nil, nil
 	}
-	if _, err := agentNATSDeviceConfigFromEnvironment(client.cfg); err != nil {
+	if err := client.refreshServerCertificateRevocationList(parent); err != nil {
+		return nil, fmt.Errorf("refresh signed Server CRL before starting Agent NATS: %w", err)
+	}
+	if _, err := agentNATSDeviceConfigFromEnvironment(client.cfg, client.configPath); err != nil {
 		return nil, fmt.Errorf("validate persistent Agent NATS configuration: %w", err)
 	}
 
@@ -581,7 +598,15 @@ func (r *agentNATSRuntime) run() {
 	defer close(r.done)
 	backoff := agentNATSReconnectInitialDelay
 	for r.ctx.Err() == nil {
-		config, err := agentNATSDeviceConfigFromEnvironment(r.client.cfg)
+		if err := r.client.refreshServerCertificateRevocationList(r.ctx); err != nil {
+			r.setState(false, err, nil)
+			if !waitAgentNATSBackoff(r.ctx, backoff) {
+				return
+			}
+			backoff = nextAgentNATSBackoff(backoff)
+			continue
+		}
+		config, err := agentNATSDeviceConfigFromEnvironment(r.client.cfg, r.client.configPath)
 		if err == nil {
 			var hasCertificate bool
 			_, hasCertificate, err = inspectProtectedIdentityFile(
@@ -701,6 +726,21 @@ func (r *agentNATSRuntime) run() {
 			return
 		}
 		backoff = nextAgentNATSBackoff(backoff)
+	}
+}
+
+// reconnectForCRLUpdate closes the current NATS session after a newer CRL
+// is durably installed. The runtime supervisor observes ClosedHandler and
+// reconnects using the updated CRL at the next TLS handshake.
+func (r *agentNATSRuntime) reconnectForCRLUpdate() {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	connection := r.conn
+	r.mu.RUnlock()
+	if connection != nil {
+		connection.Close()
 	}
 }
 
