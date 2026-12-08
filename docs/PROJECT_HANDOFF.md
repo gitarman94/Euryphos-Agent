@@ -33,7 +33,7 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 - Broad Windows/Linux inventory foundations and endpoint identity facts; Linux apt/dnf/pacman patch scan/install.
 - HTTPS-by-default URL handling, customer Server CA bundle validation, redirect rejection and unconditional plaintext HTTP rejection.
 - Agent-generated local key/CSR and protected certificate receipt; device-certificate-authenticated WSS session and per-device subject permissions.
-- Explicit NATS bootstrap CLI mode: `--enroll-once --nats-bootstrap`. Live actual-Agent/Server integration uses pinned NATS Server 2.15.3 and proves auth-callout and scoped reply inbox. **Standard Linux installer still defaults to transitional HTTPS enrollment**; Server issue [#53](https://github.com/gitarman94/Euryphos/issues/53) tracks wiring NATS bootstrap into the package/XML configuration and fail-closed default.
+- Explicit NATS bootstrap CLI mode: `--enroll-once --nats-bootstrap`. The Linux installer now saves broker WSS/CA/deployment/SPIFFE settings in root-only `/etc/euryphos/agent-nats.env`, loads them through systemd, and runs NATS-only one-shot enrollment. The bootstrap credential is not written to configuration, the environment file or arguments. Server issue [#53](https://github.com/gitarman94/Euryphos/issues/53) remains open for installer/package qualification and the supported Setup-provisioned broker workflow.
 - Persistent NATS runtime is opt-in/configuration-dependent. SQL/Core NATS work notifications, encrypted inbox receipts/deduplication, correlated terminal results, progress and running-lease heartbeats are implemented with retry/replay and HTTPS recovery where configured.
 - Durable claim acceptance: Agent persists exact claim payload and stable acceptance identity in encrypted SQLite before requesting Server acceptance; it starts only after a matching Server response.
 - Signed expiry: Agent verifies canonical manifest against synchronized trust before first acceptance; persists exact bytes/signer material; re-verifies accepted claims after restart. Paired expiry-boundary and pinned-NATS restart/replay qualification is complete (Server #95 closed). Server #118 passes the live Setup rotation/revocation and Agent mTLS claim-path test; Server #120 verifies stale-claim rejection after an actual Agent restart. Server #96 remains open for Debian 13 Setup qualification and the offline-trust policy decision.
@@ -43,7 +43,6 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 ## Transitional transport boundary
 
 The following still use transitional HTTPS/device-mTLS routes and are not yet migrated to NATS. These are implementation gaps, not supported alternate transports:
-- Standard installer bootstrap.
 - Claim acquisition and start acknowledgement.
 - Ordinary device-presence heartbeat.
 - Inventory synchronization.
@@ -64,7 +63,7 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 
 - [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): wait for Server [#106](https://github.com/gitarman94/Euryphos/issues/106) to use DEC-003 renewal settings. Generate a second local key/CSR, use only device mTLS, persist staged material idempotently and never replace the active identity during staging. Proof-of-possession/cutover/revocation is a separate milestone.
 - [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): verify Server accepts/audits `indeterminate`; then report uncertainty instead of confirmed failure when an interrupted action may have taken effect. Never replay unknown execution.
-- [Server #53](https://github.com/gitarman94/Euryphos/issues/53): make NATS bootstrap the supported installer default; no silent HTTPS fallback.
+- [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
 - [Server #96](https://github.com/gitarman94/Euryphos/issues/96): Debian 13 Setup qualification and owner offline-trust-age decision. Live Setup/claim-path and Agent restart tests passed in Server #118/#120. Server #95 is closed.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
 
@@ -73,7 +72,7 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 - Required target matrix: Windows 10+; Windows Server 2016+; Debian, Arch and Fedora Linux families and derivatives. Test each named OS release/architecture before claiming it supported.
 - macOS is deferred. Existing cross-builds are build checks, not proof of runtime support.
 - Linux installer/service/key permissions and actual Windows service/DPAPI lifecycle require host tests. Linux local state uses owner-only directories/files; Windows uses service-identity DPAPI.
-- Standard Linux installer still defaults to HTTPS bootstrap; the Master NATS client can still be disabled by default. Server issues #22 and #53 track required broker activation and NATS bootstrap defaults. Public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
+- The Linux installer now selects NATS bootstrap and requires explicit broker trust settings; Server #22 still tracks required broker activation. Public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
 - Current CI evidence includes Go tests/vet/builds, native Windows process-tree tests, FOSS SBOM/license/vulnerability checks and pinned-NATS integration. CI does not replace disposable Debian 13/Proxmox or real Windows qualification.
 
 ## Source map
@@ -96,7 +95,7 @@ Check file paths against current main before relying on this map.
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Correct Server staged-renewal policy (#106), then implement Agent staged renewal (#47).
 5. Implement Agent #48 after Server result-contract confirmation.
-6. Migrate normal claim/start/presence/inventory to NATS through P3.1.1e; finalize XML configuration and the no-fallback installer path (#53).
+6. Qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow (#22/#53); migrate normal claim/start/presence/inventory through P3.1.1e.
 7. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.

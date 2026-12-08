@@ -10,6 +10,7 @@ Type=simple
 User=root
 Group=root
 UMask=0077
+EnvironmentFile=/etc/euryphos/agent-nats.env
 ExecStartPre=/usr/bin/test -x /opt/euryphos-agent/current/bin/euryphos-agent
 ExecStart=/opt/euryphos-agent/current/bin/euryphos-agent -config /etc/euryphos/agent.json
 Restart=on-failure

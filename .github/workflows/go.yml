@@ -57,6 +57,15 @@ jobs:
           grep -Fq 'agent_api_url: $agent_api_url' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
+          grep -Fq -- '--enroll-once --nats-bootstrap' scripts/install.sh
+          grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
+          grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
+          grep -Fq 'EURYPHOS_AGENT_NATS_URL' scripts/install.sh
+          grep -Fq 'EURYPHOS_AGENT_NATS_CA_FILE' scripts/install.sh
+          grep -Fq 'EURYPHOS_AGENT_NATS_DEPLOYMENT_ID' scripts/install.sh
+          grep -Fq 'EURYPHOS_AGENT_NATS_BROKER_IDENTITIES' scripts/install.sh
+          ! sed -n '/^configure_nats_transport()/,/^configure_dedicated_agent_api_url()/p' scripts/install.sh | grep -Fq 'BOOTSTRAP_TOKEN'
+          ! grep -Fq -- '--bootstrap-token' scripts/install.sh
           ! grep -Eq 'EURYPHOS_ENROLLMENT_(USERNAME|PASSWORD)' scripts/install.sh cmd/euryphos-agent/main.go
           grep -Fq 'github.com/nats-io/nats.go v1.48.0' go.mod
           grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-agent/nats_transport.go

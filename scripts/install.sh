@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-INSTALLER_REVISION="2026-12-06.1"
+INSTALLER_REVISION="2026-12-08.1"
 SERVICE_NAME="euryphos-agent.service"
 CONFIG_DIR="/etc/euryphos"
 CONFIG_FILE="${CONFIG_DIR}/agent.json"
+NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"
 INSTALL_ROOT="/opt/euryphos-agent"
 VERSIONS_DIR="${INSTALL_ROOT}/versions"
 CURRENT_LINK="${INSTALL_ROOT}/current"
@@ -52,31 +53,42 @@ usage() {
 Euryphos-Agent Linux installer
 
 Usage:
-  sudo ./scripts/install.sh install --server-url https://euryphos.example.com
+  sudo ./scripts/install.sh install --server-url https://master.example.com \
+    --nats-url wss://broker.example.com:443 --nats-ca-file /etc/euryphos/broker-ca.pem \
+    --nats-deployment-id production \
+    --nats-broker-identities spiffe://euryphos/production/broker-01/nats
   sudo ./scripts/install.sh upgrade
   sudo ./scripts/install.sh repair
   sudo ./scripts/install.sh uninstall
   sudo ./scripts/install.sh uninstall --purge
 
 Actions:
-  install       Build from this checkout, configure enrollment, install and start.
+  install       Configure NATS-only enrollment, install and start the Agent.
   upgrade       Build from this checkout and replace the binary; preserve credentials.
   repair        Rebuild/reinstall and ensure the service is enabled and running.
   uninstall     Remove the service and binaries; keep the agent identity/config.
   uninstall --purge
-                Also delete /etc/euryphos/agent.json and its device credential.
+                Also delete local device identity and broker configuration.
 
 Install options:
-  --server-url URL          Server base URL (scheme, host, optional port; no path).
-  --server-ca-file PATH     Optional PEM CA bundle for a private/customer HTTPS server.
-  --agent-api-url URL       Optional dedicated HTTPS device mTLS listener (normally port 8443).
-  --non-interactive         Fail instead of prompting when required values are missing.
-  -h, --help                Show this help.
+  --server-url URL              HTTPS Server base URL for remaining device API operations.
+  --server-ca-file PATH         Optional PEM CA bundle for a private/customer HTTPS Server.
+  --agent-api-url URL            Optional dedicated device mTLS API listener.
+  --nats-url WSS_URL              Assigned broker endpoint (wss://host:port); required.
+  --nats-server-name DNS_NAME     Optional broker TLS DNS name (defaults to WSS hostname).
+  --nats-ca-file PATH             Dedicated PEM trust bundle for the NATS broker; required.
+  --nats-deployment-id ID         Approved deployment identity; required.
+  --nats-broker-identities LIST   Comma-separated broker SPIFFE URI allowlist; required.
+  --non-interactive               Fail instead of prompting when required values are missing.
+  -h, --help                      Show this help.
 
 Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
-EURYPHOS_AGENT_API_URL and EURYPHOS_AGENT_BOOTSTRAP_TOKEN in the environment.
-The dedicated API URL is persisted as non-secret configuration. The shared
-bootstrap credential is passed only to one-shot enrollment and is never written to disk.
+EURYPHOS_AGENT_API_URL, EURYPHOS_AGENT_NATS_URL,
+EURYPHOS_AGENT_NATS_SERVER_NAME, EURYPHOS_AGENT_NATS_CA_FILE,
+EURYPHOS_AGENT_NATS_DEPLOYMENT_ID and EURYPHOS_AGENT_NATS_BROKER_IDENTITIES.
+EURYPHOS_AGENT_BOOTSTRAP_TOKEN may be supplied through the environment or entered
+at the hidden prompt. It is used only for one-shot NATS enrollment, never placed
+in process arguments, the Agent configuration, the systemd environment file or logs.
 EOF
 }
 
@@ -240,6 +252,112 @@ configure_first_enrollment() {
   ok "Server configuration saved; shared bootstrap credential remains memory-only"
 }
 
+read_nats_environment_value() {
+  local key="$1"
+  [[ -r "$NATS_ENV_FILE" ]] || return 0
+  awk -v key="$key" '
+    index($0, key "=") == 1 {
+      print substr($0, length(key) + 2)
+      found = 1
+      exit
+    }
+    END { if (!found) exit 1 }
+  ' "$NATS_ENV_FILE" 2>/dev/null || true
+}
+
+configure_nats_transport() {
+  local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
+  local nats_url="${EURYPHOS_AGENT_NATS_URL:-}"
+  local nats_server_name="${EURYPHOS_AGENT_NATS_SERVER_NAME:-}"
+  local nats_ca_file="${EURYPHOS_AGENT_NATS_CA_FILE:-}"
+  local nats_deployment_id="${EURYPHOS_AGENT_NATS_DEPLOYMENT_ID:-}"
+  local nats_broker_identities="${EURYPHOS_AGENT_NATS_BROKER_IDENTITIES:-}"
+  local port value identity
+  local -a identities
+
+  [[ -n "$nats_url" ]] || nats_url="$(read_nats_environment_value EURYPHOS_AGENT_NATS_URL)"
+  [[ -n "$nats_server_name" ]] || nats_server_name="$(read_nats_environment_value EURYPHOS_AGENT_NATS_SERVER_NAME)"
+  [[ -n "$nats_ca_file" ]] || nats_ca_file="$(read_nats_environment_value EURYPHOS_AGENT_NATS_CA_FILE)"
+  [[ -n "$nats_deployment_id" ]] || nats_deployment_id="$(read_nats_environment_value EURYPHOS_AGENT_NATS_DEPLOYMENT_ID)"
+  [[ -n "$nats_broker_identities" ]] || nats_broker_identities="$(read_nats_environment_value EURYPHOS_AGENT_NATS_BROKER_IDENTITIES)"
+
+  if [[ -z "$nats_url" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--nats-url or EURYPHOS_AGENT_NATS_URL is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No terminal is available; provide the assigned NATS WSS URL."
+    read -r -p "Assigned NATS broker WSS URL (wss://broker.example.com:443): " nats_url </dev/tty
+  fi
+  if [[ -z "$nats_ca_file" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--nats-ca-file or EURYPHOS_AGENT_NATS_CA_FILE is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No terminal is available; provide the NATS broker CA bundle path."
+    read -r -p "NATS broker CA bundle path: " nats_ca_file </dev/tty
+  fi
+  if [[ -z "$nats_deployment_id" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--nats-deployment-id or EURYPHOS_AGENT_NATS_DEPLOYMENT_ID is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No terminal is available; provide the approved deployment identity."
+    read -r -p "Approved deployment identity: " nats_deployment_id </dev/tty
+  fi
+  if [[ -z "$nats_broker_identities" ]]; then
+    [[ "$non_interactive" != "1" ]] || die "--nats-broker-identities or EURYPHOS_AGENT_NATS_BROKER_IDENTITIES is required in non-interactive mode."
+    [[ -r /dev/tty ]] || die "No terminal is available; provide the broker SPIFFE URI allowlist."
+    read -r -p "Comma-separated broker SPIFFE URI allowlist: " nats_broker_identities </dev/tty
+  fi
+
+  [[ "$nats_url" =~ ^wss://[a-z0-9][a-z0-9.-]*\.[a-z0-9.-]+:[0-9]{1,5}$ ]] ||
+    die "NATS URL must be wss://broker-fqdn:port with no credentials, path, query or fragment."
+  port="$(printf '%s' "$nats_url" | sed 's/.*://')"
+  (( 10#$port >= 1 && 10#$port <= 65535 )) || die "NATS WSS port must be between 1 and 65535."
+  [[ "$nats_ca_file" =~ ^/[A-Za-z0-9._/-]+$ && -f "$nats_ca_file" && -r "$nats_ca_file" ]] ||
+    die "NATS broker CA path must be an absolute, readable PEM file without whitespace."
+  grep -q -- '-----BEGIN CERTIFICATE-----' "$nats_ca_file" ||
+    die "NATS broker CA file does not contain a PEM certificate."
+  [[ "$nats_deployment_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] ||
+    die "Deployment identity must be a canonical token of at most 64 characters."
+  [[ -n "$nats_broker_identities" && "$nats_broker_identities" != ,* &&
+     "$nats_broker_identities" != *, && "$nats_broker_identities" != *,,* ]] ||
+    die "At least one non-empty broker SPIFFE URI is required."
+  IFS=',' read -r -a identities <<< "$nats_broker_identities"
+  (( ${#identities[@]} >= 1 && ${#identities[@]} <= 4096 )) ||
+    die "Broker SPIFFE URI allowlist must contain between 1 and 4096 entries."
+  for identity in "${identities[@]}"; do
+    [[ "$identity" == spiffe://* && "$identity" != *[[:space:]]* ]] ||
+      die "Every broker identity must be a whitespace-free spiffe:// URI."
+  done
+
+  for value in "$nats_url" "$nats_server_name" "$nats_ca_file" "$nats_deployment_id" "$nats_broker_identities"; do
+    case "$value" in
+      *[[:space:]]*|*'"'*|*"'"*|*'\'*)
+        die "NATS configuration values cannot contain whitespace, quotes or backslashes."
+        ;;
+    esac
+  done
+  if [[ -n "$nats_server_name" ]]; then
+    [[ "$nats_server_name" =~ ^[a-z0-9][a-z0-9.-]*$ ]] ||
+      die "NATS TLS server name must be a lowercase DNS name."
+  fi
+
+  install -d -o root -g root -m 0700 "$CONFIG_DIR"
+  local temporary
+  temporary="$(mktemp "${CONFIG_DIR}/.agent-nats.env.XXXXXX")"
+  {
+    printf 'EURYPHOS_AGENT_NATS_URL=%s\n' "$nats_url"
+    printf 'EURYPHOS_AGENT_NATS_SERVER_NAME=%s\n' "$nats_server_name"
+    printf 'EURYPHOS_AGENT_NATS_CA_FILE=%s\n' "$nats_ca_file"
+    printf 'EURYPHOS_AGENT_NATS_DEPLOYMENT_ID=%s\n' "$nats_deployment_id"
+    printf 'EURYPHOS_AGENT_NATS_BROKER_IDENTITIES=%s\n' "$nats_broker_identities"
+  } > "$temporary"
+  chmod 0600 "$temporary"
+  chown root:root "$temporary"
+  mv -f "$temporary" "$NATS_ENV_FILE"
+
+  export EURYPHOS_AGENT_NATS_URL="$nats_url"
+  export EURYPHOS_AGENT_NATS_SERVER_NAME="$nats_server_name"
+  export EURYPHOS_AGENT_NATS_CA_FILE="$nats_ca_file"
+  export EURYPHOS_AGENT_NATS_DEPLOYMENT_ID="$nats_deployment_id"
+  export EURYPHOS_AGENT_NATS_BROKER_IDENTITIES="$nats_broker_identities"
+  ok "NATS broker trust and deployment settings saved in a root-only environment file"
+  ok "Shared bootstrap credential is not stored in the environment file"
+}
+
 configure_dedicated_agent_api_url() {
   local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
   [[ -n "$agent_api_url" ]] || return 0
@@ -344,7 +462,7 @@ uninstall_agent() {
   rm -rf "$INSTALL_ROOT"
 
   if [[ "$purge" == "1" ]]; then
-    rm -f "$CONFIG_FILE"
+    rm -f "$CONFIG_FILE" "$NATS_ENV_FILE"
     rmdir "$CONFIG_DIR" >/dev/null 2>&1 || true
     ok "Agent binary, service, and local device credentials removed"
   else
@@ -358,10 +476,12 @@ run_install_or_upgrade() {
   install_build_dependencies
   if [[ "$mode" == "install" ]]; then
     [[ ! -e "$CURRENT_LINK" ]] || die "Agent is already installed. Use 'upgrade' or 'repair'."
+    configure_nats_transport
     configure_first_enrollment
   else
     [[ -f "$CONFIG_FILE" ]] || die "No agent configuration exists. Use 'install' for first enrollment."
     [[ -e "$CURRENT_LINK" ]] || die "No installed agent binary exists. Use 'install' to create a new installation."
+    configure_nats_transport
   fi
 
   configure_dedicated_agent_api_url
@@ -385,7 +505,7 @@ run_install_or_upgrade() {
   if [[ "$mode" == "install" ]] && ! jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1; then
     ui "Authenticating restricted endpoint enrollment"
     if ! EURYPHOS_AGENT_BOOTSTRAP_TOKEN="$ENROLLMENT_BOOTSTRAP_TOKEN" \
-      "$CURRENT_LINK/bin/euryphos-agent" --config "$CONFIG_FILE" --enroll-once; then
+      "$CURRENT_LINK/bin/euryphos-agent" --config "$CONFIG_FILE" --enroll-once --nats-bootstrap; then
       ENROLLMENT_BOOTSTRAP_TOKEN=""
       restore_previous_version "$previous_target" "$was_active" "$was_enabled"
       die "Restricted endpoint enrollment failed. The shared bootstrap credential was not written to the agent configuration."
@@ -475,6 +595,31 @@ main() {
       --agent-api-url)
         [[ "$#" -ge 2 && -n "$2" ]] || die "--agent-api-url requires a value."
         export EURYPHOS_AGENT_API_URL="$2"
+        shift 2
+        ;;
+      --nats-url)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-url requires a value."
+        export EURYPHOS_AGENT_NATS_URL="$2"
+        shift 2
+        ;;
+      --nats-server-name)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-server-name requires a value."
+        export EURYPHOS_AGENT_NATS_SERVER_NAME="$2"
+        shift 2
+        ;;
+      --nats-ca-file)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-ca-file requires a value."
+        export EURYPHOS_AGENT_NATS_CA_FILE="$2"
+        shift 2
+        ;;
+      --nats-deployment-id)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-deployment-id requires a value."
+        export EURYPHOS_AGENT_NATS_DEPLOYMENT_ID="$2"
+        shift 2
+        ;;
+      --nats-broker-identities)
+        [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-broker-identities requires a value."
+        export EURYPHOS_AGENT_NATS_BROKER_IDENTITIES="$2"
         shift 2
         ;;
       --non-interactive|-y|--yes)

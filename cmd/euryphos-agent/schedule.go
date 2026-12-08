@@ -14,6 +14,15 @@ const (
 
 type scheduleRandomInt func(*big.Int) (*big.Int, error)
 
+// agentStartupDelay keeps one-shot enrollment responsive; fleet staggering
+// applies to service startup, not an administrator waiting for installation.
+func agentStartupDelay(enrollOnce bool, staggerWindow time.Duration) (time.Duration, error) {
+  if enrollOnce {
+    return 0, nil
+  }
+  return randomScheduleDelay(staggerWindow)
+}
+
 func randomScheduleDelay(max time.Duration) (time.Duration, error) {
 	return randomScheduleDelayWithSource(max, func(limit *big.Int) (*big.Int, error) {
 		return rand.Int(rand.Reader, limit)

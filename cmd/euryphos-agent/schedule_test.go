@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+func TestOneShotEnrollmentSkipsFleetStartupStagger(t *testing.T) {
+  delay, err := agentStartupDelay(true, 10*time.Minute)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if delay != 0 {
+    t.Fatalf("one-shot enrollment delay=%s, want immediate enrollment", delay)
+  }
+}
+
+func TestServiceStartupStillUsesConfiguredStaggerWindow(t *testing.T) {
+  delay, err := agentStartupDelay(false, 10*time.Minute)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if delay < 0 || delay > 10*time.Minute {
+    t.Fatalf("service startup delay=%s is outside the configured stagger window", delay)
+  }
+}
+
 func TestRandomScheduleDelayUsesInclusiveBound(t *testing.T) {
 	delay, err := randomScheduleDelayWithSource(10*time.Second, func(limit *big.Int) (*big.Int, error) {
 		if limit.Int64() != int64(10*time.Second)+1 { t.Fatalf("random limit=%s", limit) }

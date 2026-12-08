@@ -333,7 +333,7 @@ func main() {
 	}
 	cfg.JobTimeoutSeconds = normalizeJobTimeoutSeconds(cfg.JobTimeoutSeconds)
 	staggerWindow := time.Duration(cfg.RandomStaggerSeconds) * time.Second
-	initialDelay, err := randomScheduleDelay(staggerWindow)
+	initialDelay, err := agentStartupDelay(*enrollOnce, staggerWindow)
 	if err != nil {
 		fatal("Could not generate randomized Agent startup/enrollment delay: " + err.Error())
 	}
