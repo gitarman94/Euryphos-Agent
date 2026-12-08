@@ -13,7 +13,7 @@ Euryphos Agent is a separate Go service for managed Windows and Linux computers.
 - **Endpoint visibility** — broad OS-specific system, registry, kernel, hardware, network, storage, service and installed-software facts.
 
 - **Action boundary:** general application installation/removal (`software.install` / `software.uninstall`) is not a supported Agent action. Linux OS patch scanning/installation is implemented for apt-get, dnf and pacman; Windows/macOS patch executors are not yet implemented.
-- **Continuous policy enforcement** — the Agent evaluates policies targeted to its device directly or through optional groups, and works to keep the endpoint in its required state.
+- **Continuous policy enforcement** — the Server resolves direct-device selections and optional static/dynamic groups into device-scoped assignments. The Agent evaluates only work delivered to its own device; group membership never expands its authority.
 - **System-level management** — privileged background operation without interrupting the endpoint user.
 - **Protected state** — the Agent maintains an encrypted local SQLite journal for pending execution and durable Force Cancel tombstones; broader policy-state and result-retention still need to be added.
 
