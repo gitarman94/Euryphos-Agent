@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,14 +151,18 @@ func TestRefreshInstructionSigningTrustUsesMTLSAndEncryptedJournal(t *testing.T)
 	defer server.Close()
 
 	cfg.AgentAPIURL = server.URL
+	cfg.ServerCAFile = filepath.Join(baseDir, "independently-provisioned-server-ca.pem")
+	if server.TLS == nil || len(server.TLS.Certificates) == 0 || len(server.TLS.Certificates[0].Certificate) == 0 {
+		t.Fatal("test TLS server certificate is unavailable")
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]})
+	if err := os.WriteFile(cfg.ServerCAFile, caPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
 	agentHTTP, err := newDeviceMTLSHTTPClient(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverTransport := server.Client().Transport.(*http.Transport)
-	agentTransport := agentHTTP.Transport.(*http.Transport)
-	agentTransport.TLSClientConfig.RootCAs = serverTransport.TLSClientConfig.RootCAs
-	cfg.ServerCAFile = filepath.Join(baseDir, "independently-provisioned-server-ca.pem")
 
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil {
