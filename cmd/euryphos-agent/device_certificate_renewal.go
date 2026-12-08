@@ -27,28 +27,28 @@ const (
 )
 
 type endpointDeviceCertificateRenewalResponse struct {
-	Status                    string `json:status`
-	DeviceID                  string `json:device_id`
-	RotationID                string `json:rotation_id`
-	CertificateChainPEM       string `json:certificate_chain_pem`
-	FingerprintSHA256         string `json:fingerprint_sha256`
-	SerialNumber              string `json:serial_number`
-	PreviousFingerprintSHA256 string `json:previous_fingerprint_sha256`
-	IssuedAt                  string `json:issued_at`
-	ExpiresAt                 string `json:expires_at`
-	Idempotent                bool   `json:idempotent`
+	Status                    string `json:"status"`
+	DeviceID                  string `json:"device_id"`
+	RotationID                string `json:"rotation_id"`
+	CertificateChainPEM       string `json:"certificate_chain_pem"`
+	FingerprintSHA256         string `json:"fingerprint_sha256"`
+	SerialNumber              string `json:"serial_number"`
+	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
+	IssuedAt                  string `json:"issued_at"`
+	ExpiresAt                 string `json:"expires_at"`
+	Idempotent                bool   `json:"idempotent"`
 }
 
 type endpointDeviceCertificateRenewalMetadata struct {
-	Version                   int    `json:version`
-	DeviceID                  string `json:device_id`
-	RotationID                string `json:rotation_id`
-	CSRHash                   string `json:csr_sha256`
-	FingerprintSHA256         string `json:fingerprint_sha256`
-	SerialNumber              string `json:serial_number`
-	PreviousFingerprintSHA256 string `json:previous_fingerprint_sha256`
-	IssuedAt                  string `json:issued_at`
-	ExpiresAt                 string `json:expires_at`
+	Version                   int    `json:"version"`
+	DeviceID                  string `json:"device_id"`
+	RotationID                string `json:"rotation_id"`
+	CSRHash                   string `json:"csr_sha256"`
+	FingerprintSHA256         string `json:"fingerprint_sha256"`
+	SerialNumber              string `json:"serial_number"`
+	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
+	IssuedAt                  string `json:"issued_at"`
+	ExpiresAt                 string `json:"expires_at"`
 }
 
 func endpointDeviceCertificateRenewalPaths(configPath string) (keyPath, csrPath, chainPath, metadataPath string, err error) {

@@ -154,7 +154,7 @@ func (f *endpointRenewalTestFixture) serveHTTP(w http.ResponseWriter, r *http.Re
 	}
 	f.clientCertFingerprints = append(f.clientCertFingerprints, endpointCertificateFingerprint(r.TLS.PeerCertificates[0]))
 	var body struct {
-		CSRPEM string `json:csr_pem`
+		CSRPEM string `json:"csr_pem"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid renewal request", http.StatusBadRequest)
