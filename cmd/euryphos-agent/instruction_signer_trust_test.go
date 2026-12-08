@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"crypto/mldsa"
+	"crypto/tls"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,7 +150,6 @@ func TestRefreshInstructionSigningTrustUsesMTLSAndEncryptedJournal(t *testing.T)
 	defer server.Close()
 
 	cfg.AgentAPIURL = server.URL
-	cfg.ServerCAFile = filepath.Join(baseDir, "independently-provisioned-server-ca.pem")
 	agentHTTP, err := newDeviceMTLSHTTPClient(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +157,7 @@ func TestRefreshInstructionSigningTrustUsesMTLSAndEncryptedJournal(t *testing.T)
 	serverTransport := server.Client().Transport.(*http.Transport)
 	agentTransport := agentHTTP.Transport.(*http.Transport)
 	agentTransport.TLSClientConfig.RootCAs = serverTransport.TLSClientConfig.RootCAs
+	cfg.ServerCAFile = filepath.Join(baseDir, "independently-provisioned-server-ca.pem")
 
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil {
@@ -233,11 +234,15 @@ func instructionSigningTrustKeyForTest(t *testing.T, keyID, status string) instr
 }
 
 func TestInstructionSignerTrustRefreshRequiresIndependentServerCA(t *testing.T) {
-	client := &Client{cfg: Config{AgentAPIURL: "https://agent-api.example:8443", DeviceID: "device_123"}, http: http.DefaultClient}
+	journal, err := openAgentStateJournal(filepath.Join(makeSecureIdentityTestDir(t), "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	client := &Client{cfg: Config{AgentAPIURL: "https://agent-api.example:8443", DeviceID: "device_123"}, http: http.DefaultClient, journal: journal}
 	if err := client.refreshInstructionSigningTrust(context.Background()); err == nil ||
 		!strings.Contains(err.Error(), "server_ca_file is required") {
 		t.Fatalf("mTLS signer trust refresh without independent Server CA returned %v", err)
 	}
 }
 
-var _ = fmt.Sprintf
