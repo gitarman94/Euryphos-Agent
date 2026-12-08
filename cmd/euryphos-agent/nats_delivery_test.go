@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -895,4 +896,69 @@ func TestAgentForceCancelPersistsEncryptedTombstoneBeforeExecutionSignal(t *test
 	recovered=agentNATSJobForceCancelMessage{}
 	found,err=journal.GetJSON(agentNATSForceCancelKeyPrefix+control.RequestID,&recovered)
 	if err!=nil||!found||recovered.MessageID!=control.MessageID{t.Fatalf("duplicate delivery replaced or lost tombstone: found=%t value=%+v err=%v",found,recovered,err)}
+}
+
+
+func TestAgentForceCancelReconnectQueriesServerAndReportsBeforeRetiringTombstone(t *testing.T) {
+	const deviceID="55555555-5555-4555-8555-555555555555"
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		DeviceID:deviceID,Reason:"Prevent unclaimed instruction from starting",RequestedAt:time.Now().UTC(),
+	}
+	var posted agentNATSJobForceCancelResultMessage
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.Header.Get("Authorization")!="Bearer force-token"{http.Error(w,"unauthorized",http.StatusUnauthorized);return}
+		switch{
+		case r.Method==http.MethodGet&&r.URL.Path=="/api/v1/devices/"+deviceID+"/force-cancellations":
+			w.Header().Set("Content-Type","application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"items":[]agentNATSJobForceCancelMessage{control},"count":1})
+		case r.Method==http.MethodPost&&r.URL.Path=="/api/v1/devices/"+deviceID+"/jobs/"+control.JobID+"/force-cancel-result":
+			if err:=json.NewDecoder(r.Body).Decode(&posted);err!=nil{http.Error(w,"invalid result",http.StatusBadRequest);return}
+			w.Header().Set("Content-Type","application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status":"completed"})
+		default:http.NotFound(w,r)
+		}
+	}))
+	defer server.Close()
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-reconnect.db"),bytes.Repeat([]byte{0x55},32))
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token"},
+		http:server.Client(),journal:journal,
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+	defer cancel()
+	if err:=client.reconcileForceCancellations(ctx);err!=nil{t.Fatalf("reconcile offline Force cancel: %v",err)}
+	if posted.Outcome!="stopped"||posted.MessageID!=control.MessageID||posted.RequestID!=control.RequestID||
+		posted.JobID!=control.JobID||posted.ClaimID!=""||posted.DeviceID!=deviceID{
+		t.Fatalf("Force cancel result did not preserve request identity: %+v",posted)
+	}
+	var recovered agentNATSJobForceCancelMessage
+	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+control.RequestID,&recovered)
+	if err!=nil||found{t.Fatalf("acknowledged Force cancel tombstone was not retired: found=%t err=%v",found,err)}
+}
+
+func TestAgentForceCancelTargetsOnlyMatchingActiveClaim(t *testing.T) {
+	client:=&Client{}
+	pending:=&PendingJob{ID:"33333333-3333-4333-8333-333333333333",ClaimID:"44444444-4444-4444-8444-444444444444"}
+	ctx,cancel:=context.WithCancelCause(context.Background())
+	defer cancel(context.Canceled)
+	client.registerActiveJob(pending,cancel)
+	control:=agentNATSJobForceCancelMessage{
+		JobID:pending.ID,ClaimID:pending.ClaimID,
+	}
+	if !client.cancelActiveJobForControl(control){t.Fatal("matching active claim was not cancelled")}
+	if !errors.Is(context.Cause(ctx),errAgentForceCancelRequested){t.Fatalf("active execution cause=%v",context.Cause(ctx))}
+	client.clearActiveJob(pending)
+	ctx2,cancel2:=context.WithCancelCause(context.Background())
+	defer cancel2(context.Canceled)
+	pending2:=&PendingJob{ID:pending.ID,ClaimID:"55555555-5555-4555-8555-555555555555"}
+	client.registerActiveJob(pending2,cancel2)
+	if client.cancelActiveJobForControl(control){t.Fatal("stale claim cancelled a different active execution")}
+	if context.Cause(ctx2)!=nil{t.Fatalf("unrelated active execution was cancelled: %v",context.Cause(ctx2))}
+	client.clearActiveJob(pending2)
 }
