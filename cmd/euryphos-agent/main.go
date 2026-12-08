@@ -595,6 +595,13 @@ func (c *Client) cycle(ctx context.Context) error {
 		return c.resumePendingJob(ctx)
 	}
 
+	// Refresh the Agent's accepted signer set before polling for new work.
+	// The refresh is skipped for legacy bearer-only deployments; signed
+	// instructions will require the dedicated mTLS trust snapshot.
+	if err := c.refreshInstructionSigningTrust(ctx); err != nil {
+		return fmt.Errorf("refresh instruction signer trust before polling: %w", err)
+	}
+
 	inboxSnapshot, err := c.natsInboxSnapshot()
 	if err != nil {
 		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
