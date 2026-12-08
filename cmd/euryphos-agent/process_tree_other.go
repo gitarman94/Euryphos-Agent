@@ -32,6 +32,11 @@ func runManagedProcess(ctx context.Context, name string, args ...string) (string
 	case err := <-done:
 		return output.String(), false, err
 	case <-ctx.Done():
+		select {
+		case waitErr := <-done:
+			return output.String(), false, waitErr
+		default:
+		}
 		if err := cmd.Process.Kill(); err != nil {
 			return output.String(), false, fmt.Errorf("terminate managed process: %w", err)
 		}
