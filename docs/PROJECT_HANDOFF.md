@@ -1359,3 +1359,14 @@ A successful result proves the live broker auth-callout accepted the certificate
 The current-main Agent code now validates a Server-supplied job ID as a bounded, ASCII alphanumeric/hyphen/underscore path segment and a delivery claim ID as a canonical, non-nil UUID before accepting a new job. The same validator is applied before job execution, result submission, claim reconciliation, tombstone persistence/replay and pending-job restart recovery. This protects HTTP path construction and durable claim-key bindings from path/query/fragment injection or malformed claim identities.
 
 Regression tests cover valid identifiers, path separators, percent-encoded separators, query/fragment delimiters, backslashes, overlong IDs, malformed UUIDs and nil UUIDs. This is identifier validation only; it does not change claim authority, expiry semantics, or force-cancel policy. The correction is on a fresh branch and requires full Go, Windows process-tree, platform cross-build and FOSS supply-chain CI before merge.
+
+
+## 2026-12-08 — staged certificate renewal follow-up
+
+Server PR #50 has merged the authenticated staged-renewal API, which accepts a CSR from the currently authenticated approved device mTLS identity and persists a staged replacement without activation/cutover. The Agent-side companion is still **not implemented on current main**.
+
+Old Agent PR #11 contains a useful reference implementation (separate protected staged key/CSR/certificate files, mTLS-only request, rotation ID persistence, idempotent retry and active-identity preservation), but its branch is substantially stale and must not be merged. It has been closed in favor of the current-main tracking issue #47. Reimplement against the current Agent cycle/config/transport boundaries.
+
+Server policy conflict found during review: DEC-003 specifies a customer-configurable renewal window with a 90-day default, while merged Server PR #50 currently uses a fixed 30-day constant. Server issue #106 tracks reconciliation. The Agent implementation must consume the Server-configured eligibility/policy and must not introduce an independent 30-day default.
+
+Staging must remain separate from proof-of-possession activation, active key/certificate cutover and revocation. No automatic cutover is authorized by the merged server staging API.
