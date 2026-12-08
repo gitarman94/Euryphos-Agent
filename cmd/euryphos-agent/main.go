@@ -49,6 +49,13 @@ type PendingJob struct {
 	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
 }
 
+type ForceCancelTombstone struct {
+	Message agentNATSJobForceCancelMessage `json:"message"`
+	PersistedAt time.Time `json:"persisted_at"`
+}
+
+var errAgentForceCancelRequested = errors.New("Agent Force cancel requested")
+
 type ClaimTombstone struct {
 	JobID         string    `json:"job_id"`
 	ClaimID       string    `json:"claim_id"`
@@ -92,6 +99,10 @@ type PrivacyConfig struct {
 }
 type Client struct {
 	jobStateMu                  sync.Mutex
+	activeJobMu                 sync.Mutex
+	activeJobID                 string
+	activeJobClaim               string
+	activeJobCancel              context.CancelCauseFunc
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
@@ -564,6 +575,9 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.reconcileCancellationTombstones(ctx); err != nil {
 		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
 	}
+	if err := c.reconcileForceCancellations(ctx); err != nil {
+		return fmt.Errorf("reconcile Force cancel requests before ordinary work: %w", err)
+	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
 		c.lastDeviceCertificateAttempt = time.Now()
@@ -622,6 +636,148 @@ func (c *Client) cycle(ctx context.Context) error {
 			return err
 		}
 		c.scheduleNextInventory()
+	}
+	return nil
+}
+
+func (c *Client) registerActiveJob(pending *PendingJob,cancel context.CancelCauseFunc){
+	if c==nil||pending==nil{return}
+	c.activeJobMu.Lock()
+	c.activeJobID=pending.ID
+	c.activeJobClaim=pending.ClaimID
+	c.activeJobCancel=cancel
+	c.activeJobMu.Unlock()
+}
+
+func (c *Client) clearActiveJob(pending *PendingJob){
+	if c==nil||pending==nil{return}
+	c.activeJobMu.Lock()
+	if c.activeJobID==pending.ID&&c.activeJobClaim==pending.ClaimID{
+		c.activeJobID=""
+		c.activeJobClaim=""
+		c.activeJobCancel=nil
+	}
+	c.activeJobMu.Unlock()
+}
+
+func (c *Client) cancelActiveJobForControl(control agentNATSJobForceCancelMessage)bool{
+	if c==nil{return false}
+	c.activeJobMu.Lock()
+	defer c.activeJobMu.Unlock()
+	if c.activeJobCancel==nil||c.activeJobID!=control.JobID||c.activeJobClaim!=control.ClaimID{return false}
+	c.activeJobCancel(errAgentForceCancelRequested)
+	return true
+}
+
+func (c *Client) reportForceCancelOutcome(ctx context.Context,control agentNATSJobForceCancelMessage,outcome,detail string)error{
+	if c==nil||ctx==nil{return errors.New("Agent Force cancel client and context are required")}
+	result:=agentNATSJobForceCancelResultMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelResultType,
+		MessageID:control.MessageID,RequestID:control.RequestID,JobID:control.JobID,
+		ClaimID:control.ClaimID,DeviceID:c.cfg.DeviceID,Outcome:outcome,Detail:detail,ReportedAt:time.Now().UTC(),
+	}
+	if err:=validateAgentNATSJobForceCancelResult(result);err!=nil{return err}
+	var deliveryErr error
+	if c.natsRuntime!=nil&&c.natsRuntime.Ready(){
+		natsCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
+		deliveryErr=c.sendJobForceCancelResultNATS(natsCtx,result)
+		cancel()
+	}
+	if deliveryErr!=nil||c.natsRuntime==nil||!c.natsRuntime.Ready(){
+		httpCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
+		var ack struct{Status string `json:"status"`}
+		path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+control.JobID+"/force-cancel-result"
+		deliveryErr=c.request(httpCtx,"POST",path,result,&ack,c.cfg.DeviceToken)
+		cancel()
+		if deliveryErr==nil&&ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
+			deliveryErr=errors.New("HTTPS Force cancel acknowledgement has an unsupported status")
+		}
+	}
+	if deliveryErr!=nil{return fmt.Errorf("report Force cancel outcome %s: %w",control.RequestID,deliveryErr)}
+	if c.journal!=nil{
+		if err:=c.journal.Delete(agentNATSForceCancelKeyPrefix+control.RequestID);err!=nil{
+			return fmt.Errorf("retire acknowledged Force cancel tombstone: %w",err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForceCancelMessage)error{
+	if err:=validateAgentNATSJobForceCancelMessage(control);err!=nil{return err}
+	if control.DeviceID!=c.cfg.DeviceID{return errors.New("Force cancel request belongs to a different device")}
+	if c.journal==nil{return errors.New("Force cancel requires the encrypted Agent journal")}
+	if _,err:=c.journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+control.RequestID,control);err!=nil{
+		return fmt.Errorf("persist Force cancel tombstone before reconciliation: %w",err)
+	}
+	pending:=c.cfg.PendingJob
+	if pending!=nil&&pending.ID==control.JobID&&pending.ClaimID==control.ClaimID{
+		switch pending.Phase{
+		case "executing":
+			if c.cancelActiveJobForControl(control){
+				return nil
+			}
+			// If the Agent restarted during execution, it cannot prove the
+			// process tree stopped. Report an uncertain outcome, never success.
+			pending.Status="indeterminate"
+			pending.Error="force_cancel_process_state_unknown"
+			pending.Result=map[string]any{"message":"The Agent restarted while this action was active and could not verify that its process tree stopped."}
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist uncertain Force cancel outcome: %w",err)}
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			return c.reportForceCancelOutcome(ctx,control,"failed","The Agent restarted during execution and could not verify process-tree termination.")
+		case "starting","received":
+			pending.Status="cancelled"
+			pending.Error="force_cancelled"
+			pending.Result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
+			pending.Phase="reporting"
+			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist pending instruction cancellation: %w",err)}
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			return c.reportForceCancelOutcome(ctx,control,"stopped","The instruction was still pending and was prevented from starting.")
+		case "reporting":
+			previousError:=pending.Error
+			if err:=c.reportPendingJob(ctx);err!=nil{return err}
+			if previousError=="force_cancelled"{return c.reportForceCancelOutcome(ctx,control,"stopped","The Agent had already confirmed termination and recorded the cancellation result.")}
+			return c.reportForceCancelOutcome(ctx,control,"already_completed","The original terminal execution result was preserved and reported before Force cancel reconciliation.")
+		default:
+			return fmt.Errorf("Force cancel encountered unsupported pending-job phase %q",pending.Phase)
+		}
+	}
+	if control.ClaimID==""{
+		return c.reportForceCancelOutcome(ctx,control,"stopped","The instruction was not locally claimed and was prevented from starting.")
+	}
+	return c.reportForceCancelOutcome(ctx,control,"already_completed","No matching local execution remains; the original claim result was already retired from the Agent journal.")
+}
+
+func (c *Client) pendingForceCancelForJob(pending *PendingJob)(bool,error){
+	if c==nil||c.journal==nil||pending==nil{return false,nil}
+	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return false,err}
+	for _,key:=range keys{
+		var control agentNATSJobForceCancelMessage
+		found,err:=c.journal.GetJSON(key,&control);if err!=nil{return false,err};if !found{continue}
+		if control.JobID==pending.ID&&(control.ClaimID==""||control.ClaimID==pending.ClaimID){return true,nil}
+	}
+	return false,nil
+}
+
+func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *PendingJob,outcome,detail string)error{
+	if c==nil||c.journal==nil||pending==nil{return nil}
+	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return err}
+	for _,key:=range keys{
+		var tombstone agentNATSJobForceCancelMessage
+		found,err:=c.journal.GetJSON(key,&tombstone);if err!=nil{return err};if !found{continue}
+		if tombstone.JobID!=pending.ID||tombstone.ClaimID!=pending.ClaimID{continue}
+		if err:=c.reportForceCancelOutcome(ctx,tombstone,outcome,detail);err!=nil{return err}
+	}
+	return nil
+}
+
+func (c *Client) reconcileForceCancellations(ctx context.Context)error{
+	if c==nil||ctx==nil{return errors.New("Force cancel reconciliation requires Agent and context")}
+	var queue struct{Items []agentNATSJobForceCancelMessage `json:"items"`}
+	path:="/api/v1/devices/"+c.cfg.DeviceID+"/force-cancellations"
+	if err:=c.request(ctx,"GET",path,nil,&queue,c.cfg.DeviceToken);err!=nil{return err}
+	for _,control:=range queue.Items{
+		if err:=c.processForceCancel(ctx,control);err!=nil{return fmt.Errorf("reconcile Force cancel %s: %w",control.RequestID,err)}
 	}
 	return nil
 }
@@ -736,13 +892,26 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job execution phase before action: %w", err)
 	}
 
-	stopHeartbeat := c.startJobHeartbeat(ctx, pending, 30*time.Second)
+	executionCtx, cancelExecution := context.WithCancelCause(ctx)
+	c.registerActiveJob(pending,cancelExecution)
+	cancelPending,checkErr:=c.pendingForceCancelForJob(pending)
+	if checkErr!=nil{
+		c.clearActiveJob(pending);cancelExecution(context.Canceled)
+		return fmt.Errorf("check durable Force cancel before starting action: %w",checkErr)
+	}
+	if cancelPending{cancelExecution(errAgentForceCancelRequested)}
+	stopHeartbeat := c.startJobHeartbeat(executionCtx, pending, 30*time.Second)
 	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
-	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
-	if pending.Action == "inventory.refresh" {
-		if err := c.uploadInventory(ctx); err != nil {
+	if errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested) {
+		state="cancelled"
+		failureCode="force_cancelled"
+		result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
+	} else {
+		_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
+		if pending.Action == "inventory.refresh" {
+		if err := c.uploadInventory(executionCtx); err != nil {
 			state = "failed"
 			failureCode = "inventory_refresh_failed"
 			result = map[string]any{"message": err.Error()}
@@ -751,10 +920,26 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 			state = "succeeded"
 			result = map[string]any{"message": "Inventory refreshed"}
 		}
-	} else {
-		state, result, failureCode = executeAction(ctx, pending.Action, payload)
+		} else {
+			state, result, failureCode = executeAction(executionCtx, pending.Action, payload)
+		}
 	}
-	if ctx.Err() != nil {
+	c.clearActiveJob(pending)
+	forceCancelCause := errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested)
+	if forceCancelCause {
+		if resultFlag,_:=result["force_cancel_terminated"].(bool);resultFlag || pending.Action=="inventory.refresh" {
+			state="cancelled"
+			failureCode="force_cancelled"
+			result=map[string]any{"message":"The Agent confirmed the active instruction stopped after administrator Force cancel."}
+		} else if state=="succeeded" {
+			// The action completed before the cancellation took effect. Preserve
+			// the original result and report already-completed, not stopped.
+		} else {
+			failureCode="force_cancel_process_stop_failed"
+			result=map[string]any{"message":"The Agent could not confirm termination of the managed process tree after Force cancel."}
+		}
+	}
+	if ctx.Err() != nil && !forceCancelCause {
 		state = "failed"
 		failureCode = "agent_interrupted_outcome_unknown"
 		result = map[string]any{
@@ -762,6 +947,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		}
 	}
 	stopHeartbeat()
+	cancelExecution(context.Canceled)
 	pending.Status = state
 	pending.Result = result
 	pending.Error = failureCode
@@ -773,7 +959,17 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job result before reporting: %w", persistErr)
 	}
 	_ = c.reportJobProgress(ctx, pending, "reporting", "Execution returned an outcome; preparing the result report.")
-	return c.reportPendingJob(ctx)
+	if err:=c.reportPendingJob(ctx);err!=nil{return err}
+	forceOutcome:="already_completed"
+	forceDetail:="The original action completed and its terminal result was preserved."
+	if pending.Error=="force_cancelled"{
+		forceOutcome="stopped"
+		forceDetail="The Agent confirmed the managed execution was terminated after Force cancel."
+	}else if pending.Error=="force_cancel_process_stop_failed"{
+		forceOutcome="failed"
+		forceDetail="The Agent could not confirm that the managed process tree stopped."
+	}
+	return c.completeForceCancelTombstones(ctx,pending,forceOutcome,forceDetail)
 }
 
 func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, stage, message string) error {
@@ -899,6 +1095,11 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 				_ = c.request(deviceCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
 					c.heartbeatData(), nil, c.cfg.DeviceToken)
 				deviceCancel()
+				cancelPollCtx,cancelPollCancel:=context.WithTimeout(heartbeatCtx,5*time.Second)
+				if err:=c.reconcileForceCancellations(cancelPollCtx);err!=nil&&heartbeatCtx.Err()==nil{
+					fmt.Fprintln(os.Stderr,"Euryphos Agent Force cancel check:",err)
+				}
+				cancelPollCancel()
 
 				jobCtx, jobCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
 				var heartbeatErr error
@@ -1060,7 +1261,7 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if state == "failed" && failureCode != "" {
+	if (state == "failed" || state == "cancelled" || state == "indeterminate") && failureCode != "" {
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
@@ -1233,58 +1434,40 @@ func validateServiceControl(serviceName, operation string) error {
 }
 
 func controlService(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	serviceName := strings.TrimSpace(fmt.Sprint(payload["service_name"]))
-	operation := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
-	if err := validateServiceControl(serviceName, operation); err != nil {
-		return nil, err
-	}
-	commandContext, cancel := context.WithTimeout(ctx, 35*time.Second)
+	serviceName:=strings.TrimSpace(fmt.Sprint(payload["service_name"]))
+	operation:=strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
+	if err:=validateServiceControl(serviceName,operation);err!=nil{return nil,err}
+	commandContext,cancel:=context.WithTimeout(ctx,35*time.Second)
 	defer cancel()
-
-	var command *exec.Cmd
-	switch runtime.GOOS {
+	commandName:=""
+	var args []string
+	switch runtime.GOOS{
 	case "linux":
-		if _, err := exec.LookPath("systemctl"); err != nil {
-			return nil, errors.New("systemctl is unavailable on this endpoint")
-		}
-		command = exec.CommandContext(commandContext, "systemctl", operation, serviceName)
+		if _,err:=exec.LookPath("systemctl");err!=nil{return nil,errors.New("systemctl is unavailable on this endpoint")}
+		commandName="systemctl";args=[]string{operation,serviceName}
 	case "windows":
-		scriptName := strings.ReplaceAll(serviceName, "'", "''")
-		script := "$ErrorActionPreference='Stop'; $serviceName='" + scriptName + "'; " 
-		switch operation {
-		case "start":
-			script += "Start-Service -Name $serviceName -ErrorAction Stop"
-		case "stop":
-			script += "Stop-Service -Name $serviceName -ErrorAction Stop"
-		case "restart":
-			script += "Restart-Service -Name $serviceName -ErrorAction Stop"
-		case "enable":
-			script += "Set-Service -Name $serviceName -StartupType Automatic -ErrorAction Stop"
-		case "disable":
-			script += "Set-Service -Name $serviceName -StartupType Disabled -ErrorAction Stop"
+		scriptName:=strings.ReplaceAll(serviceName,"'","''")
+		script:="$ErrorActionPreference='Stop'; $serviceName='"+scriptName+"'; "
+		switch operation{
+		case "start":script+="Start-Service -Name $serviceName -ErrorAction Stop"
+		case "stop":script+="Stop-Service -Name $serviceName -ErrorAction Stop"
+		case "restart":script+="Restart-Service -Name $serviceName -ErrorAction Stop"
+		case "enable":script+="Set-Service -Name $serviceName -StartupType Automatic -ErrorAction Stop"
+		case "disable":script+="Set-Service -Name $serviceName -StartupType Disabled -ErrorAction Stop"
 		}
-		command = exec.CommandContext(commandContext, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	default:
-		return nil, errors.New("service control is unsupported on this platform")
+		commandName="powershell.exe";args=[]string{"-NoProfile","-NonInteractive","-Command",script}
+	default:return nil,errors.New("service control is unsupported on this platform")
 	}
-	output, err := command.CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(output))
-		if detail != "" && len(detail) > 512 {
-			detail = detail[:512]
-		}
-		if detail != "" {
-			return nil, fmt.Errorf("service %s %s failed: %s", serviceName, operation, detail)
-		}
-		return nil, fmt.Errorf("service %s %s failed: %w", serviceName, operation, err)
+	output,forceCancelled,err:=runManagedProcess(commandContext,commandName,args...)
+	if forceCancelled{return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"force_cancel_terminated":true,"message":"The managed process tree was terminated."},nil}
+	if err!=nil{
+		detail:=strings.TrimSpace(output);if len(detail)>512{detail=detail[:512]}
+		if detail!=""{return nil,fmt.Errorf("service %s %s failed: %s",serviceName,operation,detail)}
+		return nil,fmt.Errorf("service %s %s failed: %w",serviceName,operation,err)
 	}
-	return map[string]any{
-		"service_name": serviceName,
-		"operation": operation,
-		"platform": runtime.GOOS,
-		"status": "succeeded",
-	}, nil
+	return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"status":"succeeded"},nil
 }
+
 func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
 	requestBase := c.cfg.ServerURL
 	requestClient := c.http

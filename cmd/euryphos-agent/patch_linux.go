@@ -61,15 +61,14 @@ func patchCommand(manager, action string) (string, []string, error) {
 }
 
 func runPatchAction(ctx context.Context, manager, action string, run patchCommandRunner) (map[string]any, error) {
-	command, args, err := patchCommand(manager, action)
-	if err != nil { return nil, err }
-	output, err := run(ctx, command, args...)
-	if err != nil { return nil, err }
-	return map[string]any{
-		"action": action,
-		"package_manager": manager,
-		"output": output,
-	}, nil
+	command,args,err:=patchCommand(manager,action)
+	if err!=nil{return nil,err}
+	output,err:=run(ctx,command,args...)
+	if errors.Is(err,errManagedProcessTreeStopped){
+		return map[string]any{"action":action,"package_manager":manager,"output":output,"force_cancel_terminated":true},nil
+	}
+	if err!=nil{return nil,err}
+	return map[string]any{"action":action,"package_manager":manager,"output":output},nil
 }
 
 func patchAction(ctx context.Context, action string) (map[string]any, error) {
@@ -88,21 +87,17 @@ func patchAction(ctx context.Context, action string) (map[string]any, error) {
 }
 
 func runPatchManagerCommand(ctx context.Context, name string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, name, args...)
-	output := &cappedCommandOutput{limit: maxPatchCommandOutput}
-	command.Stdout = output
-	command.Stderr = output
-	err := command.Run()
-	if err == nil { return output.String(), nil }
-	// These package managers use non-zero exit codes to report that updates
-	// are available (dnf=100, pacman -Qu=1). They are successful scans.
-	if name == "dnf" && args[0] == "check-update" {
+	output,forceCancelled,err:=runManagedProcess(ctx,name,args...)
+	if forceCancelled{return output,errManagedProcessTreeStopped}
+	if err==nil{return output,nil}
+	// DNF and pacman use non-zero codes to report available updates.
+	if name=="dnf"&&len(args)>0&&args[0]=="check-update"{
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 100 { return output.String(), nil }
+		if errors.As(err,&exitErr)&&exitErr.ExitCode()==100{return output,nil}
 	}
-	if name == "pacman" && args[0] == "-Qu" {
+	if name=="pacman"&&len(args)>0&&args[0]=="-Qu"{
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 { return output.String(), nil }
+		if errors.As(err,&exitErr)&&exitErr.ExitCode()==1{return output,nil}
 	}
-	return output.String(), fmt.Errorf("%s %s failed: %w", name, strings.Join(args, " "), err)
+	return output,fmt.Errorf("%s %s failed: %w",name,strings.Join(args," "),err)
 }
