@@ -14,74 +14,19 @@ import (
 )
 
 func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("file-backed device mTLS identity is Linux-only")
+	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
+	deviceID := fixture.client.cfg.DeviceID
+	if err := fixture.client.request(context.Background(), http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/heartbeat",
+		map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken); err != nil {
+		t.Fatalf("device mTLS request failed: %v", err)
 	}
-	now := time.Now().UTC()
-	deviceID := "device_mtls_123"
-	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
-	cfg := Config{ServerURL: "https://legacy.euryphos.test", DeviceID: deviceID, DeviceToken: "legacy-token"}
-	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
-		t.Fatal(err)
+	if fixture.state.crlRequests != 1 || fixture.state.heartbeatRequests != 1 {
+		t.Fatalf("unexpected requests: CRL=%d heartbeat=%d",
+			fixture.state.crlRequests, fixture.state.heartbeatRequests)
 	}
-	privateKeyPEM, err := os.ReadFile(cfg.DevicePrivateKeyFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	chain := endpointCertificateTestChain(t, deviceID, privateKeyPEM, now, nil)
-	if err := writeProtectedIdentityFileExclusive(cfg.DeviceCertificateFile, chain, maxEndpointDeviceCertificateBytes); err != nil {
-		t.Fatal(err)
-	}
-
-	var requests atomic.Int32
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if r.Header.Get("Authorization") != "" {
-			t.Error("device mTLS request must not include a bearer Authorization header")
-		}
-		if got := r.Header.Get("X-Euryphos-Agent-Capabilities"); got != "signed-delivery-expiry-v1" {
-			t.Errorf("device mTLS capability header = %q, want signed-delivery-expiry-v1", got)
-		}
-		if r.TLS == nil || len(r.TLS.PeerCertificates) < 1 {
-			t.Error("dedicated Agent API request did not present a leaf client certificate")
-		} else {
-			if r.TLS.Version != tls.VersionTLS13 {
-				t.Errorf("dedicated Agent API negotiated TLS version 0x%04x, want TLS 1.3", r.TLS.Version)
-			}
-			if r.TLS.CurveID != tls.SecP384r1MLKEM1024 {
-				t.Errorf("dedicated Agent API negotiated hybrid group %v, want P-384 + ML-KEM-1024", r.TLS.CurveID)
-			}
-		}
-		if r.URL.Path != "/api/v1/devices/"+deviceID+"/heartbeat" {
-			t.Errorf("unexpected request path %q", r.URL.Path)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	server.TLS = &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		MaxVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
-		ClientAuth:       tls.RequireAnyClientCert,
-	}
-	server.StartTLS()
-	defer server.Close()
-
-	cfg.AgentAPIURL = server.URL
-	agentHTTP, err := newDeviceMTLSHTTPClient(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverTransport := server.Client().Transport.(*http.Transport)
-	agentTransport := agentHTTP.Transport.(*http.Transport)
-	agentTransport.TLSClientConfig.RootCAs = serverTransport.TLSClientConfig.RootCAs
-
-	client := &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, configPath: configPath}
-	if err := client.request(context.Background(), http.MethodPost,
-		"/api/v1/devices/"+deviceID+"/heartbeat", map[string]any{"hostname": "test"}, nil, cfg.DeviceToken); err != nil {
-		t.Fatalf("mTLS request failed: %v", err)
-	}
-	if got := requests.Load(); got != 1 {
-		t.Fatalf("dedicated Agent API received %d requests, want 1", got)
+	if fixture.state.bearerRequests != 0 {
+		t.Fatalf("device mTLS request sent %d bearer tokens", fixture.state.bearerRequests)
 	}
 }
 
