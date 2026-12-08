@@ -712,12 +712,12 @@ func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForc
 	pending:=c.cfg.PendingJob
 	if pending!=nil&&pending.ID==control.JobID&&pending.ClaimID==control.ClaimID{
 		switch pending.Phase{
-		case "executing","starting":
+		case "executing":
 			if c.cancelActiveJobForControl(control){
 				return nil
 			}
-			// A process that survived an Agent restart cannot be declared stopped
-			// unless the platform process-tree recovery can positively verify it.
+			// If the Agent restarted during execution, it cannot prove the
+			// process tree stopped. Report an uncertain outcome, never success.
 			pending.Status="indeterminate"
 			pending.Error="force_cancel_process_state_unknown"
 			pending.Result=map[string]any{"message":"The Agent restarted while this action was active and could not verify that its process tree stopped."}
@@ -725,7 +725,7 @@ func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForc
 			if err:=c.persistConfig();err!=nil{return fmt.Errorf("persist uncertain Force cancel outcome: %w",err)}
 			if err:=c.reportPendingJob(ctx);err!=nil{return err}
 			return c.reportForceCancelOutcome(ctx,control,"failed","The Agent restarted during execution and could not verify process-tree termination.")
-		case "received":
+		case "starting","received":
 			pending.Status="cancelled"
 			pending.Error="force_cancelled"
 			pending.Result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
