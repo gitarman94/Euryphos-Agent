@@ -19,7 +19,7 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 
 ## Approved architecture and invariants
 
-- NATS is the persistent messaging switch. Agent does not poll the Master API as the final design and does not accept inbound Server connections. Private Server-to-broker connections use native NATS/TLS.
+- NATS is a required broker in every supported deployment profile. The all-in-one profile runs NATS on the same host as Master and SQLite; larger deployments may separate/scale the broker tier. Agent does not poll or use the Master HTTPS API for normal management traffic in the target design and does not accept inbound Server connections. Private Server-to-broker connections use native NATS/TLS.
 - Agent-facing transport: NATS over WSS/TLS on TCP 443; TLS 1.3 with P-384 + ML-KEM-1024 on qualified paths; standard PKIX chain/validity/purpose and DNS SAN verification plus exact provisioned SPIFFE URI verification; `InsecureSkipVerify=false`.
 - Enrollment: a reusable shared bootstrap credential is extractable and bootstrap-only. Server allocates a new permanent UUID; Agent creates its private key locally and submits a UUID-bound CSR; Server issues a unique device certificate. No second admin approval follows valid bootstrap.
 - Certificate trust and Agent identity are separate from Server/browser identities. The Agent authenticates with its own device certificate and is authorized only for its own NATS subjects.
@@ -42,13 +42,13 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 
 ## Transitional transport boundary
 
-The following still use the current HTTPS API and are not yet migrated to NATS:
+The following still use transitional HTTPS/device-mTLS routes and are not yet migrated to NATS. These are implementation gaps, not supported alternate transports:
 - Standard installer bootstrap.
 - Claim acquisition and start acknowledgement.
 - Ordinary device-presence heartbeat.
 - Inventory synchronization.
 
-Keep the HTTPS compatibility path until each NATS replacement has versioned message contracts, durable local state, acknowledgements, replay/recovery and integration coverage. P3.1.1e in the Server backlog owns logical check-in/policy/event synchronization and final XML Agent configuration.
+Complete each migration with versioned NATS contracts, durable local state, acknowledgements, replay/recovery and integration coverage, then retire the Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns logical check-in/policy/event synchronization, claim/start/presence/inventory migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
 
 ## P0.3 implementation status
 
@@ -73,7 +73,7 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 - Required target matrix: Windows 10+; Windows Server 2016+; Debian, Arch and Fedora Linux families and derivatives. Test each named OS release/architecture before claiming it supported.
 - macOS is deferred. Existing cross-builds are build checks, not proof of runtime support.
 - Linux installer/service/key permissions and actual Windows service/DPAPI lifecycle require host tests. Linux local state uses owner-only directories/files; Windows uses service-identity DPAPI.
-- Standard Linux installer still defaults to HTTPS bootstrap; public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
+- Standard Linux installer still defaults to HTTPS bootstrap; the Master NATS client can still be disabled by default. Server issues #22 and #53 track required broker activation and NATS bootstrap defaults. Public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
 - Current CI evidence includes Go tests/vet/builds, native Windows process-tree tests, FOSS SBOM/license/vulnerability checks and pinned-NATS integration. CI does not replace disposable Debian 13/Proxmox or real Windows qualification.
 
 ## Source map
