@@ -192,3 +192,63 @@ func fingerprintMLDSAPublicKey(publicKey []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
+func TestVerifyNewDeliveryExpiryRequiresDeviceMTLSAndRejectsWrongClaim(t *testing.T) {
+	dir := makeSecureIdentityTestDir(t)
+	journal, err := openAgentStateJournal(filepath.Join(dir, "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trustedKey := instructionSigningTrustKeyForTest(t, "server-key-a", "active")
+	trustedKey.PublicKeyBase64 = encodeMLDSAPublicKey(t, key.PublicKey().Bytes())
+	trustedKey.FingerprintSHA256 = fingerprintMLDSAPublicKey(key.PublicKey().Bytes())
+	deviceID := "device_expiry_123"
+	if err := journal.PutJSON(instructionSignerTrustJournalKey, instructionSigningTrustSnapshot{
+		ProtocolVersion: 1, DeviceID: deviceID,
+		RetrievedAt: time.Now().UTC().Format(time.RFC3339Nano), Keys: []instructionSigningTrustKey{trustedKey},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := signing.InstructionExpiryManifest{
+		Version: 1, DeviceID: deviceID, JobID: "job-expiry-4", ClaimID: "claim-expiry-4",
+		ExpiresAt: time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano),
+	}
+	manifestBytes, err := signing.CanonicalInstructionExpiry(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached, err := signForAgentTest(key, "server-key-a", manifestBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signatureBytes, err := json.Marshal(detached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutMTLS := &Client{cfg: Config{DeviceID: deviceID}, journal: journal}
+	if _, err := withoutMTLS.verifyNewDeliveryExpiry(manifestBytes, signatureBytes,
+		manifest.JobID, manifest.ClaimID, time.Now().UTC()); err == nil {
+		t.Fatal("accepted signed delivery without the dedicated mTLS transport and Server CA")
+	}
+
+	client := &Client{cfg: Config{
+		DeviceID: deviceID, AgentAPIURL: "https://agent-api.example:8443",
+		ServerCAFile: filepath.Join(dir, "server-ca.pem"),
+	}, journal: journal}
+	if _, err := client.verifyNewDeliveryExpiry(manifestBytes, signatureBytes,
+		manifest.JobID, "different-claim", time.Now().UTC()); err == nil {
+		t.Fatal("accepted signed manifest with a claim ID different from the actual claim")
+	}
+
+	tamperedSignature := append([]byte(nil), signatureBytes...)
+	tamperedSignature[len(tamperedSignature)-4] ^= 1
+	if _, err := client.verifyNewDeliveryExpiry(manifestBytes, tamperedSignature,
+		manifest.JobID, manifest.ClaimID, time.Now().UTC()); err == nil {
+		t.Fatal("accepted a tampered signature envelope")
+	}
+}
