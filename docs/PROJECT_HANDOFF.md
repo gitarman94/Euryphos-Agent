@@ -5,7 +5,7 @@
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
 
-This file is the compact Agent engineering handoff. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository active task list; the Server [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md) is the canonical owner decision register. Do not duplicate that decision table or full PR history here.
+This file is the compact Agent engineering handoff. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository active task list; the Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is authoritative for owner-approved requirements and unresolved decisions. Do not duplicate that decision table or full PR history here.
 
 ## Product intent and boundaries
 
@@ -50,27 +50,14 @@ The following still use the current HTTPS API and are not yet migrated to NATS:
 
 Keep the HTTPS compatibility path until each NATS replacement has versioned message contracts, durable local state, acknowledgements, replay/recovery and integration coverage. P3.1.1e in the Server backlog owns logical check-in/policy/event synchronization and final XML Agent configuration.
 
-## P0.3 implementation details
+## P0.3 implementation status
 
-**Merged implementation**
-- Agent PR #40: encrypted durable claim acceptance.
-- Agent PR #41: signer trust synchronization from device mTLS, strict response validation, encrypted SQLite storage and tombstones for removed signer IDs/fingerprints.
-- Agent PR #42: strict canonical ML-DSA-87 instruction-expiry verifier.
-- Agent PR #43: verifies the claim manifest, persists signed bytes and pinned signer details, refreshes trust before retrying an unaccepted claim after restart, and re-verifies accepted claims without incorrectly applying the original deadline.
-- Agent PR #44: advertises signed-expiry support only over dedicated device mTLS.
-- Matching Server PRs #97–#104 implement durable acceptance, protected signer custody/registry, canonical manifest signing and late-acceptance/signer-status enforcement.
+- **Implemented:** claim-bound signed expiry, protected ML-DSA-87 signer storage/registry, Server enforcement, Agent trust synchronization and encrypted persistence, and idempotent durable acceptance (Server #97–#104; Agent #40–#44).
+- **Boundary tests complete:** Server #109 and Agent #49 cover immediately before, exactly at and after expiry using deterministic clocks; already accepted work remains valid after the deadline. Required Server Go, Server pinned-NATS and Agent Go workflows passed.
+- **Still open:** paired actual Agent + Server + pinned-NATS lost-ACK/restart/replay/stale-notification/signer-revocation qualification [Server #95], Setup signer initialization/registration/activation/rotation/revocation and the owner decision on maximum offline trust age [Server #96].
+- Delivery TTL remains disabled unless explicitly configured. An Agent timestamp does not override the Server's durable-acceptance clock.
 
-**Agent deterministic expiry boundary tests — completed:** Agent #49 adds `verifyPendingDeliveryExpiryAt(..., now)` while retaining the production clock wrapper, and verifies just-before, exact-at and just-after boundaries plus post-expiry re-verification of an already accepted claim. Server #109 provides matching Server-clock acceptance tests. Required Agent and Server CI passed. Remaining P0.3 work is the actual paired Agent+Server+NATS restart/replay/revocation scenario and Setup signer lifecycle.
-
-**Paired acceptance matrix still required under Server #95/#96**
-- Unaccepted claim just before deadline is accepted; at/after deadline is rejected.
-- Wake-up/receipt without durable acceptance does not bypass expiry.
-- Acceptance committed before expiry remains accepted after deadline, lost acknowledgement and Agent/Server restart.
-- Acceptance arriving late is rejected/audited even when the Agent supplied an earlier local timestamp.
-- Duplicate/stale broker notifications do not produce duplicate execution.
-- Signer revoked before first acceptance fails closed after trust refresh; retiring signer overlap behaves according to trusted status.
-- Exact same acceptance ID retries idempotently; changed ID/claim conflicts; no replay of uncertain execution.
-- Setup signer initialization/registration/activation/rotation/revocation and owner decision for maximum offline trust age remain required.
+See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md#p03--correct-instruction-lifecycle-before-expanding-execution) for the acceptance criteria and current issue state.
 
 ## Current Agent issues
 
@@ -103,13 +90,12 @@ Check file paths against current main before relying on this map.
 
 ## Work order
 
-1. Add deterministic Agent expiry boundary helper/tests; add matching Server clock seam/tests.
-2. Add/finish actual Agent + Server + pinned-NATS P0.3 acceptance/restart/replay/revocation scenario and close #95/#96 only when evidence passes.
-3. Integrate Setup signer initialization/registry activation/revocation on the Server using the existing verified-SSH Maintenance handoff; no new broad credential.
-4. Resolve maximum offline trust age with owner before enforcing one.
-5. Reimplement staged Agent renewal after Server #106.
-6. Implement Agent #48 after Server result-contract confirmation.
-7. Migrate normal claim/start/presence/inventory to NATS through P3.1.1e; final XML config and no-fallback installer path.
-8. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
+1. Complete paired Agent + Server + pinned-NATS P0.3 acceptance/restart/replay/revocation qualification (#95).
+2. Integrate Setup signer initialization/registration/activation/rotation/revocation through the existing verified-SSH Maintenance handoff; no new broad credential (#96).
+3. Resolve maximum offline trust age with the owner before enforcing one.
+4. Correct Server staged-renewal policy (#106), then implement Agent staged renewal (#47).
+5. Implement Agent #48 after Server result-contract confirmation.
+6. Migrate normal claim/start/presence/inventory to NATS through P3.1.1e; finalize XML configuration and the no-fallback installer path (#53).
+7. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
