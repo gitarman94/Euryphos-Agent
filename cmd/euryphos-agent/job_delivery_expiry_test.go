@@ -1,8 +1,10 @@
 package main
 
 import (
-	"context"
 	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -190,4 +192,3 @@ func fingerprintMLDSAPublicKey(publicKey []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-var _ = context.Background
