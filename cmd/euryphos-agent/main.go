@@ -1413,58 +1413,40 @@ func validateServiceControl(serviceName, operation string) error {
 }
 
 func controlService(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	serviceName := strings.TrimSpace(fmt.Sprint(payload["service_name"]))
-	operation := strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
-	if err := validateServiceControl(serviceName, operation); err != nil {
-		return nil, err
-	}
-	commandContext, cancel := context.WithTimeout(ctx, 35*time.Second)
+	serviceName:=strings.TrimSpace(fmt.Sprint(payload["service_name"]))
+	operation:=strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
+	if err:=validateServiceControl(serviceName,operation);err!=nil{return nil,err}
+	commandContext,cancel:=context.WithTimeout(ctx,35*time.Second)
 	defer cancel()
-
-	var command *exec.Cmd
-	switch runtime.GOOS {
+	commandName:=""
+	var args []string
+	switch runtime.GOOS{
 	case "linux":
-		if _, err := exec.LookPath("systemctl"); err != nil {
-			return nil, errors.New("systemctl is unavailable on this endpoint")
-		}
-		command = exec.CommandContext(commandContext, "systemctl", operation, serviceName)
+		if _,err:=exec.LookPath("systemctl");err!=nil{return nil,errors.New("systemctl is unavailable on this endpoint")}
+		commandName="systemctl";args=[]string{operation,serviceName}
 	case "windows":
-		scriptName := strings.ReplaceAll(serviceName, "'", "''")
-		script := "$ErrorActionPreference='Stop'; $serviceName='" + scriptName + "'; " 
-		switch operation {
-		case "start":
-			script += "Start-Service -Name $serviceName -ErrorAction Stop"
-		case "stop":
-			script += "Stop-Service -Name $serviceName -ErrorAction Stop"
-		case "restart":
-			script += "Restart-Service -Name $serviceName -ErrorAction Stop"
-		case "enable":
-			script += "Set-Service -Name $serviceName -StartupType Automatic -ErrorAction Stop"
-		case "disable":
-			script += "Set-Service -Name $serviceName -StartupType Disabled -ErrorAction Stop"
+		scriptName:=strings.ReplaceAll(serviceName,"'","''")
+		script:="$ErrorActionPreference='Stop'; $serviceName='"+scriptName+"'; "
+		switch operation{
+		case "start":script+="Start-Service -Name $serviceName -ErrorAction Stop"
+		case "stop":script+="Stop-Service -Name $serviceName -ErrorAction Stop"
+		case "restart":script+="Restart-Service -Name $serviceName -ErrorAction Stop"
+		case "enable":script+="Set-Service -Name $serviceName -StartupType Automatic -ErrorAction Stop"
+		case "disable":script+="Set-Service -Name $serviceName -StartupType Disabled -ErrorAction Stop"
 		}
-		command = exec.CommandContext(commandContext, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-	default:
-		return nil, errors.New("service control is unsupported on this platform")
+		commandName="powershell.exe";args=[]string{"-NoProfile","-NonInteractive","-Command",script}
+	default:return nil,errors.New("service control is unsupported on this platform")
 	}
-	output, err := command.CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(output))
-		if detail != "" && len(detail) > 512 {
-			detail = detail[:512]
-		}
-		if detail != "" {
-			return nil, fmt.Errorf("service %s %s failed: %s", serviceName, operation, detail)
-		}
-		return nil, fmt.Errorf("service %s %s failed: %w", serviceName, operation, err)
+	output,forceCancelled,err:=runManagedProcess(commandContext,commandName,args...)
+	if forceCancelled{return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"force_cancel_terminated":true,"message":"The managed process tree was terminated."},nil}
+	if err!=nil{
+		detail:=strings.TrimSpace(output);if len(detail)>512{detail=detail[:512]}
+		if detail!=""{return nil,fmt.Errorf("service %s %s failed: %s",serviceName,operation,detail)}
+		return nil,fmt.Errorf("service %s %s failed: %w",serviceName,operation,err)
 	}
-	return map[string]any{
-		"service_name": serviceName,
-		"operation": operation,
-		"platform": runtime.GOOS,
-		"status": "succeeded",
-	}, nil
+	return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"status":"succeeded"},nil
 }
+
 func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
 	requestBase := c.cfg.ServerURL
 	requestClient := c.http
