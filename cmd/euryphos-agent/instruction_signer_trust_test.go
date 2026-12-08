@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"crypto/mldsa"
-	"crypto/tls"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
