@@ -49,6 +49,15 @@ type PendingJob struct {
 	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
 }
 
+type ForceCancelTombstone struct {
+	Message agentNATSJobForceCancelMessage `json:"message"`
+	PersistedAt time.Time `json:"persisted_at"`
+}
+
+const agentNATSForceCancelKeyPrefix = "force_cancel:"
+
+var errAgentForceCancelRequested = errors.New("Agent Force cancel requested")
+
 type ClaimTombstone struct {
 	JobID         string    `json:"job_id"`
 	ClaimID       string    `json:"claim_id"`
@@ -92,6 +101,10 @@ type PrivacyConfig struct {
 }
 type Client struct {
 	jobStateMu                  sync.Mutex
+	activeJobMu                 sync.Mutex
+	activeJobID                 string
+	activeJobClaim               string
+	activeJobCancel              context.CancelCauseFunc
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
