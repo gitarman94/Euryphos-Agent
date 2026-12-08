@@ -15,7 +15,7 @@ Euryphos Agent is a separate Go service for managed Windows and Linux computers.
 - **Action boundary:** general application installation/removal (`software.install` / `software.uninstall`) is not a supported Agent action. Linux OS patch scanning/installation is implemented for apt-get, dnf and pacman; Windows/macOS patch executors are not yet implemented.
 - **Continuous policy enforcement** — the Agent evaluates policies targeted to its device directly or through optional groups, and works to keep the endpoint in its required state.
 - **System-level management** — privileged background operation without interrupting the endpoint user.
-- **Protected state** — the Agent has an encrypted local SQLite journal for pending job execution state; broader policy, result-retention and cancellation state still need to be added.
+- **Protected state** — the Agent maintains an encrypted local SQLite journal for pending execution and durable Force Cancel tombstones; broader policy-state and result-retention still need to be added.
 
 ## How it connects
 
@@ -46,7 +46,7 @@ Newly assigned policies and Server requests are pushed immediately; logical chec
 - Heartbeat, periodic inventory, job polling and result reporting (legacy HTTP path; transitional, not the approved target).
 - Initial typed service-control actions.
 - Linux patch scanning and installation through native apt-get, dnf and pacman package managers; patch installation requires the Agent to run as root. Windows/macOS patch execution is not yet implemented.
-- Protected local configuration, an encrypted SQLite pending-job journal with AES-GCM, and a client-side GPS collection setting.
+- Protected local configuration, an encrypted SQLite pending-job journal with AES-GCM, durable Force Cancel tombstones and outcome reporting, and a client-side GPS collection setting.
 
 ## Agent operating model
 
