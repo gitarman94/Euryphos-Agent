@@ -19,9 +19,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
-	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
@@ -39,9 +39,15 @@ type PendingJob struct {
 	ClaimID             string              `json:"claim_id"`
 	Action              string              `json:"action"`
 	Attempt             int                 `json:"attempt"`
-	Payload             map[string]any      `json:"payload,omitempty"`
-	AcceptanceID        string              `json:"acceptance_id,omitempty"`
-	AcceptedAt          string              `json:"accepted_at,omitempty"`
+	Payload                   map[string]any       `json:"payload,omitempty"`
+	DeliveryExpiryManifest    []byte               `json:"delivery_expiry_manifest,omitempty"`
+	DeliveryExpirySignature   []byte               `json:"delivery_expiry_signature,omitempty"`
+	DeliverySignerKeyID       string               `json:"delivery_signer_key_id,omitempty"`
+	DeliverySignerPublicKey   []byte               `json:"delivery_signer_public_key,omitempty"`
+	DeliverySignerFingerprint string               `json:"delivery_signer_fingerprint,omitempty"`
+	DeliverySignerStatus      string               `json:"delivery_signer_status,omitempty"`
+	AcceptanceID              string               `json:"acceptance_id,omitempty"`
+	AcceptedAt                string               `json:"accepted_at,omitempty"`
 	Phase               string              `json:"phase"`
 	Status              string              `json:"status,omitempty"`
 	Result              map[string]any      `json:"result,omitempty"`
@@ -592,6 +598,15 @@ func (c *Client) cycle(ctx context.Context) error {
 	// a job interrupted during execution is reported as uncertain rather than
 	// silently executed again after an agent restart.
 	if c.cfg.PendingJob != nil {
+		// A received signed claim without a persisted acceptance ID has not
+		// crossed the durable acceptance boundary. Refresh trust before retrying
+		// acceptance after restart so a just-revoked key cannot be newly accepted.
+		if c.cfg.PendingJob.Phase == "received" && c.cfg.PendingJob.AcceptanceID == "" &&
+			len(c.cfg.PendingJob.DeliveryExpiryManifest) > 0 {
+			if err := c.refreshInstructionSigningTrust(ctx); err != nil {
+				return fmt.Errorf("refresh instruction signer trust before resuming an unaccepted claim: %w", err)
+			}
+		}
 		return c.resumePendingJob(ctx)
 	}
 
@@ -609,11 +624,14 @@ func (c *Client) cycle(ctx context.Context) error {
 
 	var next struct {
 		Job *struct {
-			ID      string         `json:"id"`
-			Action  string         `json:"action"`
-			ClaimID string         `json:"claim_id"`
-			Attempt int            `json:"attempt"`
-			Payload map[string]any `json:"payload"`
+			ID                       string          `json:"id"`
+			Action                   string          `json:"action"`
+			ClaimID                  string          `json:"claim_id"`
+			Attempt                  int             `json:"attempt"`
+			Payload                  map[string]any  `json:"payload"`
+			DeliveryExpiryRequired   bool            `json:"delivery_expiry_required"`
+			DeliveryExpiryManifest  json.RawMessage `json:"delivery_expiry_manifest"`
+			DeliveryExpirySignature json.RawMessage `json:"delivery_expiry_signature"`
 		} `json:"job"`
 	}
 	if err := c.request(ctx, "GET", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/next", nil, &next, c.cfg.DeviceToken); err != nil {
@@ -626,6 +644,25 @@ func (c *Client) cycle(ctx context.Context) error {
 		pending := &PendingJob{
 			ID: next.Job.ID, ClaimID: next.Job.ClaimID, Action: next.Job.Action,
 			Attempt: next.Job.Attempt, Payload: next.Job.Payload, Phase: "received",
+		}
+		hasManifest := len(next.Job.DeliveryExpiryManifest) > 0
+		hasSignature := len(next.Job.DeliveryExpirySignature) > 0
+		if next.Job.DeliveryExpiryRequired || hasManifest || hasSignature {
+			if !hasManifest || !hasSignature {
+				return errors.New("Server marked delivery expiry as required but omitted its signed manifest or signature")
+			}
+			trustedKey, err := c.verifyNewDeliveryExpiry(
+				next.Job.DeliveryExpiryManifest, next.Job.DeliveryExpirySignature,
+				next.Job.ID, next.Job.ClaimID, time.Now().UTC())
+			if err != nil {
+				return fmt.Errorf("reject job claim with invalid signed delivery expiry: %w", err)
+			}
+			pending.DeliveryExpiryManifest = append([]byte(nil), next.Job.DeliveryExpiryManifest...)
+			pending.DeliveryExpirySignature = append([]byte(nil), next.Job.DeliveryExpirySignature...)
+			pending.DeliverySignerKeyID = trustedKey.KeyID
+			pending.DeliverySignerPublicKey = append([]byte(nil), trustedKey.PublicKey...)
+			pending.DeliverySignerFingerprint = trustedKey.FingerprintSHA256
+			pending.DeliverySignerStatus = trustedKey.Status
 		}
 		c.cfg.PendingJob = pending
 		if err := c.persistConfig(); err != nil {
@@ -882,6 +919,29 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	}
 	if pending.Payload == nil {
 		pending.Payload = map[string]any{}
+	}
+	if len(pending.DeliveryExpiryManifest) > 0 || len(pending.DeliveryExpirySignature) > 0 {
+		if pending.AcceptanceID == "" && pending.Phase == "received" {
+			trustedKey, err := c.verifyNewDeliveryExpiry(
+				pending.DeliveryExpiryManifest, pending.DeliveryExpirySignature,
+				pending.ID, pending.ClaimID, time.Now().UTC())
+			if err != nil {
+				return fmt.Errorf("signed delivery expired or failed current-trust verification before durable acceptance: %w", err)
+			}
+			if trustedKey.KeyID != pending.DeliverySignerKeyID ||
+				trustedKey.FingerprintSHA256 != pending.DeliverySignerFingerprint {
+				return errors.New("pending delivery signer no longer matches the current authenticated trust snapshot")
+			}
+			pending.DeliverySignerStatus = trustedKey.Status
+		} else {
+			// An existing acceptance ID may represent a Server commit whose
+			// acknowledgement was lost. Re-verify the exact signed bytes using
+			// the public key pinned into the encrypted pending claim, but let the
+			// Server decide whether the original acceptance was recorded in time.
+			if err := c.verifyPendingDeliveryExpiry(pending, false); err != nil {
+				return fmt.Errorf("re-verify persisted signed delivery before start/retry: %w", err)
+			}
+		}
 	}
 	if pending.Phase == "received" {
 		if err := c.acknowledgeDurableJobAcceptance(ctx, pending); err != nil {

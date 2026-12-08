@@ -80,23 +80,38 @@ func ParseInstructionExpiry(encoded []byte) (InstructionExpiryManifest, error) {
 // it cannot introduce a public key or change the expected signature purpose.
 func VerifyInstructionExpiry(encodedManifest, encodedSignature []byte, trustedKeys []TrustedInstructionKey,
 	expectedDeviceID, expectedJobID, expectedClaimID string, now time.Time) (InstructionExpiryManifest, error) {
-	manifest, err := ParseInstructionExpiry(encodedManifest)
+	manifest, _, err := VerifyInstructionExpirySignature(encodedManifest, encodedSignature, trustedKeys,
+		expectedDeviceID, expectedJobID, expectedClaimID)
 	if err != nil {
 		return InstructionExpiryManifest{}, err
-	}
-	if manifest.DeviceID != expectedDeviceID || manifest.JobID != expectedJobID || manifest.ClaimID != expectedClaimID {
-		return InstructionExpiryManifest{}, errors.New("instruction expiry manifest does not match the claimed device, job and claim")
 	}
 	expiresAt, err := time.Parse(time.RFC3339Nano, manifest.ExpiresAt)
 	if err != nil || !now.UTC().Before(expiresAt) {
 		return InstructionExpiryManifest{}, errors.New("instruction delivery has expired")
 	}
+	return manifest, nil
+}
+
+// VerifyInstructionExpirySignature verifies the exact canonical manifest,
+// identity binding, signer status/fingerprint and ML-DSA signature without
+// applying the deadline check. This is used only for an instruction that the
+// Server has already durably accepted before expiry, so it can be re-verified
+// after an Agent restart and still start after the delivery deadline.
+func VerifyInstructionExpirySignature(encodedManifest, encodedSignature []byte, trustedKeys []TrustedInstructionKey,
+	expectedDeviceID, expectedJobID, expectedClaimID string) (InstructionExpiryManifest, TrustedInstructionKey, error) {
+	manifest, err := ParseInstructionExpiry(encodedManifest)
+	if err != nil {
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, err
+	}
+	if manifest.DeviceID != expectedDeviceID || manifest.JobID != expectedJobID || manifest.ClaimID != expectedClaimID {
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("instruction expiry manifest does not match the claimed device, job and claim")
+	}
 	detached, err := ParseSignature(encodedSignature)
 	if err != nil {
-		return InstructionExpiryManifest{}, err
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, err
 	}
 	if detached.Purpose != PurposeInstruction {
-		return InstructionExpiryManifest{}, errors.New("instruction expiry signature has the wrong purpose")
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("instruction expiry signature has the wrong purpose")
 	}
 
 	var matched *TrustedInstructionKey
@@ -106,29 +121,33 @@ func VerifyInstructionExpiry(encodedManifest, encodedSignature []byte, trustedKe
 			continue
 		}
 		if matched != nil {
-			return InstructionExpiryManifest{}, errors.New("local signer trust snapshot contains duplicate key IDs")
+			return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("local signer trust snapshot contains duplicate key IDs")
 		}
 		matched = key
 	}
 	if matched == nil {
-		return InstructionExpiryManifest{}, errors.New("instruction expiry signature key ID is not in the local trusted set")
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("instruction expiry signature key ID is not in the local trusted set")
 	}
 	if matched.Algorithm != Algorithm || (matched.Status != "active" && matched.Status != "retiring") {
-		return InstructionExpiryManifest{}, errors.New("instruction expiry signature key is not an active or retiring ML-DSA-87 key")
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("instruction expiry signature key is not an active or retiring ML-DSA-87 key")
 	}
 	publicKey, err := ParsePublicKey(matched.PublicKey)
 	if err != nil {
-		return InstructionExpiryManifest{}, fmt.Errorf("parse locally trusted instruction signer: %w", err)
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, fmt.Errorf("parse locally trusted instruction signer: %w", err)
 	}
 	digest := sha256.Sum256(matched.PublicKey)
 	fingerprint := hex.EncodeToString(digest[:])
 	if matched.FingerprintSHA256 != fingerprint {
-		return InstructionExpiryManifest{}, errors.New("local instruction signer fingerprint does not match its pinned public key")
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, errors.New("local instruction signer fingerprint does not match its pinned public key")
 	}
 	if err := Verify(publicKey, matched.KeyID, PurposeInstruction, encodedManifest, detached); err != nil {
-		return InstructionExpiryManifest{}, err
+		return InstructionExpiryManifest{}, TrustedInstructionKey{}, err
 	}
-	return manifest, nil
+	return manifest, TrustedInstructionKey{
+		KeyID: matched.KeyID, Algorithm: matched.Algorithm,
+		PublicKey: append([]byte(nil), matched.PublicKey...),
+		FingerprintSHA256: matched.FingerprintSHA256, Status: matched.Status,
+	}, nil
 }
 
 func validateInstructionExpiryManifest(manifest InstructionExpiryManifest) error {
