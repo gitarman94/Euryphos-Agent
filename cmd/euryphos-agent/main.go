@@ -638,8 +638,8 @@ func (c *Client) cycle(ctx context.Context) error {
 		return err
 	}
 	if next.Job != nil {
-		if len(next.Job.ClaimID) != 36 {
-			return errors.New("server returned a job without a valid delivery claim ID")
+		if err := validateJobIdentity(next.Job.ID, next.Job.ClaimID); err != nil {
+			return fmt.Errorf("server returned a job with an invalid identity: %w", err)
 		}
 		pending := &PendingJob{
 			ID: next.Job.ID, ClaimID: next.Job.ClaimID, Action: next.Job.Action,
@@ -862,8 +862,8 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 	return nil
 }
 func (c *Client) execute(ctx context.Context, id, claimID, action string, payload map[string]any) error {
-	if len(claimID) != 36 {
-		return errors.New("server returned a job without a valid delivery claim ID")
+	if err := validateJobIdentity(id, claimID); err != nil {
+		return fmt.Errorf("refuse to execute job with invalid identity: %w", err)
 	}
 	state, result, failureCode := executeAction(ctx, action, payload)
 	return c.submitJobResult(ctx, id, claimID, state, result, failureCode)
@@ -1230,6 +1230,9 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending == nil {
 		return nil
 	}
+	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
+		return fmt.Errorf("refuse to resume pending job with invalid identity: %w", err)
+	}
 	if pending.Phase == "received" && pending.Payload != nil {
 		// Retry the same durable acceptance record before asking the Server
 		// whether the claim was reclaimed. The stable acceptance ID makes a
@@ -1362,6 +1365,9 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 }
 
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
+	if err := validateJobIdentity(id, claimID); err != nil {
+		return fmt.Errorf("refuse to submit result for invalid job identity: %w", err)
+	}
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
 	if (state == "failed" || state == "cancelled" || state == "indeterminate") && failureCode != "" {
 		body["error"] = failureCode
@@ -1383,6 +1389,9 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 	if pending == nil || c.cfg.PendingJob == nil ||
 		c.cfg.PendingJob.ID != pending.ID || c.cfg.PendingJob.ClaimID != pending.ClaimID {
 		return false, errors.New("persisted job journal changed during claim reconciliation")
+	}
+	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
+		return false, fmt.Errorf("refuse claim reconciliation for invalid identity: %w", err)
 	}
 	var resolution struct {
 		JournalAction string `json:"journal_action"`
@@ -1415,12 +1424,14 @@ func claimTombstoneKey(jobID, claimID string) string {
 }
 
 func (c *Client) persistClaimTombstone(pending *PendingJob, journalAction string) error {
+	if pending == nil {
+		return errors.New("cannot persist a tombstone for an invalid job claim")
+	}
+	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
+		return fmt.Errorf("cannot persist a tombstone for an invalid job claim: %w", err)
+	}
 	if c.journal == nil {
 		return nil // Legacy unit tests without a durable journal.
-	}
-	if pending == nil || strings.TrimSpace(pending.ID) == "" || len(pending.ClaimID) != 36 ||
-		strings.ContainsAny(pending.ID, "/\\") || strings.ContainsAny(pending.ClaimID, "/\\") {
-		return errors.New("cannot persist a tombstone for an invalid job claim")
 	}
 	if journalAction != "retire" && journalAction != "retire_if_not_started" {
 		return errors.New("cannot persist a tombstone without an explicit server retirement action")
@@ -1443,10 +1454,11 @@ func (c *Client) reconcileCancellationTombstones(ctx context.Context) error {
 		found, err := c.journal.GetJSON(key, &tombstone)
 		if err != nil { return err }
 		if !found { continue }
-		if key != claimTombstoneKey(tombstone.JobID, tombstone.ClaimID) ||
-			strings.TrimSpace(tombstone.JobID) == "" || len(tombstone.ClaimID) != 36 ||
-			strings.ContainsAny(tombstone.JobID, "/\\") || strings.ContainsAny(tombstone.ClaimID, "/\\") {
+		if key != claimTombstoneKey(tombstone.JobID, tombstone.ClaimID) {
 			return errors.New("encrypted claim tombstone has an invalid identity binding")
+		}
+		if err := validateJobIdentity(tombstone.JobID, tombstone.ClaimID); err != nil {
+			return fmt.Errorf("encrypted claim tombstone has an invalid identity binding: %w", err)
 		}
 		var resolution struct {
 			JobID         string `json:"job_id"`
