@@ -58,6 +58,7 @@ type PendingJob struct {
 	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
 	ForceCancelRequestID string `json:"force_cancel_request_id,omitempty"`
 	ForceCancelReason string `json:"force_cancel_reason,omitempty"`
+	ForceCancelOutcome string `json:"force_cancel_outcome,omitempty"`
 }
 
 type ClaimTombstone struct {
@@ -721,6 +722,120 @@ func executeActionWithPatchExecutor(ctx context.Context, action string, payload 
 	return state, result, failureCode
 }
 
+type forceCancelClaimResolution struct {
+	JournalAction string `json:"journal_action"`
+	CancelRequestID string `json:"cancel_request_id"`
+	CancelReason string `json:"cancel_reason"`
+	JobID string `json:"job_id"`
+	DeviceID string `json:"device_id"`
+	ClaimID string `json:"claim_id"`
+}
+
+func (c *Client) forceCancelForClaim(ctx context.Context,pending *PendingJob) (bool,error) {
+	if c==nil||pending==nil{return false,errors.New("pending job required for Force cancel reconciliation")}
+	var resolution forceCancelClaimResolution
+	path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+pending.ID+"/claims/"+pending.ClaimID
+	if err:=c.request(ctx,http.MethodGet,path,nil,&resolution,c.cfg.DeviceToken);err!=nil{return false,err}
+	if resolution.JobID!="" && (resolution.JobID!=pending.ID||resolution.DeviceID!=c.cfg.DeviceID||resolution.ClaimID!=pending.ClaimID) {
+		return false,errors.New("Force cancel claim-resolution identity mismatch")
+	}
+	if resolution.JournalAction!="force_cancel" {
+		return false,nil
+	}
+	if !agentNATSResultUUIDPattern.MatchString(resolution.CancelRequestID)||resolution.CancelReason==""||
+		strings.TrimSpace(resolution.CancelReason)!=resolution.CancelReason||len(resolution.CancelReason)>agentNATSJobCancelMaxReason {
+		return false,errors.New("Server returned an invalid Force cancel request identity or reason")
+	}
+	c.jobStateMu.Lock()
+	defer c.jobStateMu.Unlock()
+	if c.cfg.PendingJob!=pending||pending.ID==""||pending.ClaimID=="" {
+		return false,errors.New("pending job changed during Force cancel resolution")
+	}
+	pending.ForceCancelRequestID=resolution.CancelRequestID
+	pending.ForceCancelReason=resolution.CancelReason
+	if pending.ForceCancelOutcome=="" {
+		pending.ForceCancelOutcome="not_started"
+	}
+	if err:=c.persistConfig();err!=nil{return false,fmt.Errorf("persist Server-authorized Force cancel: %w",err)}
+	return true,nil
+}
+
+func (c *Client) setPendingForceCancelOutcome(pending *PendingJob,outcome,detail string) error {
+	if c==nil||pending==nil{return errors.New("pending job required to record Force cancel outcome")}
+	if outcome!="not_started"&&outcome!="stopped"&&outcome!="already_completed"&&outcome!="failed" {
+		return errors.New("unsupported Force cancel outcome")
+	}
+	c.jobStateMu.Lock()
+	defer c.jobStateMu.Unlock()
+	if c.cfg.PendingJob!=pending||pending.ForceCancelRequestID=="" {
+		return errors.New("Force cancel outcome does not match the active pending request")
+	}
+	pending.ForceCancelOutcome=outcome
+	if detail!="" {
+		if len(detail)>1024 { detail=detail[:1024] }
+		if strings.ContainsAny(detail,"\r\n") { detail=strings.ReplaceAll(strings.ReplaceAll(detail,"\r"," "), "\n"," ") }
+		pending.Result=map[string]any{"message":detail}
+	}
+	return c.persistConfig()
+}
+
+func (c *Client) reportPendingForceCancelOutcome(ctx context.Context,pending *PendingJob) error {
+	if c==nil||pending==nil||pending.ForceCancelRequestID=="" { return nil }
+	outcome:=pending.ForceCancelOutcome
+	if outcome=="" {
+		switch pending.Status {
+		case "cancelled":
+			outcome="stopped"
+		case "succeeded","failed":
+			outcome="already_completed"
+		default:
+			outcome="failed"
+		}
+	}
+	detail:="Agent reconciled the Force cancel request."
+	if message,ok:=pending.Result["message"].(string);ok&&message!="" { detail=message }
+	var ack struct { Status string `json:"status"`; Outcome string `json:"outcome"` }
+	path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+pending.ID+"/cancellations/"+pending.ForceCancelRequestID+"/outcome"
+	body:=map[string]any{"claim_id":pending.ClaimID,"outcome":outcome,"detail":detail}
+	if err:=c.request(ctx,http.MethodPost,path,body,&ack,c.cfg.DeviceToken);err!=nil {
+		return fmt.Errorf("report actual Force cancel outcome: %w",err)
+	}
+	if (ack.Status!="recorded"&&ack.Status!="already_recorded")||ack.Outcome!=outcome {
+		return errors.New("Server Force cancel outcome acknowledgement does not match the pending request")
+	}
+	if c.journal!=nil {
+		if err:=c.journal.Delete(agentNATSJobCancelJournalPrefix+pending.ForceCancelRequestID);err!=nil {
+			return fmt.Errorf("retire acknowledged Force cancel journal: %w",err)
+		}
+	}
+	return nil
+}
+
+func (c *Client) finishForceCancelBeforeStart(ctx context.Context,pending *PendingJob,reason string) error {
+	if pending==nil||pending.ForceCancelRequestID=="" {
+		return errors.New("Force cancel request is not attached to the pending job")
+	}
+	pending.Status="cancelled"
+	pending.Error="force_cancelled_before_start"
+	pending.Result=map[string]any{"message":reason}
+	pending.ForceCancelOutcome="not_started"
+	pending.Phase="reporting"
+	c.jobStateMu.Lock()
+	persistErr:=c.persistConfig()
+	c.jobStateMu.Unlock()
+	if persistErr!=nil{return fmt.Errorf("persist Force cancel before-start outcome: %w",persistErr)}
+	return c.reportPendingJob(ctx)
+}
+
+func (c *Client) cancelActiveJob(jobID,claimID string) {
+	if c==nil{return}
+	c.activeJobMu.Lock()
+	defer c.activeJobMu.Unlock()
+	if c.activeJobID==jobID&&c.activeJobClaimID==claimID&&c.activeJobCancel!=nil {
+		c.activeJobCancel()
+	}
+}
+
 func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) error {
 	pending := c.cfg.PendingJob
 	if pending == nil || pending.Phase != "received" {
@@ -1064,6 +1179,12 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 			}
 		}
 		return resultErr
+	}
+	// A terminal job result proves its execution state, but it does not by
+	// itself complete the separately audited Force cancel request. Keep the
+	// pending job journal until the Server has recorded that actual outcome.
+	if pending.ForceCancelRequestID!="" {
+		if err:=c.reportPendingForceCancelOutcome(ctx,pending);err!=nil{return err}
 	}
 	c.cfg.PendingJob = nil
 	if err := c.persistConfig(); err != nil {
