@@ -1406,6 +1406,7 @@ No Agent pull requests remain open.
 2. **Interrupted outcome semantics** — Agent issue #48; confirm Server accepts and audits `indeterminate`, then change execution-deadline/restart reporting without altering confirmed success/failure/cancellation.
 3. **Staged certificate renewal** — Agent issue #47; wait for Server issue #106 to resolve DEC-003's customer-configurable renewal-window policy. Never hard-code a separate Agent 30-day window or cut over the active identity automatically.
 4. **Operational qualification** — Force Cancel natural-completion/restart/offline races, final XML configuration, public WSS ingress, Server CRL protected distribution/runtime enforcement [Server #107](https://github.com/gitarman94/Euryphos/issues/107), and Debian 13/Proxmox deployment.
-5. **Later milestones** — P0.4 first-class Instructions, general policy/update/release signature integration, then policy/check-in synchronization and scale/failure qualification.
+5. **Regression readiness** — cross-repository requirement-to-test inventory and regression gate are tracked in [Server issue #108](https://github.com/gitarman94/Euryphos/issues/108). Add regression coverage with every change; establish repeatable workflow/platform/recovery baselines before product tuning.
+6. **Later milestones** — P0.4 first-class Instructions, general policy/update/release signature integration, then policy/check-in synchronization and scale/failure qualification.
 
 This section supersedes the preceding historical notes that said PR #45 was still draft or CI-pending, that PR #46 had not merged, or that signed expiry was only an unintegrated primitive. Those notes describe earlier checkpoints, not current main.
