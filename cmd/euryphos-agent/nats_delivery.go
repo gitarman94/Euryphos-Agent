@@ -299,15 +299,35 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 
 
 func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage) error {
-	if message.ProtocolVersion!=agentNATSWorkMessageVersion||message.Type!=agentNATSJobForceCancelType||
-		!agentNATSResultUUIDPattern.MatchString(message.MessageID)||
-		!agentNATSResultUUIDPattern.MatchString(message.RequestID)||
-		!agentNATSResultUUIDPattern.MatchString(message.JobID)||
-		(message.ClaimID!=""&&!agentNATSResultUUIDPattern.MatchString(message.ClaimID))||
-		!agentNATSResultUUIDPattern.MatchString(message.DeviceID)||
-		message.RequestedAt.IsZero()||len(message.Reason)>agentNATSJobForceCancelMaxReason||
-		strings.TrimSpace(message.Reason)!=message.Reason||strings.ContainsAny(message.Reason,"\r\n"){
-		return errors.New("Agent NATS Force cancel message has an unsupported version or invalid identity/reason")
+	if message.ProtocolVersion != agentNATSWorkMessageVersion {
+		return errors.New("Agent NATS Force cancel protocol version is unsupported")
+	}
+	if message.Type != agentNATSJobForceCancelType {
+		return errors.New("Agent NATS Force cancel message type is invalid")
+	}
+	if !agentNATSResultUUIDPattern.MatchString(message.MessageID) {
+		return errors.New("Agent NATS Force cancel message ID is invalid")
+	}
+	if !agentNATSResultUUIDPattern.MatchString(message.RequestID) {
+		return errors.New("Agent NATS Force cancel request ID is invalid")
+	}
+	if !agentNATSResultUUIDPattern.MatchString(message.JobID) {
+		return errors.New("Agent NATS Force cancel job ID is invalid")
+	}
+	if message.ClaimID != "" && !agentNATSResultUUIDPattern.MatchString(message.ClaimID) {
+		return errors.New("Agent NATS Force cancel claim ID is invalid")
+	}
+	if !agentNATSResultUUIDPattern.MatchString(message.DeviceID) {
+		return errors.New("Agent NATS Force cancel device ID is invalid")
+	}
+	if message.RequestedAt.IsZero() {
+		return errors.New("Agent NATS Force cancel request timestamp is missing")
+	}
+	if len(message.Reason) > agentNATSJobForceCancelMaxReason {
+		return errors.New("Agent NATS Force cancel reason is oversized")
+	}
+	if strings.TrimSpace(message.Reason) != message.Reason || strings.ContainsAny(message.Reason, "\\r\\n") {
+		return errors.New("Agent NATS Force cancel reason is not normalized")
 	}
 	return nil
 }
