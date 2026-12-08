@@ -425,7 +425,7 @@ func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testin
 	}
 
 	var final instructionSigningTrustSnapshot
-	found, err := journal.GetJSON(instructionSignerTrustJournalKey, &final)
+	found, err := client.journal.GetJSON(instructionSignerTrustJournalKey, &final)
 	if err != nil || !found {
 		t.Fatalf("read final encrypted trust snapshot found=%t error=%v", found, err)
 	}
