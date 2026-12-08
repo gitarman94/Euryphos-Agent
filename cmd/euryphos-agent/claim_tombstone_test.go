@@ -39,6 +39,8 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 		case "/api/v1/devices/" + deviceID + "/jobs/next":
 			nextCalls++
 			_ = json.NewEncoder(w).Encode(map[string]any{"job": nil})
+		case "/api/v1/devices/" + deviceID + "/force-cancellations":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
 			http.NotFound(w, r)
 		}
