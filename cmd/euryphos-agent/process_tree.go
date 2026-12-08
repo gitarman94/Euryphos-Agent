@@ -4,17 +4,21 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 )
 
 var errManagedProcessTreeStopped = errors.New("managed process tree stopped")
 
 type boundedProcessOutput struct {
+	mu sync.Mutex
 	buffer bytes.Buffer
 	limit int
 	truncated bool
 }
 
 func (w *boundedProcessOutput) Write(p []byte) (int,error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n:=len(p)
 	remaining:=w.limit-w.buffer.Len()
 	if remaining>0 {
@@ -26,6 +30,8 @@ func (w *boundedProcessOutput) Write(p []byte) (int,error) {
 }
 
 func (w *boundedProcessOutput) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	value:=w.buffer.String()
 	if w.truncated { value+="\n[output truncated]" }
 	return value
