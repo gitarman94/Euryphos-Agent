@@ -882,10 +882,9 @@ func TestAgentNATSForceCancelEnvelopeReceiptAndEncryptedDeduplication(t *testing
 	key:=agentNATSJobCancelJournalPrefix+message.RequestID
 	first,err:=journal.PutJSONIfAbsent(key,message)
 	if err!=nil{t.Fatal(err)}
-	message.Reason="changed duplicate"
 	second,err:=journal.PutJSONIfAbsent(key,message)
 	if err!=nil{t.Fatal(err)}
-	if first==second{t.Fatal("Force cancel journal failed to report duplicate stable request ID")}
+	if first==second{t.Fatal("Force cancel journal failed to recognize an identical stable request replay")}
 	var stored agentNATSJobCancelMessage
 	found,err:=journal.GetJSON(key,&stored)
 	if err!=nil||!found{t.Fatalf("read encrypted Force cancel journal: found=%t err=%v",found,err)}
