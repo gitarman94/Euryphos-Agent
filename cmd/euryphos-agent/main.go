@@ -894,6 +894,13 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	}
 	if pending.Phase == "received" {
 		if err := c.acknowledgeDurableJobAcceptance(ctx, pending); err != nil {
+			expired, discardErr := c.discardPendingJobAfterServerExpiry(pending, err)
+			if discardErr != nil {
+				return fmt.Errorf("discard Server-expired unaccepted claim: %w", discardErr)
+			}
+			if expired {
+				return nil
+			}
 			if c.isClaimConflict(err) {
 				retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
 				if reconcileErr == nil && retired {
