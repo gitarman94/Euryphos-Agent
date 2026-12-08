@@ -1261,7 +1261,7 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if state == "failed" && failureCode != "" {
+	if (state == "failed" || state == "cancelled") && failureCode != "" {
 		body["error"] = failureCode
 	}
 	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
