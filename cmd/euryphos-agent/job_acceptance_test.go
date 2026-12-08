@@ -163,7 +163,19 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 			events = append(events, "result:"+in["status"].(string))
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress":
-			_, _ = w.Write([]byte(`{"status":"progress_recorded"}`))
+			var progress agentNATSJobProgressMessage
+			if err := json.NewDecoder(r.Body).Decode(&progress); err != nil {
+				t.Errorf("decode job progress: %v", err)
+				http.Error(w, "invalid progress", http.StatusBadRequest)
+				return
+			}
+			if progress.JobID != jobID || progress.ClaimID != claimID || progress.DeviceID != deviceID || progress.Sequence == 0 {
+				t.Errorf("invalid correlated job progress: %+v", progress)
+				http.Error(w, "invalid progress identity", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":progress.Sequence})
 		default:
 			http.NotFound(w, r)
 		}
