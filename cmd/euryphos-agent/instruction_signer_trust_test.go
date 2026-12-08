@@ -251,3 +251,206 @@ func TestInstructionSignerTrustRefreshRequiresIndependentServerCA(t *testing.T) 
 	}
 }
 
+
+
+func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed endpoint mTLS identity is Linux-only")
+	}
+
+	const deviceID = "device_signer_revoke_123"
+	baseDir := makeSecureIdentityTestDir(t)
+	configPath := filepath.Join(baseDir, "agent.json")
+	cfg := Config{
+		ServerURL: "https://legacy.euryphos.test",
+		DeviceID: deviceID,
+		DeviceToken: "legacy-token-must-not-be-sent",
+	}
+	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	privateKeyPEM, err := os.ReadFile(cfg.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := endpointCertificateTestChain(t, deviceID, privateKeyPEM, time.Now().UTC(), nil)
+	if err := writeProtectedIdentityFileExclusive(cfg.DeviceCertificateFile, chain, maxEndpointDeviceCertificateBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	activePrivate, activeKey := instructionSignerTrustKeyPairForTest(t, "server-key-active", "active")
+	revokedPrivate, revokedKey := instructionSignerTrustKeyPairForTest(t, "server-key-revoked", "retiring")
+	current := instructionSigningTrustResponse{
+		ProtocolVersion: 1,
+		DeviceID: deviceID,
+		Keys: []instructionSigningTrustKey{activeKey, revokedKey},
+	}
+	var responseMu sync.Mutex
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		responseMu.Lock()
+		defer responseMu.Unlock()
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/devices/"+deviceID+"/instruction-signing-keys" {
+			t.Errorf("unexpected signer trust request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Error("instruction signer trust request must not send bearer credentials")
+		}
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+			t.Error("instruction signer trust request did not present its endpoint certificate")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(current)
+	}))
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		ClientAuth: tls.RequireAnyClientCert,
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	cfg.AgentAPIURL = server.URL
+	cfg.ServerCAFile = filepath.Join(baseDir, "independently-provisioned-server-ca.pem")
+	if server.TLS == nil || len(server.TLS.Certificates) == 0 || len(server.TLS.Certificates[0].Certificate) == 0 {
+		t.Fatal("test TLS server certificate is unavailable")
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]})
+	if err := os.WriteFile(cfg.ServerCAFile, caPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	openClient := func() (*Client, *agentStateJournal) {
+		t.Helper()
+		agentHTTP, err := newDeviceMTLSHTTPClient(cfg)
+		if err != nil {
+			t.Fatalf("create device mTLS client: %v", err)
+		}
+		journal, err := openAgentStateJournal(configPath)
+		if err != nil {
+			t.Fatalf("open encrypted Agent state journal: %v", err)
+		}
+		return &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath}, journal
+	}
+
+	client, journal := openClient()
+	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
+		t.Fatalf("initial signer trust refresh failed: %v", err)
+	}
+
+	now := time.Now().UTC()
+	revokedManifest := signing.InstructionExpiryManifest{
+		Version: 1,
+		DeviceID: deviceID,
+		JobID: "job-signed-by-revoked-key",
+		ClaimID: "claim-signed-by-revoked-key",
+		ExpiresAt: now.Add(time.Hour).Format(time.RFC3339Nano),
+	}
+	revokedManifestBytes, err := signing.CanonicalInstructionExpiry(revokedManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedSignature, err := signInstructionExpiryForAgentTest(revokedPrivate, revokedKey.KeyID, revokedManifestBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedSignatureBytes, err := json.Marshal(revokedSignature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.verifyNewDeliveryExpiry(revokedManifestBytes, revokedSignatureBytes,
+		revokedManifest.JobID, revokedManifest.ClaimID, now); err != nil {
+		t.Fatalf("claim from the initially trusted retiring signer was rejected: %v", err)
+	}
+
+	// The Server has now revoked the retiring key and omits it from the mTLS
+	// trust response. Refresh must persist a tombstone before another claim is
+	// considered, so no new claim can use this signer.
+	responseMu.Lock()
+	current = instructionSigningTrustResponse{
+		ProtocolVersion: 1,
+		DeviceID: deviceID,
+		Keys: []instructionSigningTrustKey{activeKey},
+	}
+	responseMu.Unlock()
+	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
+		t.Fatalf("refresh after signer revocation failed: %v", err)
+	}
+	if _, err := client.verifyNewDeliveryExpiry(revokedManifestBytes, revokedSignatureBytes,
+		revokedManifest.JobID, revokedManifest.ClaimID, time.Now().UTC()); err == nil {
+		t.Fatal("Agent accepted a new claim signed by a key removed from the authenticated trust set")
+	}
+
+	activeManifest := revokedManifest
+	activeManifest.JobID = "job-signed-by-active-key"
+	activeManifest.ClaimID = "claim-signed-by-active-key"
+	activeManifestBytes, err := signing.CanonicalInstructionExpiry(activeManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSignature, err := signInstructionExpiryForAgentTest(activePrivate, activeKey.KeyID, activeManifestBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeSignatureBytes, err := json.Marshal(activeSignature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.verifyNewDeliveryExpiry(activeManifestBytes, activeSignatureBytes,
+		activeManifest.JobID, activeManifest.ClaimID, time.Now().UTC()); err != nil {
+		t.Fatalf("current active signer was rejected after retiring-key revocation: %v", err)
+	}
+
+	if err := journal.Close(); err != nil {
+		t.Fatalf("close Agent journal before simulated process restart: %v", err)
+	}
+	client, journal = openClient()
+	defer journal.Close()
+	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
+		t.Fatalf("trust refresh after Agent restart failed: %v", err)
+	}
+	if _, err := client.verifyNewDeliveryExpiry(revokedManifestBytes, revokedSignatureBytes,
+		revokedManifest.JobID, revokedManifest.ClaimID, time.Now().UTC()); err == nil {
+		t.Fatal("Agent accepted a revoked signer after reopening its encrypted trust journal")
+	}
+
+	// A stale Server replica or replayed trust response must not resurrect a
+	// key that the Agent has already tombstoned.
+	responseMu.Lock()
+	current = instructionSigningTrustResponse{
+		ProtocolVersion: 1,
+		DeviceID: deviceID,
+		Keys: []instructionSigningTrustKey{activeKey, revokedKey},
+	}
+	responseMu.Unlock()
+	if err := client.refreshInstructionSigningTrust(context.Background()); err == nil {
+		t.Fatal("Agent accepted a stale trust response that reintroduced a revoked signer")
+	}
+
+	var final instructionSigningTrustSnapshot
+	found, err := journal.GetJSON(instructionSignerTrustJournalKey, &final)
+	if err != nil || !found {
+		t.Fatalf("read final encrypted trust snapshot found=%t error=%v", found, err)
+	}
+	if len(final.Keys) != 1 || final.Keys[0].KeyID != activeKey.KeyID ||
+		len(final.Tombstones) != 1 || final.Tombstones[0].KeyID != revokedKey.KeyID ||
+		final.Tombstones[0].FingerprintSHA256 != revokedKey.FingerprintSHA256 {
+		t.Fatalf("revoked signer state was not preserved across restart/replay: %+v", final)
+	}
+}
+
+func instructionSignerTrustKeyPairForTest(t *testing.T, keyID, status string) (*mldsa.PrivateKey, instructionSigningTrustKey) {
+	t.Helper()
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := privateKey.PublicKey().Bytes()
+	digest := sha256.Sum256(publicKey)
+	return privateKey, instructionSigningTrustKey{
+		KeyID: keyID,
+		Algorithm: "ML-DSA-87",
+		PublicKeyBase64: base64.StdEncoding.EncodeToString(publicKey),
+		FingerprintSHA256: hex.EncodeToString(digest[:]),
+		Status: status,
+	}
+}
