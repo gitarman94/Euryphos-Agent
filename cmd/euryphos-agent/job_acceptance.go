@@ -74,3 +74,21 @@ func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *P
 	}
 	return nil
 }
+func (c *Client) discardPendingJobAfterServerExpiry(pending *PendingJob, cause error) (bool, error) {
+	var statusErr *HTTPStatusError
+	if !errors.As(cause, &statusErr) || statusErr.StatusCode != http.StatusGone || statusErr.Code != "delivery_expired" {
+		return false, nil
+	}
+	if c == nil || pending == nil || c.cfg.PendingJob == nil ||
+		c.cfg.PendingJob.ID != pending.ID || c.cfg.PendingJob.ClaimID != pending.ClaimID {
+		return false, errors.New("expired claim no longer matches the Agent's persisted pending job")
+	}
+	previous := c.cfg.PendingJob
+	c.cfg.PendingJob = nil
+	if err := c.persistConfig(); err != nil {
+		c.cfg.PendingJob = previous
+		return false, fmt.Errorf("persist removal of Server-expired unaccepted claim: %w", err)
+	}
+	return true, nil
+}
+
