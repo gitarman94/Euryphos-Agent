@@ -135,6 +135,7 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 	fixture.client = &Client{
 		cfg: cfg,
 		agentHTTP: &http.Client{Transport: mtlsTransport, Timeout: 10 * time.Second},
+		serverCRLRefreshOverride: func(context.Context) error { return nil },
 		configPath: configPath,
 	}
 	t.Cleanup(fixture.server.Close)

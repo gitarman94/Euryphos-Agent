@@ -120,6 +120,9 @@ type Client struct {
 	http                        *http.Client
 	agentHTTP                   *http.Client
 	agentCRLHTTP                *http.Client
+	// serverCRLRefreshOverride is an in-package test seam for legacy mTLS
+	// fixtures. Production clients leave it nil and enforce the signed CRL.
+	serverCRLRefreshOverride    func(context.Context) error
 	serverCRLMu                 sync.Mutex
 	lastServerCRLRefresh        time.Time
 	configPath                  string
@@ -1613,17 +1616,27 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	requestClient := c.http
 	useDeviceMTLS := c.cfg.AgentAPIURL != "" && strings.HasPrefix(path, "/api/v1/devices/") && !strings.HasSuffix(path, "/identity/certificate")
 	if useDeviceMTLS {
-		if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
+		if c.serverCRLRefreshOverride != nil {
+			if err := c.serverCRLRefreshOverride(ctx); err != nil {
+				return fmt.Errorf("refresh Server CRL test override: %w", err)
+			}
+		} else if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
 			return fmt.Errorf("refresh and verify Server certificate revocation list: %w", err)
 		}
 		if c.agentHTTP == nil {
-			crlPath, err := endpointDeviceServerCRLPath(c.configPath)
-			if err != nil {
-				return err
+			var client *http.Client
+			var err error
+			if c.serverCRLRefreshOverride != nil {
+				client, err = newDeviceMTLSHTTPClient(c.cfg)
+			} else {
+				crlPath, pathErr := endpointDeviceServerCRLPath(c.configPath)
+				if pathErr != nil {
+					return pathErr
+				}
+				client, err = newDeviceMTLSHTTPClientWithCRL(c.cfg, crlPath)
 			}
-			client, err := newDeviceMTLSHTTPClientWithCRL(c.cfg, crlPath)
 			if err != nil {
-				return fmt.Errorf("initialize required device mTLS transport with CRL enforcement: %w", err)
+				return fmt.Errorf("initialize required device mTLS transport: %w", err)
 			}
 			c.agentHTTP = client
 		}

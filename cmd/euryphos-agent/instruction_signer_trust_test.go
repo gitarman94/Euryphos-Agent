@@ -171,7 +171,8 @@ func TestRefreshInstructionSigningTrustUsesMTLSAndEncryptedJournal(t *testing.T)
 		t.Fatal(err)
 	}
 	defer journal.Close()
-	client := &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath}
+	client := &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath,
+		serverCRLRefreshOverride: func(context.Context) error { return nil }}
 
 	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
 		t.Fatalf("initial mTLS trust refresh failed: %v", err)
@@ -331,7 +332,8 @@ func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testin
 		if err != nil {
 			t.Fatalf("open encrypted Agent state journal: %v", err)
 		}
-		return &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath}, func() { _ = journal.Close() }
+		return &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath,
+			serverCRLRefreshOverride: func(context.Context) error { return nil }}, func() { _ = journal.Close() }
 	}
 
 	client, closeJournal := openClient()
