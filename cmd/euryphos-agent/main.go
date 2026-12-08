@@ -27,6 +27,15 @@ import (
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
+type PendingForceCancel struct {
+	RequestID string `json:"request_id"`
+	JobID string `json:"job_id"`
+	DeviceID string `json:"device_id"`
+	ClaimID string `json:"claim_id"`
+	Reason string `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type PendingJobProgress struct {
 	MessageID string `json:"message_id"`
 	Sequence  uint64 `json:"sequence"`
@@ -47,6 +56,8 @@ type PendingJob struct {
 	HeartbeatSequence   uint64              `json:"heartbeat_sequence,omitempty"`
 	ProgressSequence    uint64              `json:"progress_sequence,omitempty"`
 	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
+	ForceCancelRequestID string `json:"force_cancel_request_id,omitempty"`
+	ForceCancelReason string `json:"force_cancel_reason,omitempty"`
 }
 
 type ClaimTombstone struct {
@@ -92,6 +103,10 @@ type PrivacyConfig struct {
 }
 type Client struct {
 	jobStateMu                  sync.Mutex
+	activeJobMu                 sync.Mutex
+	activeJobID                 string
+	activeJobClaimID            string
+	activeJobCancel             context.CancelFunc
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
