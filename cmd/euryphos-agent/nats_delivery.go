@@ -30,6 +30,12 @@ const (
 	agentNATSJobHeartbeatAckType = "job_heartbeat_ack"
 	agentNATSJobProgressType = "job_progress"
 	agentNATSJobProgressAckType = "job_progress_ack"
+	agentNATSJobForceCancelType = "job_force_cancel"
+	agentNATSJobForceCancelResultType = "job_force_cancel_result"
+	agentNATSJobForceCancelAckType = "job_force_cancel_ack"
+	agentNATSJobForceCancelMaxBytes = 16 << 10
+	agentNATSJobForceCancelMaxReason = 512
+	agentNATSJobForceCancelMaxDetail = 512
 	agentNATSJobProgressMaxBytes = 16 << 10
 	agentNATSJobProgressMaxSequence = uint64(1<<63 - 1)
 	agentNATSJobProgressMaxMessage = 512
@@ -83,6 +89,45 @@ type agentNATSJobResultAck struct {
 	Error           string `json:"error,omitempty"`
 }
 
+
+type agentNATSJobForceCancelMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	ClaimID         string    `json:"claim_id"`
+	DeviceID        string    `json:"device_id"`
+	Reason          string    `json:"reason"`
+	RequestedAt     time.Time `json:"requested_at"`
+}
+
+type agentNATSJobForceCancelResultMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	ClaimID         string    `json:"claim_id"`
+	DeviceID        string    `json:"device_id"`
+	Outcome         string    `json:"outcome"`
+	Detail          string    `json:"detail"`
+	ReportedAt      time.Time `json:"reported_at"`
+}
+
+type agentNATSJobForceCancelAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	RequestID       string `json:"request_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
 
 type agentNATSJobProgressMessage struct {
 	ProtocolVersion int    `json:"protocol_version"`
@@ -251,6 +296,90 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 	return nil
 }
 
+
+func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage) error {
+	if message.ProtocolVersion!=agentNATSWorkMessageVersion||message.Type!=agentNATSJobForceCancelType||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID)||
+		!agentNATSResultUUIDPattern.MatchString(message.RequestID)||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID)||
+		(message.ClaimID!=""&&!agentNATSResultUUIDPattern.MatchString(message.ClaimID))||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID)||
+		message.RequestedAt.IsZero()||len(message.Reason)>agentNATSJobForceCancelMaxReason||
+		strings.TrimSpace(message.Reason)!=message.Reason||strings.ContainsAny(message.Reason,"\r\n"){
+		return errors.New("Agent NATS Force cancel message has an unsupported version or invalid identity/reason")
+	}
+	return nil
+}
+
+func encodeAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage)([]byte,error){
+	if err:=validateAgentNATSJobForceCancelMessage(message);err!=nil{return nil,err}
+	payload,err:=json.Marshal(message);if err!=nil{return nil,fmt.Errorf("encode Agent NATS Force cancel message: %w",err)}
+	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return nil,errors.New("Agent NATS Force cancel message is empty or oversized")}
+	return payload,nil
+}
+
+func decodeAgentNATSJobForceCancelMessage(payload []byte)(agentNATSJobForceCancelMessage,error){
+	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return agentNATSJobForceCancelMessage{},errors.New("Agent NATS Force cancel message is empty or oversized")}
+	decoder:=json.NewDecoder(bytes.NewReader(payload));decoder.DisallowUnknownFields()
+	var message agentNATSJobForceCancelMessage
+	if err:=decoder.Decode(&message);err!=nil{return agentNATSJobForceCancelMessage{},errors.New("Agent NATS Force cancel message is malformed")}
+	var trailing any;if err:=decoder.Decode(&trailing);err!=io.EOF{return agentNATSJobForceCancelMessage{},errors.New("Agent NATS Force cancel message contains trailing JSON")}
+	if err:=validateAgentNATSJobForceCancelMessage(message);err!=nil{return agentNATSJobForceCancelMessage{},err}
+	return message,nil
+}
+
+func validateAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultMessage)error{
+	if result.ProtocolVersion!=agentNATSWorkMessageVersion||result.Type!=agentNATSJobForceCancelResultType||
+		!agentNATSResultUUIDPattern.MatchString(result.MessageID)||!agentNATSResultUUIDPattern.MatchString(result.RequestID)||
+		!agentNATSResultUUIDPattern.MatchString(result.JobID)||(result.ClaimID!=""&&!agentNATSResultUUIDPattern.MatchString(result.ClaimID))||
+		!agentNATSResultUUIDPattern.MatchString(result.DeviceID)||
+		(result.Outcome!="stopped"&&result.Outcome!="already_completed"&&result.Outcome!="failed")||
+		len(result.Detail)>agentNATSJobForceCancelMaxDetail||strings.TrimSpace(result.Detail)!=result.Detail||
+		strings.ContainsAny(result.Detail,"\r\n")||result.ReportedAt.IsZero(){
+		return errors.New("Agent NATS Force cancel result contains an unsupported version or invalid identity/outcome")
+	}
+	return nil
+}
+
+func encodeAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultMessage)([]byte,error){
+	if err:=validateAgentNATSJobForceCancelResult(result);err!=nil{return nil,err}
+	payload,err:=json.Marshal(result);if err!=nil{return nil,fmt.Errorf("encode Agent NATS Force cancel result: %w",err)}
+	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return nil,errors.New("Agent NATS Force cancel result is empty or oversized")}
+	return payload,nil
+}
+
+func decodeAgentNATSJobForceCancelAck(payload []byte)(agentNATSJobForceCancelAck,error){
+	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return agentNATSJobForceCancelAck{},errors.New("Agent NATS Force cancel acknowledgement is empty or oversized")}
+	decoder:=json.NewDecoder(bytes.NewReader(payload));decoder.DisallowUnknownFields()
+	var ack agentNATSJobForceCancelAck
+	if err:=decoder.Decode(&ack);err!=nil{return agentNATSJobForceCancelAck{},errors.New("Agent NATS Force cancel acknowledgement is malformed")}
+	var trailing any;if err:=decoder.Decode(&trailing);err!=io.EOF{return agentNATSJobForceCancelAck{},errors.New("Agent NATS Force cancel acknowledgement contains trailing JSON")}
+	if ack.ProtocolVersion!=agentNATSWorkMessageVersion||ack.Type!=agentNATSJobForceCancelAckType||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID)||!agentNATSResultUUIDPattern.MatchString(ack.RequestID)||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID)||(ack.ClaimID!=""&&!agentNATSResultUUIDPattern.MatchString(ack.ClaimID))||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID)||ack.HTTPStatus<100||ack.HTTPStatus>599||
+		ack.Accepted!=(ack.HTTPStatus>=200&&ack.HTTPStatus<300){
+		return agentNATSJobForceCancelAck{},errors.New("Agent NATS Force cancel acknowledgement has invalid fields")
+	}
+	return ack,nil
+}
+
+func (c *Client) sendJobForceCancelResultNATS(ctx context.Context,result agentNATSJobForceCancelResultMessage)error{
+	if c==nil||c.natsRuntime==nil||!c.natsRuntime.Ready(){return errors.New("Agent Force cancel NATS session is unavailable")}
+	payload,err:=encodeAgentNATSJobForceCancelResult(result);if err!=nil{return err}
+	subject:="euryphos.v1.devices."+c.cfg.DeviceID+".results"
+	response,err:=c.natsRuntime.Request(ctx,subject,payload);if err!=nil{return fmt.Errorf("submit Force cancel outcome over NATS: %w",err)}
+	ack,err:=decodeAgentNATSJobForceCancelAck(response);if err!=nil{return err}
+	if ack.MessageID!=result.MessageID||ack.RequestID!=result.RequestID||ack.JobID!=result.JobID||
+		ack.ClaimID!=result.ClaimID||ack.DeviceID!=result.DeviceID{
+		return errors.New("Force cancel acknowledgement correlation does not match the request")
+	}
+	if !ack.Accepted{return &HTTPStatusError{StatusCode:ack.HTTPStatus,Path:"/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+result.JobID+"/force-cancel-result"}}
+	if ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
+		return errors.New("Force cancel acknowledgement has unsupported status")
+	}
+	return nil
+}
 
 func validAgentNATSJobProgressStage(stage string) bool {
 	switch stage {
@@ -486,6 +615,20 @@ func (c *Client) sendJobHeartbeatNATS(ctx context.Context, pending *PendingJob, 
 			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
 		}
 	}
+	return nil
+}
+
+func (c *Client) receiveNATSJobForceCancel(connection *nats.Conn,message *nats.Msg)error{
+	if c==nil||c.journal==nil||connection==nil||message==nil{return errors.New("Agent Force cancel receiver is unavailable")}
+	control,err:=decodeAgentNATSJobForceCancelMessage(message.Data);if err!=nil{return err}
+	if control.DeviceID!=c.cfg.DeviceID||!agentNATSResultUUIDPattern.MatchString(c.cfg.DeviceID){return errors.New("NATS Force cancel is addressed to another device")}
+	expected:="euryphos.v1.devices."+c.cfg.DeviceID+".control"
+	if message.Subject!=expected{return errors.New("NATS Force cancel arrived on an unexpected control subject")}
+	if _,err:=c.journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+control.RequestID,control);err!=nil{
+		return fmt.Errorf("persist encrypted Force cancel tombstone: %w",err)
+	}
+	c.signalNATSWorkAvailable()
+	c.cancelActiveJobForControl(control)
 	return nil
 }
 
