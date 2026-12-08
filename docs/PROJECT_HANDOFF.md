@@ -60,7 +60,7 @@ Keep the HTTPS compatibility path until each NATS replacement has versioned mess
 - Agent PR #44: advertises signed-expiry support only over dedicated device mTLS.
 - Matching Server PRs #97–#104 implement durable acceptance, protected signer custody/registry, canonical manifest signing and late-acceptance/signer-status enforcement.
 
-**Agent P0.3 implementation gap identified for deterministic qualification:** `verifyNewDeliveryExpiry` accepts an explicit `now`, but `verifyPendingDeliveryExpiry(pending, checkDeadline)` calls `time.Now()` internally. Add an `At(..., now time.Time)` helper (keep the current wrapper for production callers) and test exact just-before, exact-at and just-after boundaries with a fixed timestamp. Do not use sleeps or wall-clock races.
+**Agent deterministic expiry boundary tests — completed:** Agent #49 adds `verifyPendingDeliveryExpiryAt(..., now)` while retaining the production clock wrapper, and verifies just-before, exact-at and just-after boundaries plus post-expiry re-verification of an already accepted claim. Server #109 provides matching Server-clock acceptance tests. Required Agent and Server CI passed. Remaining P0.3 work is the actual paired Agent+Server+NATS restart/replay/revocation scenario and Setup signer lifecycle.
 
 **Paired acceptance matrix still required under Server #95/#96**
 - Unaccepted claim just before deadline is accepted; at/after deadline is rejected.
