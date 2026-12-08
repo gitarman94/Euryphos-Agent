@@ -1041,17 +1041,17 @@ func TestAgentRestartDuringExecutionCannotClaimForceCancelStopped(t *testing.T) 
 		if r.Header.Get("Authorization")!="Bearer force-token"{http.Error(w,"unauthorized",http.StatusUnauthorized);return}
 		switch r.URL.Path{
 		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
-			var result struct{ClaimID string \`json:"claim_id"\`;Status string \`json:"status"\`;Error string \`json:"error"\`}
+			var result struct{ClaimID string `json:"claim_id"`;Status string `json:"status"`;Error string `json:"error"`}
 			if err:=json.NewDecoder(r.Body).Decode(&result);err!=nil{http.Error(w,"invalid job result",http.StatusBadRequest);return}
 			jobStatus,jobError=result.Status,result.Error
 			w.Header().Set("Content-Type","application/json")
-			_,_=w.Write([]byte(\`{"status":"recorded"}\`))
+			_,_=w.Write([]byte(`{"status":"recorded"}`))
 		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result":
 			var result agentNATSJobForceCancelResultMessage
 			if err:=json.NewDecoder(r.Body).Decode(&result);err!=nil{http.Error(w,"invalid cancel result",http.StatusBadRequest);return}
 			cancelOutcome=result.Outcome
 			w.Header().Set("Content-Type","application/json")
-			_,_=w.Write([]byte(\`{"status":"completed_with_errors"}\`))
+			_,_=w.Write([]byte(`{"status":"completed_with_errors"}`))
 		default:http.NotFound(w,r)
 		}
 	}))
