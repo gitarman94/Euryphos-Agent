@@ -219,3 +219,80 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 		t.Fatalf("acceptance/start ordering = %#v", events[:2])
 	}
 }
+
+func TestExpiredUnacceptedClaimIsDiscardedFromEncryptedJournal(t *testing.T) {
+	configPath := privateAgentTestConfigPath(t, "agent-expired-claim.json")
+	const deviceID = "11111111-1111-4111-8111-111111111111"
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const claimID = "33333333-3333-4333-8333-333333333333"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(`{"error":"delivery_expired"}`))
+	}))
+	defer server.Close()
+
+	journal, err := openAgentStateJournal(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	client := &Client{
+		cfg: Config{
+			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "agent-expired-token",
+			PendingJob: &PendingJob{
+				ID: jobID, ClaimID: claimID, Action: "unsupported.test", Attempt: 1,
+				Phase: "received", Payload: map[string]any{"test_action": "must_not_start"},
+			},
+		},
+		http: server.Client(), configPath: configPath, journal: journal,
+	}
+	if err := client.persistConfig(); err != nil {
+		t.Fatalf("persist received claim before TTL response: %v", err)
+	}
+	if err := client.runClaimedJob(context.Background(), nil); err != nil {
+		t.Fatalf("Server-expired unaccepted claim should be retired cleanly: %v", err)
+	}
+	if client.cfg.PendingJob != nil {
+		t.Fatalf("Server-expired claim remains pending: %#v", client.cfg.PendingJob)
+	}
+	var persisted PendingJob
+	found, err := journal.GetJSON("pending_job", &persisted)
+	if err != nil || found {
+		t.Fatalf("Server-expired claim remains in encrypted journal: found=%t err=%v", found, err)
+	}
+}
+
+func TestDiscardPendingJobAfterServerExpiryRequiresExactDeliveryExpiredResponse(t *testing.T) {
+	configPath := privateAgentTestConfigPath(t, "agent-other-gone.json")
+	journal, err := openAgentStateJournal(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	pending := &PendingJob{
+		ID: "44444444-4444-4444-8444-444444444444",
+		ClaimID: "55555555-5555-4555-8555-555555555555",
+		Phase: "received", Payload: map[string]any{"test_action": "retain"},
+	}
+	client := &Client{cfg: Config{PendingJob: pending}, configPath: configPath, journal: journal}
+	if err := client.persistConfig(); err != nil {
+		t.Fatal(err)
+	}
+	for _, cause := range []error{
+		&HTTPStatusError{StatusCode: http.StatusGone, Code: "device_revoked"},
+		&HTTPStatusError{StatusCode: http.StatusConflict, Code: "delivery_expired"},
+	} {
+		discarded, err := client.discardPendingJobAfterServerExpiry(pending, cause)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if discarded || client.cfg.PendingJob != pending {
+			t.Fatalf("non-TTL response incorrectly discarded pending work: discarded=%t pending=%#v", discarded, client.cfg.PendingJob)
+		}
+	}
+}
