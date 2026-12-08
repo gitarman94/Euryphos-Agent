@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos-agent/internal/signing"
 )
 
 func TestValidateInstructionSigningTrustResponse(t *testing.T) {
