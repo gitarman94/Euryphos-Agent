@@ -91,9 +91,9 @@ Check file paths against current main before relying on this map.
 
 ## Work order
 
-1. Complete paired Agent + Server + pinned-NATS P0.3 acceptance/restart/replay/revocation qualification (#95).
-2. Integrate Setup signer initialization/registration/activation/rotation/revocation through the existing verified-SSH Maintenance handoff; no new broad credential (#96).
-3. Resolve maximum offline trust age with the owner before enforcing one.
+1. Complete the paired real Server/Agent signer-revocation refresh and claim-path qualification (#96); Agent local trust-removal/restart regression (#52) is merged.
+2. Qualify Setup signer registration, activation/rotation, revocation, retry and restart on Debian 13 (#22/#96).
+3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Correct Server staged-renewal policy (#106), then implement Agent staged renewal (#47).
 5. Implement Agent #48 after Server result-contract confirmation.
 6. Migrate normal claim/start/presence/inventory to NATS through P3.1.1e; finalize XML configuration and the no-fallback installer path (#53).
