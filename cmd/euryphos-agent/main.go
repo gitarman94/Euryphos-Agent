@@ -748,6 +748,17 @@ func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForc
 	return c.reportForceCancelOutcome(ctx,control,"already_completed","No matching local execution remains; the original claim result was already retired from the Agent journal.")
 }
 
+func (c *Client) pendingForceCancelForJob(pending *PendingJob)(bool,error){
+	if c==nil||c.journal==nil||pending==nil{return false,nil}
+	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return false,err}
+	for _,key:=range keys{
+		var control agentNATSJobForceCancelMessage
+		found,err:=c.journal.GetJSON(key,&control);if err!=nil{return false,err};if !found{continue}
+		if control.JobID==pending.ID&&(control.ClaimID==""||control.ClaimID==pending.ClaimID){return true,nil}
+	}
+	return false,nil
+}
+
 func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *PendingJob,outcome,detail string)error{
 	if c==nil||c.journal==nil||pending==nil{return nil}
 	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return err}
@@ -883,12 +894,22 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 
 	executionCtx, cancelExecution := context.WithCancelCause(ctx)
 	c.registerActiveJob(pending,cancelExecution)
+	cancelPending,checkErr:=c.pendingForceCancelForJob(pending)
+	if checkErr!=nil{
+		c.clearActiveJob(pending);cancelExecution(context.Canceled)
+		return fmt.Errorf("check durable Force cancel before starting action: %w",checkErr)
+	}
+	if cancelPending{cancelExecution(errAgentForceCancelRequested)}
 	stopHeartbeat := c.startJobHeartbeat(executionCtx, pending, 30*time.Second)
 	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
 	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
-	if pending.Action == "inventory.refresh" {
+	if errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested) {
+		state="cancelled"
+		failureCode="force_cancelled"
+		result=map[string]any{"message":"The pending instruction was prevented from starting by an administrator Force cancel."}
+	} else if pending.Action == "inventory.refresh" {
 		if err := c.uploadInventory(executionCtx); err != nil {
 			state = "failed"
 			failureCode = "inventory_refresh_failed"
