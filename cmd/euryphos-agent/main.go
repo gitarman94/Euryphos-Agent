@@ -1601,6 +1601,12 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	if err != nil {
 		return err
 	}
+	if useDeviceMTLS {
+		// This Agent implements signed delivery expiry verification and
+		// persists the exact signed claim before durable acceptance. The
+		// Server may safely enable its optional delivery TTL for this client.
+		req.Header.Set("X-Euryphos-Agent-Capabilities", "signed-delivery-expiry-v1")
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

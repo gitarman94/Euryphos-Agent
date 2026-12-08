@@ -39,6 +39,9 @@ func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("device mTLS request must not include a bearer Authorization header")
 		}
+		if got := r.Header.Get("X-Euryphos-Agent-Capabilities"); got != "signed-delivery-expiry-v1" {
+			t.Errorf("device mTLS capability header = %q, want signed-delivery-expiry-v1", got)
+		}
 		if r.TLS == nil || len(r.TLS.PeerCertificates) < 1 {
 			t.Error("dedicated Agent API request did not present a leaf client certificate")
 		} else {
