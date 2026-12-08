@@ -1402,10 +1402,10 @@ No Agent pull requests remain open.
 
 ### Current Agent follow-up queue
 
-1. **P0.3 paired qualification** — Server #95/#96; complete Agent + Server acceptance, restart, expiry and replay tests.
+1. **P0.3 paired qualification** — Server #95/#96; complete Agent + Server acceptance, restart, expiry and replay tests. The implementation is merged (Server #104; Agent #43/#44); the remaining gate is paired boundary/restart/replay/revocation evidence plus Setup signer activation and owner policy for offline trust age.
 2. **Interrupted outcome semantics** — Agent issue #48; confirm Server accepts and audits `indeterminate`, then change execution-deadline/restart reporting without altering confirmed success/failure/cancellation.
 3. **Staged certificate renewal** — Agent issue #47; wait for Server issue #106 to resolve DEC-003's customer-configurable renewal-window policy. Never hard-code a separate Agent 30-day window or cut over the active identity automatically.
-4. **Operational qualification** — Force Cancel natural-completion/restart/offline races, final XML configuration, public WSS ingress and Debian 13/Proxmox deployment.
-5. **Later milestones** — P0.4 first-class Instructions, then policy/check-in synchronization and scale/failure qualification.
+4. **Operational qualification** — Force Cancel natural-completion/restart/offline races, final XML configuration, public WSS ingress, Server CRL protected distribution/runtime enforcement [Server #107](https://github.com/gitarman94/Euryphos/issues/107), and Debian 13/Proxmox deployment.
+5. **Later milestones** — P0.4 first-class Instructions, general policy/update/release signature integration, then policy/check-in synchronization and scale/failure qualification.
 
 This section supersedes the preceding historical notes that said PR #45 was still draft or CI-pending, that PR #46 had not merged, or that signed expiry was only an unintegrated primitive. Those notes describe earlier checkpoints, not current main.
