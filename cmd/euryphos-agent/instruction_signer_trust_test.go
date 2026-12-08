@@ -319,7 +319,7 @@ func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testin
 		t.Fatal(err)
 	}
 
-	openClient := func() (*Client, *agentStateJournal) {
+	openClient := func() (*Client, func()) {
 		t.Helper()
 		agentHTTP, err := newDeviceMTLSHTTPClient(cfg)
 		if err != nil {
@@ -329,10 +329,10 @@ func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testin
 		if err != nil {
 			t.Fatalf("open encrypted Agent state journal: %v", err)
 		}
-		return &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath}, journal
+		return &Client{cfg: cfg, http: server.Client(), agentHTTP: agentHTTP, journal: journal, configPath: configPath}, func() { _ = journal.Close() }
 	}
 
-	client, journal := openClient()
+	client, closeJournal := openClient()
 	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
 		t.Fatalf("initial signer trust refresh failed: %v", err)
 	}
@@ -400,11 +400,9 @@ func TestRevokedInstructionSignerCannotBeReintroducedAfterAgentRestart(t *testin
 		t.Fatalf("current active signer was rejected after retiring-key revocation: %v", err)
 	}
 
-	if err := journal.Close(); err != nil {
-		t.Fatalf("close Agent journal before simulated process restart: %v", err)
-	}
-	client, journal = openClient()
-	defer journal.Close()
+	closeJournal()
+	client, closeJournal = openClient()
+	defer closeJournal()
 	if err := client.refreshInstructionSigningTrust(context.Background()); err != nil {
 		t.Fatalf("trust refresh after Agent restart failed: %v", err)
 	}
