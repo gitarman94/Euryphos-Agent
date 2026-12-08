@@ -5,13 +5,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
 
+func privateAgentTestConfigPath(t *testing.T, filename string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatalf("restrict test Agent state directory: %v", err)
+	}
+	return filepath.Join(dir, filename)
+}
+
 func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "agent.json")
+	configPath := privateAgentTestConfigPath(t, "agent.json")
 	const deviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const jobID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const claimID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -108,7 +118,7 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 }
 
 func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "agent-cycle-acceptance.json")
+	configPath := privateAgentTestConfigPath(t, "agent-cycle-acceptance.json")
 	const deviceID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const jobID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const claimID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
