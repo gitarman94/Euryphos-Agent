@@ -54,8 +54,6 @@ type ForceCancelTombstone struct {
 	PersistedAt time.Time `json:"persisted_at"`
 }
 
-const agentNATSForceCancelKeyPrefix = "force_cancel:"
-
 var errAgentForceCancelRequested = errors.New("Agent Force cancel requested")
 
 type ClaimTombstone struct {
