@@ -216,11 +216,12 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 		t.Fatalf("agent polled for another job before resolving persisted work: %d polls", jobPolls)
 	}
 	if result["claim_id"] != "12345678-1234-4234-8234-123456789abc" ||
-		result["status"] != "failed" || result["error"] != "agent_interrupted_outcome_unknown" {
+		result["status"] != "indeterminate" || result["error"] != "agent_interrupted_outcome_unknown" {
 		t.Fatalf("unexpected interrupted-job result: %#v", result)
 	}
 	resultDetails, ok := result["result"].(map[string]any)
-	if !ok || !strings.Contains(fmt.Sprint(resultDetails["message"]), "not automatically repeated") {
+	if !ok || !strings.Contains(fmt.Sprint(resultDetails["message"]), "not automatically repeated") ||
+		!strings.Contains(fmt.Sprint(resultDetails["message"]), "indeterminate") {
 		t.Fatalf("interrupted-job result does not explain non-replay: %#v", result["result"])
 	}
 	savedBytes, err := os.ReadFile(configPath)
@@ -233,6 +234,93 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	}
 	if saved.PendingJob != nil {
 		t.Fatalf("successfully reported interrupted job was not cleared: %#v", saved.PendingJob)
+	}
+}
+
+func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "agent.json")
+	claimID := "12345678-1234-4234-8234-123456789abc"
+	pending := &PendingJob{
+		ID: "job-deadline",
+		ClaimID: claimID,
+		Action: "inventory.refresh",
+		Attempt: 1,
+		Phase: "accepted",
+		Payload: map[string]any{},
+	}
+	cfg := Config{
+		ServerURL: "http://127.0.0.1",
+		DeviceID: "device-test",
+		DeviceToken: "device-test-token",
+		IntervalSeconds: 30,
+		InventoryIntervalSeconds: 900,
+		PendingJob: pending,
+	}
+	if err := saveConfig(configPath, cfg); err != nil {
+		t.Fatalf("persist accepted job: %v", err)
+	}
+
+	var inventoryReached atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-deadline/result":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"recorded"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/force-cancellations":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[],"count":0}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-deadline/progress":
+			var event struct {
+				Sequence uint64 `json:"sequence"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+				t.Errorf("decode progress event: %v", err)
+				http.Error(w, "invalid progress", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "progress_recorded", "sequence": event.Sequence})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
+			inventoryReached.Store(true)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	cfg.ServerURL = server.URL
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := client.runClaimedJob(ctx, pending.Payload)
+	if err == nil {
+		t.Fatal("deadline-expired execution should leave a persisted result awaiting delivery")
+	}
+	if !inventoryReached.Load() {
+		t.Fatal("test did not reach an in-flight action request before the deadline")
+	}
+	savedBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read persisted Agent config: %v", err)
+	}
+	var saved Config
+	if err := json.Unmarshal(savedBytes, &saved); err != nil {
+		t.Fatalf("decode persisted Agent config: %v", err)
+	}
+	if saved.PendingJob == nil || saved.PendingJob.Phase != "reporting" ||
+		saved.PendingJob.Status != "indeterminate" ||
+		saved.PendingJob.Error != "agent_interrupted_outcome_unknown" {
+		t.Fatalf("deadline outcome was not durably recorded as indeterminate: %#v", saved.PendingJob)
+	}
+	details := saved.PendingJob.Result
+	if !strings.Contains(fmt.Sprint(details["message"]), "indeterminate") ||
+		!strings.Contains(fmt.Sprint(details["message"]), "not automatically repeated") {
+		t.Fatalf("deadline result does not explain uncertainty and non-replay: %#v", details)
 	}
 }
 
@@ -251,8 +339,9 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 			Action: "service.control",
 			Attempt: 2,
 			Phase: "reporting",
-			Status: "succeeded",
-			Result: map[string]any{"message": "completed once"},
+			Status: "indeterminate",
+			Result: map[string]any{"message": "action may have completed before Agent restart"},
+			Error: "agent_interrupted_outcome_unknown",
 		},
 	}
 	if err := saveConfig(configPath, cfg); err != nil {
@@ -311,11 +400,12 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 		t.Fatalf("result retry polled for new work or missed a report: polls=%d reports=%d", jobPolls, len(reports))
 	}
 	for i, report := range reports {
-		if report["claim_id"] != claimID || report["status"] != "succeeded" {
+		if report["claim_id"] != claimID || report["status"] != "indeterminate" ||
+			report["error"] != "agent_interrupted_outcome_unknown" {
 			t.Fatalf("report %d changed claim or outcome: %#v", i, report)
 		}
 		details, ok := report["result"].(map[string]any)
-		if !ok || details["message"] != "completed once" {
+		if !ok || details["message"] != "action may have completed before Agent restart" {
 			t.Fatalf("report %d changed persisted result: %#v", i, report["result"])
 		}
 	}

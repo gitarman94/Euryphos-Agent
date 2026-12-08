@@ -62,7 +62,7 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 ## Current Agent issues
 
 - [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): wait for Server [#106](https://github.com/gitarman94/Euryphos/issues/106) to use DEC-003 renewal settings. Generate a second local key/CSR, use only device mTLS, persist staged material idempotently and never replace the active identity during staging. Proof-of-possession/cutover/revocation is a separate milestone.
-- [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): verify Server accepts/audits `indeterminate`; then report uncertainty instead of confirmed failure when an interrupted action may have taken effect. Never replay unknown execution.
+- [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): Server HTTP/NATS result contracts accept and persist `indeterminate`, aggregate it as completed-with-errors, and audit the outcome. Agent main reports `indeterminate` for deadline expiry and restart from the persisted `executing` phase, preserves the stable `agent_interrupted_outcome_unknown` code through retries, and never replays the action. Earlier `starting` recovery remains a confirmed pre-execution failure.
 - [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
 - [Server #96](https://github.com/gitarman94/Euryphos/issues/96): Debian 13 Setup qualification and owner offline-trust-age decision. Live Setup/claim-path and Agent restart tests passed in Server #118/#120. Server #95 is closed.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
@@ -94,7 +94,7 @@ Check file paths against current main before relying on this map.
 2. Qualify Setup signer registration, activation/rotation, revocation, retry and restart on Debian 13 (#22/#96).
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Correct Server staged-renewal policy (#106), then implement Agent staged renewal (#47).
-5. Implement Agent #48 after Server result-contract confirmation.
+5. Continue P3.1.1e after Agent #48's indeterminate outcome contract; keep certificate active-identity cutover as a separate milestone.
 6. Qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow (#22/#53); migrate normal claim/start/presence/inventory through P3.1.1e.
 7. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
 

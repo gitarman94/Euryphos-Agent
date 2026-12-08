@@ -106,6 +106,20 @@ func TestAgentNATSJobResultEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) {
 		result.Status != "succeeded" || result.Type != agentNATSJobResultType {
 		t.Fatalf("NATS job result correlation = %+v", result)
 	}
+	indeterminate := *pending
+	indeterminate.Status = "indeterminate"
+	indeterminate.Error = "agent_interrupted_outcome_unknown"
+	indeterminatePayload, err := encodeAgentNATSJobResult(&indeterminate, deviceID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("encode indeterminate NATS result: %v", err)
+	}
+	var indeterminateMessage agentNATSJobResultMessage
+	if err := json.Unmarshal(indeterminatePayload, &indeterminateMessage); err != nil {
+		t.Fatal(err)
+	}
+	if indeterminateMessage.Status != "indeterminate" || indeterminateMessage.Error != "agent_interrupted_outcome_unknown" {
+		t.Fatalf("NATS envelope changed indeterminate result: %+v", indeterminateMessage)
+	}
 	if _, err := encodeAgentNATSJobResult(pending, deviceID, time.Time{}); err == nil {
 		t.Fatal("zero emission time was accepted")
 	}

@@ -1030,10 +1030,10 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		}
 	}
 	if ctx.Err() != nil && !forceCancelCause {
-		state = "failed"
+		state = "indeterminate"
 		failureCode = "agent_interrupted_outcome_unknown"
 		result = map[string]any{
-			"message": "The job execution deadline expired before a confirmed result. The action was not automatically repeated because its outcome may be unknown.",
+			"message": "The job execution deadline expired before a confirmed result. The action may have taken effect; its outcome is indeterminate and it was not automatically repeated.",
 		}
 	}
 	stopHeartbeat()
@@ -1281,13 +1281,21 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	if pending.Phase != "received" && pending.Phase != "starting" && pending.Phase != "executing" {
 		return fmt.Errorf("unknown persisted job phase %q", pending.Phase)
 	}
-	// The agent may have stopped before the action began or after the action
-	// took effect but before its result was durably saved. Without a local
-	// execution journal it is unsafe to replay, so record an uncertain failure.
-	pending.Status = "failed"
-	pending.Error = "agent_interrupted_outcome_unknown"
-	pending.Result = map[string]any{
-		"message": "The agent restarted with an unfinished delivery. Its execution outcome is unknown, so the action was not automatically repeated.",
+	// The executing phase is persisted before invoking the action. If recovery
+	// finds that phase, the action may have taken effect without a durable result.
+	// Earlier phases are known not to have entered execution and remain failures.
+	if pending.Phase == "executing" {
+		pending.Status = "indeterminate"
+		pending.Error = "agent_interrupted_outcome_unknown"
+		pending.Result = map[string]any{
+			"message": "The Agent restarted while this action was executing. It may have taken effect, but no terminal result was durably recorded; it was not automatically repeated because its outcome is indeterminate.",
+		}
+	} else {
+		pending.Status = "failed"
+		pending.Error = "agent_interrupted_before_execution"
+		pending.Result = map[string]any{
+			"message": "The Agent restarted before this action entered execution. The action was not run and was not automatically replayed.",
+		}
 	}
 	pending.Phase = "reporting"
 	if err := c.persistConfig(); err != nil {

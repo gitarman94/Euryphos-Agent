@@ -57,6 +57,9 @@ jobs:
           grep -Fq 'agent_api_url: $agent_api_url' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
+          grep -Fq 'pending.Status = "indeterminate"' cmd/euryphos-agent/main.go
+          grep -Fq 'state = "indeterminate"' cmd/euryphos-agent/main.go
+          grep -Fq 'TestRunClaimedJobDeadlinePersistsIndeterminateOutcome' cmd/euryphos-agent/cycle_test.go
           grep -Fq -- '--enroll-once --nats-bootstrap' scripts/install.sh
           grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
           grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
