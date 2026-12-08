@@ -1370,3 +1370,12 @@ Old Agent PR #11 contains a useful reference implementation (separate protected 
 Server policy conflict found during review: DEC-003 specifies a customer-configurable renewal window with a 90-day default, while merged Server PR #50 currently uses a fixed 30-day constant. Server issue #106 tracks reconciliation. The Agent implementation must consume the Server-configured eligibility/policy and must not introduce an independent 30-day default.
 
 Staging must remain separate from proof-of-possession activation, active key/certificate cutover and revocation. No automatic cutover is authorized by the merged server staging API.
+
+
+## 2026-12-08 — P0.3.3 Server expiry enforcement and Agent integration test follow-up
+
+Server PR #104 has merged and passed Go validation, FOSS supply-chain and pinned-NATS live-enrollment CI. The Server now supports optional signed absolute delivery expiry, with expiry disabled unless `jobs.delivery_ttl_seconds` is explicitly configured. It rejects late durable acceptance and signer-revoked claims with audited expired outcomes.
+
+Agent PR #45 is the clean current-main reimplementation of the live pinned-NATS bootstrap enrollment test. CI previously exposed a test-harness defect: the native listener readiness helper expects a TCP host:port, but was given an `nats://` URL. The test now passes the explicit `127.0.0.1:<port>` address. The corrected commit is `66f4069038e68dd715ea94cad153ca1fe77b311b`; push and pull-request CI are running. Do not merge until both workflows pass.
+
+The Agent identity-boundary fix is already merged in PR #46. The remaining P0.3 cross-repository delivery-expiry qualification is still open: Agent signed-manifest verification, durable acceptance/restart/replay, expiry boundary behavior and stale broker redelivery must be tested together. Server delivery TTL is disabled by default; Agent must not invent an independent TTL default.
