@@ -61,8 +61,8 @@ See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/d
 
 ## Current Agent issues
 
-- [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): wait for Server [#106](https://github.com/gitarman94/Euryphos/issues/106) to use DEC-003 renewal settings. Generate a second local key/CSR, use only device mTLS, persist staged material idempotently and never replace the active identity during staging. Proof-of-possession/cutover/revocation is a separate milestone.
-- [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): Server HTTP/NATS result contracts accept and persist `indeterminate`, aggregate it as completed-with-errors, and audit the outcome. Agent main reports `indeterminate` for deadline expiry and restart from the persisted `executing` phase, preserves the stable `agent_interrupted_outcome_unknown` code through retries, and never replays the action. Earlier `starting` recovery remains a confirmed pre-execution failure.
+- [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): Server #106's policy is now present on Server main: endpoint leaf lifetime defaults to 365 days and renewal eligibility defaults to a customer-configurable 90-day window. Agent main still has no staged-renewal client; implement a separate protected replacement key/CSR, use only device mTLS, validate the idempotent Server receipt and preserve the active identity. Proof-of-possession/cutover/revocation is a later milestone.
+- [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): implemented on Agent main (latest commit [4192799](https://github.com/gitarman94/Euryphos-Agent/commit/41927994cc83d1f80f0e4334457e82f7163db0d2)); full Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks passed. Server HTTP/NATS result paths persist `indeterminate`, aggregate it as completed-with-errors and audit the exact outcome. Deadline expiry and restart from `executing` report indeterminate; earlier `starting` recovery remains a confirmed pre-execution failure. Reporting retries preserve the stable error and result and never replay the action.
 - [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
 - [Server #96](https://github.com/gitarman94/Euryphos/issues/96): Debian 13 Setup qualification and owner offline-trust-age decision. Live Setup/claim-path and Agent restart tests passed in Server #118/#120. Server #95 is closed.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
@@ -93,8 +93,8 @@ Check file paths against current main before relying on this map.
 1. Complete Debian 13 Setup qualification and obtain the offline-trust-age owner decision; live Setup-driven revocation and Agent restart tests are merged in Server #118/#120.
 2. Qualify Setup signer registration, activation/rotation, revocation, retry and restart on Debian 13 (#22/#96).
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
-4. Correct Server staged-renewal policy (#106), then implement Agent staged renewal (#47).
-5. Continue P3.1.1e after Agent #48's indeterminate outcome contract; keep certificate active-identity cutover as a separate milestone.
+4. Implement Agent #47 staged certificate renewal against Server #106's existing configurable 365-day lifetime and 90-day eligibility defaults; active-identity proof-of-possession/cutover remains separate.
+5. Continue P3.1.1e check-in/policy sync after the completed Agent #48 outcome work.
 6. Qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow (#22/#53); migrate normal claim/start/presence/inventory through P3.1.1e.
 7. Complete real Debian 13 and Windows endpoint qualification before broad release claims.
 
