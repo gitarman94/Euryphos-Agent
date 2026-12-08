@@ -390,11 +390,29 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("first result submission should fail while the server is unavailable")
 	}
-	if client.cfg.PendingJob == nil || client.cfg.PendingJob.Phase != "reporting" {
-		t.Fatalf("failed result submission did not preserve reporting state: %#v", client.cfg.PendingJob)
+	if client.cfg.PendingJob == nil || client.cfg.PendingJob.Phase != "reporting" ||
+		client.cfg.PendingJob.Status != "indeterminate" ||
+		client.cfg.PendingJob.Error != "agent_interrupted_outcome_unknown" {
+		t.Fatalf("failed result submission did not preserve the indeterminate reporting state: %#v", client.cfg.PendingJob)
 	}
+	persistedBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read reporting journal before simulated Agent restart: %v", err)
+	}
+	var restartedConfig Config
+	if err := json.Unmarshal(persistedBytes, &restartedConfig); err != nil {
+		t.Fatalf("decode reporting journal after simulated Agent restart: %v", err)
+	}
+	if restartedConfig.PendingJob == nil ||
+		restartedConfig.PendingJob.Status != "indeterminate" ||
+		restartedConfig.PendingJob.Error != "agent_interrupted_outcome_unknown" ||
+		restartedConfig.PendingJob.NATSResultMessageID == "" {
+		t.Fatalf("restart did not preserve the complete indeterminate result journal: %#v", restartedConfig.PendingJob)
+	}
+	restartedConfig.ServerURL = server.URL
+	client = &Client{cfg: restartedConfig, http: server.Client(), configPath: configPath}
 	if err := client.cycle(context.Background()); err != nil {
-		t.Fatalf("retry persisted result: %v", err)
+		t.Fatalf("retry persisted indeterminate result after simulated Agent restart: %v", err)
 	}
 	if jobPolls != 0 || len(reports) != 2 {
 		t.Fatalf("result retry polled for new work or missed a report: polls=%d reports=%d", jobPolls, len(reports))
