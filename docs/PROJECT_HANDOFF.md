@@ -5,7 +5,7 @@
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
 
-This file is the compact Agent engineering handoff. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository active task list; the Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is authoritative for owner-approved requirements and unresolved decisions. Do not duplicate that decision table or full PR history here.
+This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository source of truth for scope, decisions, dependencies and active work. Keep implementation history in GitHub.
 
 ## Product intent and boundaries
 
@@ -52,19 +52,20 @@ Keep the HTTPS compatibility path until each NATS replacement has versioned mess
 
 ## P0.3 implementation status
 
-- **Implemented:** claim-bound signed expiry, protected ML-DSA-87 signer storage/registry, Server enforcement, Agent trust synchronization and encrypted persistence, and idempotent durable acceptance (Server #97–#104; Agent #40–#44).
-- **Boundary tests complete:** Server #109 and Agent #49 cover immediately before, exactly at and after expiry using deterministic clocks; already accepted work remains valid after the deadline. Required Server Go, Server pinned-NATS and Agent Go workflows passed.
-- **Still open:** paired actual Agent + Server + pinned-NATS lost-ACK/restart/replay/stale-notification/signer-revocation qualification [Server #95], Setup signer initialization/registration/activation/rotation/revocation and the owner decision on maximum offline trust age [Server #96].
-- Delivery TTL remains disabled unless explicitly configured. An Agent timestamp does not override the Server's durable-acceptance clock.
+- **Implemented:** claim-bound durable acceptance, protected ML-DSA-87 signer custody/registry, Server signed-expiry enforcement, Agent trust synchronization/verification and encrypted persistence, plus Setup registration/activation/rotation/revocation workflow (Server #97–#104, #111; Agent #40–#44).
+- **P0.3.1 / Server #95 complete and closed:** deterministic Server #109 and Agent #49 before/at/after expiry tests use injected clocks. The paired actual Agent + Server + pinned-NATS run covers lost receipts, Agent/Server/broker restart and replay; required CI passed.
+- **Agent trust regression merged:** Agent PR [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) tests device-mTLS trust removal, rejects a new claim signed by a removed signer, preserves active signer acceptance, reopens the encrypted journal and rejects stale trust reintroduction. Go validation, Windows process-tree and supply-chain workflows passed.
+- **Still open / Server #96:** pair an actual Server rotation/revocation with the Agent authenticated refresh and claim path; qualify Setup lifecycle retries/restart on reference Debian 13; obtain the owner decision for maximum offline signer-trust age and fail-closed behavior. No default has been invented.
+- Delivery TTL remains disabled unless explicitly configured. Agent-supplied time does not override the Server durable-acceptance clock.
 
-See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md#p03--correct-instruction-lifecycle-before-expanding-execution) for the acceptance criteria and current issue state.
+See the [Server P0.3 backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md#p03--correct-instruction-lifecycle-before-expanding-execution) for current acceptance gates.
 
 ## Current Agent issues
 
 - [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): wait for Server [#106](https://github.com/gitarman94/Euryphos/issues/106) to use DEC-003 renewal settings. Generate a second local key/CSR, use only device mTLS, persist staged material idempotently and never replace the active identity during staging. Proof-of-possession/cutover/revocation is a separate milestone.
 - [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): verify Server accepts/audits `indeterminate`; then report uncertainty instead of confirmed failure when an interrupted action may have taken effect. Never replay unknown execution.
 - [Server #53](https://github.com/gitarman94/Euryphos/issues/53): make NATS bootstrap the supported installer default; no silent HTTPS fallback.
-- [Server #95/#96](https://github.com/gitarman94/Euryphos/issues/95): paired signed expiry/trust Setup qualification.
+- [Server #96](https://github.com/gitarman94/Euryphos/issues/96): paired Server/Agent signer-revocation qualification, Debian 13 Setup qualification and owner offline-trust-age decision. Server #95 is closed.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
 
 ## Platform and release boundaries
