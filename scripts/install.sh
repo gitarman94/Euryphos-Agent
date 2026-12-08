@@ -441,7 +441,7 @@ show_completion() {
   if jq -e '.device_id | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null 2>&1; then
     printf '  Device:   enrolled and approved\n'
   else
-    warn "Enrollment is not confirmed. Rerun install with the deployment bootstrap credential; the service will not start without a device credential."
+    warn "Enrollment is not confirmed. Rerun install with the NATS broker settings and deployment credential; the service will not start without a device credential."
   fi
 }
 
@@ -528,10 +528,10 @@ run_install_or_upgrade() {
     systemctl enable "$SERVICE_NAME" >/dev/null
   fi
 
-  if [[ "$mode" == "upgrade" && "$was_active" -eq 1 ]]; then
+  if [[ ( "$mode" == "upgrade" || "$mode" == "repair" ) && "$was_active" -eq 1 ]]; then
     if ! systemctl restart "$SERVICE_NAME"; then
       restore_previous_version "$previous_target" "$was_active" "$was_enabled"
-      die "New agent failed to restart; previous version restored."
+      die "Agent failed to restart; previous version restored where available."
     fi
   elif [[ "$mode" == "upgrade" && "$was_active" -eq 0 ]]; then
     ok "Previous service was stopped; upgrade preserved its stopped state"
