@@ -72,8 +72,28 @@ jobs:
           grep -Fq 'TestAgentNATSBootstrapCredentialValidation' cmd/euryphos-agent/nats_transport_test.go
           grep -Fq 'TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC' cmd/euryphos-agent/nats_transport_test.go
           grep -Fq 'TestAgentNATSInboxIsPerSessionAndNarrowlyScoped' cmd/euryphos-agent/nats_transport_test.go
+          grep -Fq 'TestAgentNATSBootstrapEnrollmentAgainstPinnedServer' cmd/euryphos-agent/nats_enrollment_integration_test.go
       - name: Check tests
         run: go test ./...
+
+
+      - name: Run real Agent NATS bootstrap against pinned NATS Server
+        shell: bash
+        run: |
+          nats_dir="${RUNNER_TEMP}/nats-agent-integration"
+          mkdir -p "$nats_dir"
+          archive="$nats_dir/nats-server-v2.15.3-linux-amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$nats_dir"
+          nats_bin="$(find "$nats_dir" -type f -name nats-server -print -quit)"
+          test -n "$nats_bin"
+          chmod 0755 "$nats_bin"
+          EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
+            go test ./cmd/euryphos-agent -run '^TestAgentNATSBootstrapEnrollmentAgainstPinnedServer$' -count=1 -v
+
       - name: Run vet
         run: go vet ./...
       - name: Build Linux agent
