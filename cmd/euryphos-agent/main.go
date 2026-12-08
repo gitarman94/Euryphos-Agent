@@ -619,6 +619,11 @@ func (c *Client) cycle(ctx context.Context) error {
 		return c.resumePendingJob(ctx)
 	}
 
+	inboxSnapshot, err := c.natsInboxSnapshot()
+	if err != nil {
+		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
+	}
+
 	var next struct {
 		Job *struct {
 			ID                       string          `json:"id"`
