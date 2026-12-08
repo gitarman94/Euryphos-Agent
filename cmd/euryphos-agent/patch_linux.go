@@ -88,11 +88,11 @@ func patchAction(ctx context.Context, action string) (map[string]any, error) {
 }
 
 func runPatchManagerCommand(ctx context.Context, name string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, name, args...)
+	command := exec.Command(name, args...)
 	output := &cappedCommandOutput{limit: maxPatchCommandOutput}
 	command.Stdout = output
 	command.Stderr = output
-	err := command.Run()
+	err := runProcessTree(ctx, command)
 	if err == nil { return output.String(), nil }
 	// These package managers use non-zero exit codes to report that updates
 	// are available (dnf=100, pacman -Qu=1). They are successful scans.
