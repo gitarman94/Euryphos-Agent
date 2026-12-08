@@ -19,9 +19,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
-	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
@@ -39,15 +39,15 @@ type PendingJob struct {
 	ClaimID             string              `json:"claim_id"`
 	Action              string              `json:"action"`
 	Attempt             int                 `json:"attempt"`
-	Payload                    map[string]any      `json:"payload,omitempty"`
-	DeliveryExpiryManifest     []byte              `json:"delivery_expiry_manifest,omitempty"`
-	DeliveryExpirySignature    []byte              `json:"delivery_expiry_signature,omitempty"`
-	DeliverySignerKeyID        string              `json:"delivery_signer_key_id,omitempty"`
-	DeliverySignerPublicKey    []byte              `json:"delivery_signer_public_key,omitempty"`
-	DeliverySignerFingerprint  string              `json:"delivery_signer_fingerprint,omitempty"`
-	DeliverySignerStatus       string              `json:"delivery_signer_status,omitempty"`
-	AcceptanceID               string              `json:"acceptance_id,omitempty"`
-	AcceptedAt                 string              `json:"accepted_at,omitempty"`
+	Payload                   map[string]any       `json:"payload,omitempty"`
+	DeliveryExpiryManifest    []byte               `json:"delivery_expiry_manifest,omitempty"`
+	DeliveryExpirySignature   []byte               `json:"delivery_expiry_signature,omitempty"`
+	DeliverySignerKeyID       string               `json:"delivery_signer_key_id,omitempty"`
+	DeliverySignerPublicKey   []byte               `json:"delivery_signer_public_key,omitempty"`
+	DeliverySignerFingerprint string               `json:"delivery_signer_fingerprint,omitempty"`
+	DeliverySignerStatus      string               `json:"delivery_signer_status,omitempty"`
+	AcceptanceID              string               `json:"acceptance_id,omitempty"`
+	AcceptedAt                string               `json:"accepted_at,omitempty"`
 	Phase               string              `json:"phase"`
 	Status              string              `json:"status,omitempty"`
 	Result              map[string]any      `json:"result,omitempty"`
@@ -598,6 +598,15 @@ func (c *Client) cycle(ctx context.Context) error {
 	// a job interrupted during execution is reported as uncertain rather than
 	// silently executed again after an agent restart.
 	if c.cfg.PendingJob != nil {
+		// A received signed claim without a persisted acceptance ID has not
+		// crossed the durable acceptance boundary. Refresh trust before retrying
+		// acceptance after restart so a just-revoked key cannot be newly accepted.
+		if c.cfg.PendingJob.Phase == "received" && c.cfg.PendingJob.AcceptanceID == "" &&
+			len(c.cfg.PendingJob.DeliveryExpiryManifest) > 0 {
+			if err := c.refreshInstructionSigningTrust(ctx); err != nil {
+				return fmt.Errorf("refresh instruction signer trust before resuming an unaccepted claim: %w", err)
+			}
+		}
 		return c.resumePendingJob(ctx)
 	}
 
@@ -913,9 +922,17 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	}
 	if len(pending.DeliveryExpiryManifest) > 0 || len(pending.DeliveryExpirySignature) > 0 {
 		if pending.AcceptanceID == "" && pending.Phase == "received" {
-			if err := c.verifyPendingDeliveryExpiry(pending, true); err != nil {
-				return fmt.Errorf("signed delivery expired or failed verification before durable acceptance: %w", err)
+			trustedKey, err := c.verifyNewDeliveryExpiry(
+				pending.DeliveryExpiryManifest, pending.DeliveryExpirySignature,
+				pending.ID, pending.ClaimID, time.Now().UTC())
+			if err != nil {
+				return fmt.Errorf("signed delivery expired or failed current-trust verification before durable acceptance: %w", err)
 			}
+			if trustedKey.KeyID != pending.DeliverySignerKeyID ||
+				trustedKey.FingerprintSHA256 != pending.DeliverySignerFingerprint {
+				return errors.New("pending delivery signer no longer matches the current authenticated trust snapshot")
+			}
+			pending.DeliverySignerStatus = trustedKey.Status
 		} else {
 			// An existing acceptance ID may represent a Server commit whose
 			// acknowledgement was lost. Re-verify the exact signed bytes using
