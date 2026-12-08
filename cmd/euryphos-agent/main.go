@@ -76,9 +76,13 @@ type ClaimTombstone struct {
 type HTTPStatusError struct {
 	StatusCode int
 	Path       string
+	Code       string
 }
 
 func (e *HTTPStatusError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("server returned HTTP %d for %s: %s", e.StatusCode, e.Path, e.Code)
+	}
 	return fmt.Sprintf("server returned HTTP %d for %s", e.StatusCode, e.Path)
 }
 
@@ -589,9 +593,20 @@ func (c *Client) cycle(ctx context.Context) error {
 	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
-		c.lastDeviceCertificateAttempt = time.Now()
-		if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate:", err)
+		_, hadCertificate, inspectErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+		if inspectErr != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate:", inspectErr)
+		} else {
+			c.lastDeviceCertificateAttempt = time.Now()
+			if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
+				fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate:", err)
+			} else if hadCertificate && c.cfg.AgentAPIURL != "" {
+				if err := c.stageEndpointDeviceCertificateRenewal(ctx); err != nil {
+					// The Server owns renewal eligibility. A staging outage must
+					// not interrupt normal Agent heartbeats or job delivery.
+					fmt.Fprintln(os.Stderr, "Euryphos staged endpoint certificate renewal deferred:", err)
+				}
+			}
 		}
 	}
 	// A persisted job always takes precedence over a new poll. In particular,
@@ -1639,7 +1654,11 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return &HTTPStatusError{StatusCode: res.StatusCode, Path: path}
+		var failure struct {
+			Code string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 8<<10)).Decode(&failure)
+		return &HTTPStatusError{StatusCode: res.StatusCode, Path: path, Code: failure.Code}
 	}
 	if out != nil {
 		return json.NewDecoder(res.Body).Decode(out)

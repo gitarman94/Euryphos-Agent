@@ -57,6 +57,11 @@ jobs:
           grep -Fq 'agent_api_url: $agent_api_url' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
+          grep -Fq 'func (c *Client) stageEndpointDeviceCertificateRenewal' cmd/euryphos-agent/device_certificate_renewal.go
+          grep -Fq 'device_certificate_renewal_not_due' cmd/euryphos-agent/device_certificate_renewal.go
+          grep -Fq 'TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently' cmd/euryphos-agent/device_certificate_renewal_test.go
+          grep -Fq 'ClientAuth: tls.RequireAnyClientCert' cmd/euryphos-agent/device_certificate_renewal_test.go
+          ! grep -Eq '30 \* 24|90 \* 24' cmd/euryphos-agent/device_certificate_renewal.go
           grep -Fq 'pending.Status = "indeterminate"' cmd/euryphos-agent/main.go
           grep -Fq 'state = "indeterminate"' cmd/euryphos-agent/main.go
           grep -Fq 'TestRunClaimedJobDeadlinePersistsIndeterminateOutcome' cmd/euryphos-agent/cycle_test.go
