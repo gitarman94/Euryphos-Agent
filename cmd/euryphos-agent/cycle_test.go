@@ -286,7 +286,14 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "progress_recorded", "sequence": event.Sequence})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
 			inventoryReached.Store(true)
-			<-r.Context().Done()
+			// The deadline should cancel the client request and release this
+			// handler. Keep a bounded fallback so a transport regression cannot
+			// leave httptest.Server.Close blocked forever.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+			w.WriteHeader(http.StatusGatewayTimeout)
 		default:
 			http.NotFound(w, r)
 		}
