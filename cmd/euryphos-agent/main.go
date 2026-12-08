@@ -750,6 +750,18 @@ func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForc
 	return c.reportForceCancelOutcome(ctx,control,"already_completed","No matching local execution remains; the original claim result was already retired from the Agent journal.")
 }
 
+func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *PendingJob,outcome,detail string)error{
+	if c==nil||c.journal==nil||pending==nil{return nil}
+	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return err}
+	for _,key:=range keys{
+		var tombstone agentNATSJobForceCancelMessage
+		found,err:=c.journal.GetJSON(key,&tombstone);if err!=nil{return err};if !found{continue}
+		if tombstone.JobID!=pending.ID||tombstone.ClaimID!=pending.ClaimID{continue}
+		if err:=c.reportForceCancelOutcome(ctx,tombstone,outcome,detail);err!=nil{return err}
+	}
+	return nil
+}
+
 func (c *Client) reconcileForceCancellations(ctx context.Context)error{
 	if c==nil||ctx==nil{return errors.New("Force cancel reconciliation requires Agent and context")}
 	var queue struct{Items []agentNATSJobForceCancelMessage `json:"items"`}
@@ -871,13 +883,15 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job execution phase before action: %w", err)
 	}
 
-	stopHeartbeat := c.startJobHeartbeat(ctx, pending, 30*time.Second)
+	executionCtx, cancelExecution := context.WithCancelCause(ctx)
+	c.registerActiveJob(pending,cancelExecution)
+	stopHeartbeat := c.startJobHeartbeat(executionCtx, pending, 30*time.Second)
 	_ = c.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution.")
 	_ = c.reportJobProgress(ctx, pending, "executing", "The requested action is executing.")
 	var state, failureCode string
 	var result map[string]any
 	if pending.Action == "inventory.refresh" {
-		if err := c.uploadInventory(ctx); err != nil {
+		if err := c.uploadInventory(executionCtx); err != nil {
 			state = "failed"
 			failureCode = "inventory_refresh_failed"
 			result = map[string]any{"message": err.Error()}
@@ -887,9 +901,24 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 			result = map[string]any{"message": "Inventory refreshed"}
 		}
 	} else {
-		state, result, failureCode = executeAction(ctx, pending.Action, payload)
+		state, result, failureCode = executeAction(executionCtx, pending.Action, payload)
 	}
-	if ctx.Err() != nil {
+	c.clearActiveJob(pending)
+	forceCancelCause := errors.Is(context.Cause(executionCtx),errAgentForceCancelRequested)
+	if forceCancelCause {
+		if resultFlag,_:=result["force_cancel_terminated"].(bool);resultFlag || pending.Action=="inventory.refresh" {
+			state="cancelled"
+			failureCode="force_cancelled"
+			result=map[string]any{"message":"The Agent confirmed the active instruction stopped after administrator Force cancel."}
+		} else if state=="succeeded" {
+			// The action completed before the cancellation took effect. Preserve
+			// the original result and report already-completed, not stopped.
+		} else {
+			failureCode="force_cancel_process_stop_failed"
+			result=map[string]any{"message":"The Agent could not confirm termination of the managed process tree after Force cancel."}
+		}
+	}
+	if ctx.Err() != nil && !forceCancelCause {
 		state = "failed"
 		failureCode = "agent_interrupted_outcome_unknown"
 		result = map[string]any{
@@ -897,6 +926,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		}
 	}
 	stopHeartbeat()
+	cancelExecution(context.Canceled)
 	pending.Status = state
 	pending.Result = result
 	pending.Error = failureCode
@@ -908,7 +938,17 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 		return fmt.Errorf("persist job result before reporting: %w", persistErr)
 	}
 	_ = c.reportJobProgress(ctx, pending, "reporting", "Execution returned an outcome; preparing the result report.")
-	return c.reportPendingJob(ctx)
+	if err:=c.reportPendingJob(ctx);err!=nil{return err}
+	forceOutcome:="already_completed"
+	forceDetail:="The original action completed and its terminal result was preserved."
+	if pending.Error=="force_cancelled"{
+		forceOutcome="stopped"
+		forceDetail="The Agent confirmed the managed execution was terminated after Force cancel."
+	}else if pending.Error=="force_cancel_process_stop_failed"{
+		forceOutcome="failed"
+		forceDetail="The Agent could not confirm that the managed process tree stopped."
+	}
+	return c.completeForceCancelTombstones(ctx,pending,forceOutcome,forceDetail)
 }
 
 func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, stage, message string) error {
@@ -1034,6 +1074,11 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 				_ = c.request(deviceCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
 					c.heartbeatData(), nil, c.cfg.DeviceToken)
 				deviceCancel()
+				cancelPollCtx,cancelPollCancel:=context.WithTimeout(heartbeatCtx,5*time.Second)
+				if err:=c.reconcileForceCancellations(cancelPollCtx);err!=nil&&heartbeatCtx.Err()==nil{
+					fmt.Fprintln(os.Stderr,"Euryphos Agent Force cancel check:",err)
+				}
+				cancelPollCancel()
 
 				jobCtx, jobCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
 				var heartbeatErr error
