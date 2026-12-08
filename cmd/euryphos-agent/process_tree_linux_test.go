@@ -74,7 +74,7 @@ func TestRunManagedProcessPreservesNaturalExitWhenForceCancelArrivesAfterExit(t 
 		raw, err := os.ReadFile(pidFile)
 		if err == nil {
 			parentPID, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
-			if parentPID > 0 && errors.Is(syscall.Kill(parentPID, 0), syscall.ESRCH) {
+			if parentPID > 0 && syscall.Kill(parentPID, 0) == syscall.ESRCH {
 				break
 			}
 		}
@@ -83,7 +83,7 @@ func TestRunManagedProcessPreservesNaturalExitWhenForceCancelArrivesAfterExit(t 
 	if parentPID <= 0 {
 		t.Fatal("managed process did not write its PID")
 	}
-	if err := syscall.Kill(parentPID, 0); !errors.Is(err, syscall.ESRCH) {
+	if err := syscall.Kill(parentPID, 0); err != syscall.ESRCH {
 		t.Fatalf("managed process %d has not exited and been reaped: %v", parentPID, err)
 	}
 
