@@ -121,7 +121,7 @@ authorization {
 		_ = command.Process.Kill()
 		<-serverDone
 	})
-	waitAgentNATSTestListener(t, nativeURL, serverDone, &serverErr, &serverOutput)
+	waitAgentNATSTestListener(t, fmt.Sprintf("127.0.0.1:%d", nativePort), serverDone, &serverErr, &serverOutput)
 	waitAgentNATSTestListener(t, fmt.Sprintf("127.0.0.1:%d", websocketPort), serverDone, &serverErr, &serverOutput)
 
 	master, err := nats.Connect(nativeURL,
