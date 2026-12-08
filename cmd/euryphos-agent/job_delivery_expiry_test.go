@@ -272,3 +272,61 @@ func signInstructionExpiryForAgentTest(privateKey *mldsa.PrivateKey, keyID strin
 		Signature: base64.StdEncoding.EncodeToString(signature),
 	}, nil
 }
+
+func TestPendingDeliveryExpiryUsesExactDeadlineBoundary(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deviceID = "device_expiry_boundary"
+	const jobID = "job-expiry-boundary"
+	const claimID = "claim-expiry-boundary"
+	const keyID = "server-key-boundary"
+	base := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	expiresAt := base.Add(30 * time.Second)
+	manifest := signing.InstructionExpiryManifest{
+		Version: 1, DeviceID: deviceID, JobID: jobID, ClaimID: claimID,
+		ExpiresAt: expiresAt.Format(time.RFC3339Nano),
+	}
+	manifestBytes, err := signing.CanonicalInstructionExpiry(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached, err := signInstructionExpiryForAgentTest(key, keyID, manifestBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signatureBytes, err := json.Marshal(detached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := key.PublicKey().Bytes()
+	pending := &PendingJob{
+		ID: jobID, ClaimID: claimID, Phase: "received",
+		DeliveryExpiryManifest: manifestBytes,
+		DeliveryExpirySignature: signatureBytes,
+		DeliverySignerKeyID: keyID,
+		DeliverySignerPublicKey: publicKey,
+		DeliverySignerFingerprint: fingerprintMLDSAPublicKey(publicKey),
+		DeliverySignerStatus: "active",
+	}
+	client := &Client{cfg: Config{DeviceID: deviceID}}
+
+	if err := client.verifyPendingDeliveryExpiryAt(pending, true, expiresAt.Add(-time.Nanosecond)); err != nil {
+		t.Fatalf("claim immediately before expiry was rejected: %v", err)
+	}
+	if err := client.verifyPendingDeliveryExpiryAt(pending, true, expiresAt); err == nil {
+		t.Fatal("claim exactly at the expiry boundary was accepted")
+	}
+	if err := client.verifyPendingDeliveryExpiryAt(pending, true, expiresAt.Add(time.Nanosecond)); err == nil {
+		t.Fatal("claim immediately after expiry was accepted")
+	}
+
+	// A claim whose durable acceptance was already committed may be re-verified
+	// after expiry; only its signature and identity binding are rechecked.
+	pending.Phase = "accepted"
+	pending.AcceptanceID = "acceptance-before-expiry"
+	if err := client.verifyPendingDeliveryExpiryAt(pending, false, expiresAt.Add(time.Hour)); err != nil {
+		t.Fatalf("previously accepted claim was rejected after expiry: %v", err)
+	}
+}

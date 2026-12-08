@@ -68,6 +68,13 @@ func (c *Client) verifyNewDeliveryExpiry(manifestBytes, signatureBytes []byte,
 // decide whether that original request was recorded before expiry. A Server
 // confirmed accepted claim remains valid after its delivery deadline.
 func (c *Client) verifyPendingDeliveryExpiry(pending *PendingJob, checkDeadline bool) error {
+	return c.verifyPendingDeliveryExpiryAt(pending, checkDeadline, time.Now().UTC())
+}
+
+// verifyPendingDeliveryExpiryAt makes the delivery deadline an explicit input
+// so exact expiry-boundary and restart/retry behavior can be tested without
+// sleeps or wall-clock races. Production callers use verifyPendingDeliveryExpiry.
+func (c *Client) verifyPendingDeliveryExpiryAt(pending *PendingJob, checkDeadline bool, now time.Time) error {
 	if c == nil || pending == nil || len(pending.DeliveryExpiryManifest) == 0 ||
 		len(pending.DeliveryExpirySignature) == 0 {
 		return errors.New("pending job has no complete signed delivery expiry")
@@ -91,7 +98,7 @@ func (c *Client) verifyPendingDeliveryExpiry(pending *PendingJob, checkDeadline 
 	}
 	if checkDeadline {
 		expiresAt, err := time.Parse(time.RFC3339Nano, manifest.ExpiresAt)
-		if err != nil || !time.Now().UTC().Before(expiresAt) {
+		if err != nil || !now.UTC().Before(expiresAt) {
 			return errors.New("instruction delivery expired before durable acceptance")
 		}
 	}
