@@ -808,7 +808,8 @@ func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplay(t *testin
 				http.Error(w,"invalid result",http.StatusBadRequest)
 				return
 			}
-			if result.ClaimID!=claimID||result.Status!="failed"||result.Error!="agent_interrupted_outcome_unknown"||
+			if result.ClaimID!=claimID||result.Status!="indeterminate"||result.Error!="agent_interrupted_outcome_unknown"||
+				!strings.Contains(fmt.Sprint(result.Result["message"]),"indeterminate")||
 				!strings.Contains(fmt.Sprint(result.Result["message"]),"not automatically repeated"){
 				t.Errorf("restart did not report uncertain, non-replayed outcome: %+v",result)
 			}
