@@ -1379,3 +1379,8 @@ Server PR #104 has merged and passed Go validation, FOSS supply-chain and pinned
 Agent PR #45 is the clean current-main reimplementation of the live pinned-NATS bootstrap enrollment test. CI previously exposed a test-harness defect: the native listener readiness helper expects a TCP host:port, but was given an `nats://` URL. The test now passes the explicit `127.0.0.1:<port>` address. The corrected commit is `66f4069038e68dd715ea94cad153ca1fe77b311b`; push and pull-request CI are running. Do not merge until both workflows pass.
 
 The Agent identity-boundary fix is already merged in PR #46. The remaining P0.3 cross-repository delivery-expiry qualification is still open: Agent signed-manifest verification, durable acceptance/restart/replay, expiry boundary behavior and stale broker redelivery must be tested together. Server delivery TTL is disabled by default; Agent must not invent an independent TTL default.
+
+
+### Live NATS integration harness correction — 2026-12-08
+
+A second CI failure showed that the test NATS configuration had the wrong `auth_users` entry. `auth_users` is the bypass list for the auth-callout service itself; it must not contain the bootstrap Agent identity that is meant to be authenticated through the callout. The test now exempts only `euryphos-test-master` (the responder that subscribes to `$SYS.REQ.USER.AUTH`) and leaves `euryphos-bootstrap` subject to the callout. This was a test-fixture configuration defect, not a production transport change. The corrected commit is `b5513c57e6612f7b80818db5eaff7793dcd7e560`; CI is running again. Keep PR #45 draft until live enrollment, Go validation, Windows process-tree and supply-chain jobs all pass.
