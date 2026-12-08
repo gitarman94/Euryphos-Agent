@@ -1208,7 +1208,7 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 			return err
 		}
 	}
-	if pending.Phase != "starting" && pending.Phase != "executing" {
+	if pending.Phase != "received" && pending.Phase != "starting" && pending.Phase != "executing" {
 		return fmt.Errorf("unknown persisted job phase %q", pending.Phase)
 	}
 	// The agent may have stopped before the action began or after the action
