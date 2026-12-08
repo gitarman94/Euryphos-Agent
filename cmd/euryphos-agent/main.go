@@ -40,8 +40,8 @@ type PendingJob struct {
 	Action              string              `json:"action"`
 	Attempt             int                 `json:"attempt"`
 	Payload             map[string]any      `json:"payload,omitempty"`
-	AcceptanceID        string              `json:"acceptance_id,omitempty"
-	AcceptedAt          string              `json:"accepted_at,omitempty"
+	AcceptanceID        string              `json:"acceptance_id,omitempty"`
+	AcceptedAt          string              `json:"accepted_at,omitempty"`
 	Phase               string              `json:"phase"`
 	Status              string              `json:"status,omitempty"`
 	Result              map[string]any      `json:"result,omitempty"`
