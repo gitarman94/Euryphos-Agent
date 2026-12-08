@@ -262,7 +262,6 @@ func (c *Client) refreshServerCertificateRevocationList(ctx context.Context) err
 	if err != nil {
 		return fmt.Errorf("create Server CRL request: %w", err)
 	}
-	req.Header.Set("X-Euryphos-Agent-Capabilities", "signed-delivery-expiry-v1")
 	response, err := c.agentCRLHTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("download signed Server CRL over device mTLS: %w", err)
