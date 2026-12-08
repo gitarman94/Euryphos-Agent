@@ -1495,9 +1495,12 @@ func controlService(ctx context.Context, payload map[string]any) (map[string]any
 	default:
 		return nil, errors.New("service control is unsupported on this platform")
 	}
-	output, err := command.CombinedOutput()
+	var output bytes.Buffer
+	command.Stdout=&output
+	command.Stderr=&output
+	err:=runProcessTree(commandContext,command)
 	if err != nil {
-		detail := strings.TrimSpace(string(output))
+		detail := strings.TrimSpace(output.String())
 		if detail != "" && len(detail) > 512 {
 			detail = detail[:512]
 		}
