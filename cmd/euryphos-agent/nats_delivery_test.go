@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
@@ -835,4 +837,62 @@ func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplay(t *testin
 	if found,err:=restartedJournal.GetJSON("pending_job",&remaining);err!=nil||found{
 		t.Fatalf("interrupted executing journal not retired after acknowledged result: found=%t err=%v",found,err)
 	}
+}
+
+
+func TestAgentForceCancelEnvelopeStrictIdentityAndOutcome(t *testing.T) {
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		ClaimID:"44444444-4444-4444-8444-444444444444",
+		DeviceID:"55555555-5555-4555-8555-555555555555",
+		Reason:"Approved operator cancellation",RequestedAt:time.Now().UTC(),
+	}
+	payload,err:=encodeAgentNATSJobForceCancelMessage(control);if err!=nil{t.Fatal(err)}
+	decoded,err:=decodeAgentNATSJobForceCancelMessage(payload);if err!=nil{t.Fatal(err)}
+	if decoded!=control{t.Fatalf("decoded Force cancel=%+v want %+v",decoded,control)}
+	unknown:=strings.TrimSuffix(string(payload),"}")+",\"unexpected\":true}"
+	if _,err:=decodeAgentNATSJobForceCancelMessage([]byte(unknown));err==nil{t.Fatal("unknown Force cancel field was accepted")}
+	if _,err:=decodeAgentNATSJobForceCancelMessage(append(append([]byte(nil),payload...),[]byte("{}")...));err==nil{t.Fatal("trailing JSON was accepted")}
+	invalid:=control;invalid.DeviceID="another-device"
+	if _,err:=encodeAgentNATSJobForceCancelMessage(invalid);err==nil{t.Fatal("non-UUID device identity was accepted")}
+	result:=agentNATSJobForceCancelResultMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelResultType,
+		MessageID:control.MessageID,RequestID:control.RequestID,JobID:control.JobID,
+		ClaimID:control.ClaimID,DeviceID:control.DeviceID,Outcome:"stopped",
+		Detail:"Managed process tree terminated",ReportedAt:time.Now().UTC(),
+	}
+	if _,err:=encodeAgentNATSJobForceCancelResult(result);err!=nil{t.Fatalf("encode Force cancel result: %v",err)}
+	result.Outcome="requested"
+	if _,err:=encodeAgentNATSJobForceCancelResult(result);err==nil{t.Fatal("unsupported Force cancel outcome was accepted")}
+}
+
+func TestAgentForceCancelPersistsEncryptedTombstoneBeforeExecutionSignal(t *testing.T) {
+	const deviceID="55555555-5555-4555-8555-555555555555"
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-tombstone.db"),bytes.Repeat([]byte{0x6d},32))
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	client:=&Client{cfg:Config{DeviceID:deviceID},journal:journal,natsWorkWake:make(chan struct{},1)}
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		ClaimID:"44444444-4444-4444-8444-444444444444",
+		DeviceID:deviceID,Reason:"Admin force cancel",RequestedAt:time.Now().UTC(),
+	}
+	payload,err:=encodeAgentNATSJobForceCancelMessage(control);if err!=nil{t.Fatal(err)}
+	message:=&nats.Msg{Subject:"euryphos.v1.devices."+deviceID+".control",Data:payload}
+	if err:=client.receiveNATSJobForceCancel(&nats.Conn{},message);err!=nil{t.Fatal(err)}
+	var recovered agentNATSJobForceCancelMessage
+	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+control.RequestID,&recovered)
+	if err!=nil||!found{t.Fatalf("Force cancel tombstone not durably stored: found=%t err=%v",found,err)}
+	if recovered!=control{t.Fatalf("recovered Force cancel=%+v want %+v",recovered,control)}
+	select{case <-client.natsWorkWake:default:t.Fatal("Force cancel receipt did not wake reconciliation loop")}
+	if err:=client.receiveNATSJobForceCancel(&nats.Conn{},message);err!=nil{t.Fatal(err)}
+	recovered=agentNATSJobForceCancelMessage{}
+	found,err=journal.GetJSON(agentNATSForceCancelKeyPrefix+control.RequestID,&recovered)
+	if err!=nil||!found||recovered.MessageID!=control.MessageID{t.Fatalf("duplicate delivery replaced or lost tombstone: found=%t value=%+v err=%v",found,recovered,err)}
 }
