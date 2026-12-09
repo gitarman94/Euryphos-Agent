@@ -73,6 +73,7 @@ type HTTPStatusError struct {
 	Code       string
 }
 
+// Error returns the Agent configuration validation error.
 func (e *HTTPStatusError) Error() string {
 	if e.Code != "" {
 		return fmt.Sprintf("server returned HTTP %d for %s: %s", e.StatusCode, e.Path, e.Code)
@@ -132,6 +133,7 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
+// validateServerURL validates the configured Server URL.
 func validateServerURL(raw string, _ bool) error {
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return errors.New("server URL must be an absolute HTTPS URL without surrounding whitespace")
@@ -159,6 +161,7 @@ func validateServerURL(raw string, _ bool) error {
 
 const maxServerCABundleBytes = 1 << 20
 
+// loadServerCAPool loads the trusted Server certificate authorities.
 func loadServerCAPool(path string) (*x509.CertPool, error) {
 	if path == "" || strings.TrimSpace(path) != path {
 		return nil, errors.New("server CA bundle path must be non-empty and contain no surrounding whitespace")
@@ -237,10 +240,12 @@ func loadServerCAPool(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
+// newHTTPClient creates an HTTP client with the default Agent TLS settings.
 func newHTTPClient() *http.Client {
 	return newHTTPClientWithRoots(nil)
 }
 
+// newHTTPClientWithRoots creates an HTTP client using the supplied root certificates.
 func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
 	client := &http.Client{
 		Timeout: 20 * time.Second,
@@ -264,6 +269,7 @@ func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
 	return client
 }
 
+// newHTTPClientWithCAFile creates an HTTP client using a CA certificate file.
 func newHTTPClientWithCAFile(path string) (*http.Client, error) {
 	if path == "" {
 		return newHTTPClient(), nil
@@ -275,6 +281,7 @@ func newHTTPClientWithCAFile(path string) (*http.Client, error) {
 	return newHTTPClientWithRoots(roots), nil
 }
 
+// normalizeJobTimeoutSeconds normalizes the configured job timeout to its supported range.
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
 	if value < 60 || value > 24*60*60 {
@@ -283,6 +290,7 @@ func normalizeJobTimeoutSeconds(value int) int {
 	return value
 }
 
+// main starts the Euryphos Agent service.
 func main() {
 	configPath := flag.String("config", defaultConfigPath(), "agent configuration file")
 	enrollOnce := flag.Bool("enroll-once", false, "enroll this endpoint once using a temporary deployment bootstrap credential")
@@ -475,6 +483,7 @@ func main() {
 		}
 	}
 }
+// enroll enrolls the Agent and stores its issued device identity.
 func (c *Client) enroll(path string) error {
 	bootstrapToken := ""
 	if c != nil {
@@ -556,6 +565,7 @@ func (c *Client) enroll(path string) error {
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
 	return nil
 }
+// cycle runs one Agent inventory and work-processing cycle.
 func (c *Client) cycle(ctx context.Context) error {
 	if c.cfg.AgentAPIURL != "" {
 		if runtime.GOOS != "linux" {
@@ -667,6 +677,7 @@ func (c *Client) cycle(ctx context.Context) error {
 	return nil
 }
 
+// registerActiveJob registers a job as active in the Agent runtime.
 func (c *Client) registerActiveJob(pending *PendingJob,cancel context.CancelCauseFunc){
 	if c==nil||pending==nil{return}
 	c.activeJobMu.Lock()
@@ -676,6 +687,7 @@ func (c *Client) registerActiveJob(pending *PendingJob,cancel context.CancelCaus
 	c.activeJobMu.Unlock()
 }
 
+// clearActiveJob removes a completed job from the active job registry.
 func (c *Client) clearActiveJob(pending *PendingJob){
 	if c==nil||pending==nil{return}
 	c.activeJobMu.Lock()
@@ -687,6 +699,7 @@ func (c *Client) clearActiveJob(pending *PendingJob){
 	c.activeJobMu.Unlock()
 }
 
+// cancelActiveJobForControl cancels an active job after a valid control request.
 func (c *Client) cancelActiveJobForControl(control agentNATSJobForceCancelMessage)bool{
 	if c==nil{return false}
 	c.activeJobMu.Lock()
@@ -696,6 +709,7 @@ func (c *Client) cancelActiveJobForControl(control agentNATSJobForceCancelMessag
 	return true
 }
 
+// reportForceCancelOutcome reports the Agent outcome of a Force Cancel request.
 func (c *Client) reportForceCancelOutcome(ctx context.Context,control agentNATSJobForceCancelMessage,outcome,detail string)error{
 	if c==nil||ctx==nil{return errors.New("Agent Force cancel client and context are required")}
 	result:=agentNATSJobForceCancelResultMessage{
@@ -729,6 +743,7 @@ func (c *Client) reportForceCancelOutcome(ctx context.Context,control agentNATSJ
 	return nil
 }
 
+// processForceCancel validates and processes a Force Cancel request.
 func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForceCancelMessage)error{
 	if err:=validateAgentNATSJobForceCancelMessage(control);err!=nil{return err}
 	if control.DeviceID!=c.cfg.DeviceID{return errors.New("Force cancel request belongs to a different device")}
@@ -775,6 +790,7 @@ func (c *Client) processForceCancel(ctx context.Context,control agentNATSJobForc
 	return c.reportForceCancelOutcome(ctx,control,"already_completed","No matching local execution remains; the original claim result was already retired from the Agent journal.")
 }
 
+// pendingForceCancelForJob returns the pending Force Cancel state for a job.
 func (c *Client) pendingForceCancelForJob(pending *PendingJob)(bool,error){
 	if c==nil||c.journal==nil||pending==nil{return false,nil}
 	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return false,err}
@@ -786,6 +802,7 @@ func (c *Client) pendingForceCancelForJob(pending *PendingJob)(bool,error){
 	return false,nil
 }
 
+// completeForceCancelTombstones marks completed Force Cancel records as resolved.
 func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *PendingJob,outcome,detail string)error{
 	if c==nil||c.journal==nil||pending==nil{return nil}
 	keys,err:=c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix);if err!=nil{return err}
@@ -798,6 +815,7 @@ func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *Pend
 	return nil
 }
 
+// reconcileForceCancellations reconciles stored Force Cancel requests with active jobs.
 func (c *Client) reconcileForceCancellations(ctx context.Context)error{
 	if c==nil||ctx==nil{return errors.New("Force cancel reconciliation requires Agent and context")}
 	var queue struct{Items []agentNATSJobForceCancelMessage `json:"items"`}
@@ -809,6 +827,7 @@ func (c *Client) reconcileForceCancellations(ctx context.Context)error{
 	return nil
 }
 
+// scheduleNextInventory calculates the next scheduled inventory time.
 func (c *Client) scheduleNextInventory() {
 	interval := time.Duration(c.cfg.InventoryIntervalSeconds) * time.Second
 	stagger := time.Duration(c.cfg.RandomStaggerSeconds) * time.Second
@@ -820,6 +839,7 @@ func (c *Client) scheduleNextInventory() {
 	c.nextInventoryAt = time.Now().Add(delay)
 }
 
+// uploadInventory sends the current device inventory to the Server.
 func (c *Client) uploadInventory(ctx context.Context) error {
 	system := systemInfo()
 	items := []struct {
@@ -841,6 +861,7 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 	}
 	return nil
 }
+// execute dispatches a validated job to its execution handler.
 func (c *Client) execute(ctx context.Context, id, claimID, action string, payload map[string]any) error {
 	if err := validateJobIdentity(id, claimID); err != nil {
 		return fmt.Errorf("refuse to execute job with invalid identity: %w", err)
@@ -849,10 +870,12 @@ func (c *Client) execute(ctx context.Context, id, claimID, action string, payloa
 	return c.submitJobResult(ctx, id, claimID, state, result, failureCode)
 }
 
+// executeAction executes a supported action payload.
 func executeAction(ctx context.Context, action string, payload map[string]any) (string, map[string]any, string) {
 	return executeActionWithPatchExecutor(ctx, action, payload, patchAction)
 }
 
+// executeActionWithPatchExecutor executes a patch action using the configured patch executor.
 func executeActionWithPatchExecutor(ctx context.Context, action string, payload map[string]any, runPatch func(context.Context, string) (map[string]any, error)) (string, map[string]any, string) {
 	result := map[string]any{"message": "Action is recognized by the agent protocol but no platform executor is enabled for this action."}
 	state := "failed"
@@ -889,6 +912,7 @@ func executeActionWithPatchExecutor(ctx context.Context, action string, payload 
 	return state, result, failureCode
 }
 
+// runClaimedJob runs a claimed job and records its outcome.
 func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) error {
 	pending := c.cfg.PendingJob
 	if pending == nil || (pending.Phase != "received" && pending.Phase != "accepted") {
@@ -1026,6 +1050,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	return c.completeForceCancelTombstones(ctx,pending,forceOutcome,forceDetail)
 }
 
+// reportJobProgress stores and sends a job progress update.
 func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, stage, message string) error {
 	if c == nil || pending == nil {
 		return errors.New("pending job is required for progress reporting")
@@ -1062,6 +1087,7 @@ func (c *Client) reportJobProgress(ctx context.Context, pending *PendingJob, sta
 	return c.flushPendingJobProgress(ctx, pending)
 }
 
+// flushPendingJobProgress sends progress updates retained for retry.
 func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJob) error {
 	if c == nil || pending == nil || ctx == nil {
 		return errors.New("pending job and context are required to flush progress")
@@ -1111,6 +1137,7 @@ func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJo
 	}
 }
 
+// sendPendingJobProgressHTTP sends a pending progress update through the Server API.
 func (c *Client) sendPendingJobProgressHTTP(ctx context.Context, pending *PendingJob, event PendingJobProgress) error {
 	message, err := newAgentNATSJobProgressMessage(pending, event, c.cfg.DeviceID)
 	if err != nil {
@@ -1130,6 +1157,7 @@ func (c *Client) sendPendingJobProgressHTTP(ctx context.Context, pending *Pendin
 	return nil
 }
 
+// startJobHeartbeat starts periodic heartbeats for an active job.
 func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
 	if interval <= 0 {
 		interval = 30 * time.Second
@@ -1189,6 +1217,7 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 	}
 }
 
+// resumePendingJob resumes recovery for a job already stored in the local journal.
 func (c *Client) resumePendingJob(ctx context.Context) error {
 	pending := c.cfg.PendingJob
 	if pending == nil {
@@ -1268,6 +1297,7 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 	return c.reportPendingJob(ctx)
 }
 
+// reportPendingJob reports the outcome of a job retained in the local journal.
 func (c *Client) reportPendingJob(ctx context.Context) error {
 	pending := c.cfg.PendingJob
 	if pending == nil {
@@ -1336,6 +1366,7 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 	return nil
 }
 
+// submitJobResult submits a completed job result to the Server.
 func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
 	if err := validateJobIdentity(id, claimID); err != nil {
 		return fmt.Errorf("refuse to submit result for invalid job identity: %w", err)
@@ -1348,15 +1379,13 @@ func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string,
 }
 
 
+// isClaimConflict reports whether an API error represents a stale job claim.
 func (c *Client) isClaimConflict(err error) bool {
 	var statusErr *HTTPStatusError
 	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict
 }
 
-// retirePendingJobAfterServerResolution may clear only the exact persisted
-// claim after the server returns an explicit administrator resolution, or
-// confirms that a received/starting claim was superseded before execution.
-// It never replays the old action.
+// retirePendingJobAfterServerResolution retires a pending job after the Server confirms its final state.
 func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pending *PendingJob) (bool, error) {
 	if pending == nil || c.cfg.PendingJob == nil ||
 		c.cfg.PendingJob.ID != pending.ID || c.cfg.PendingJob.ClaimID != pending.ClaimID {
@@ -1391,10 +1420,12 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 	return true, nil
 }
 
+// claimTombstoneKey builds the stable local key for a claim tombstone.
 func claimTombstoneKey(jobID, claimID string) string {
 	return "claim_tombstone:" + jobID + ":" + claimID
 }
 
+// persistClaimTombstone stores a claim tombstone in the local journal.
 func (c *Client) persistClaimTombstone(pending *PendingJob, journalAction string) error {
 	if pending == nil {
 		return errors.New("cannot persist a tombstone for an invalid job claim")
@@ -1415,6 +1446,7 @@ func (c *Client) persistClaimTombstone(pending *PendingJob, journalAction string
 	return c.journal.PutJSON(claimTombstoneKey(pending.ID, pending.ClaimID), tombstone)
 }
 
+// reconcileCancellationTombstones reconciles cancellation tombstones after recovery.
 func (c *Client) reconcileCancellationTombstones(ctx context.Context) error {
 	if c.journal == nil {
 		return nil
@@ -1460,6 +1492,7 @@ func (c *Client) reconcileCancellationTombstones(ctx context.Context) error {
 	return nil
 }
 
+// persistAgentConfig stores the Agent configuration in its local state.
 func (c *Client) persistAgentConfig() error {
 	if c.configPath == "" {
 		return nil
@@ -1469,6 +1502,7 @@ func (c *Client) persistAgentConfig() error {
 	return saveConfig(c.configPath, config)
 }
 
+// persistConfig writes the Agent configuration file.
 func (c *Client) persistConfig() error {
 	if c.journal == nil {
 		if c.configPath == "" {
@@ -1492,6 +1526,7 @@ func (c *Client) persistConfig() error {
 	return nil
 }
 
+// validateServiceControl validates a requested operating-system service operation.
 func validateServiceControl(serviceName, operation string) error {
 	if len(serviceName) < 1 || len(serviceName) > 256 {
 		return errors.New("service_name must contain 1 to 256 characters")
@@ -1519,6 +1554,7 @@ func validateServiceControl(serviceName, operation string) error {
 	}
 }
 
+// controlService executes a supported operating-system service operation.
 func controlService(ctx context.Context, payload map[string]any) (map[string]any, error) {
 	serviceName:=strings.TrimSpace(fmt.Sprint(payload["service_name"]))
 	operation:=strings.ToLower(strings.TrimSpace(fmt.Sprint(payload["operation"])))
@@ -1554,6 +1590,7 @@ func controlService(ctx context.Context, payload map[string]any) (map[string]any
 	return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"status":"succeeded"},nil
 }
 
+// request sends an authenticated request to the Server API.
 func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
 	requestBase := c.cfg.ServerURL
 	requestClient := c.http
@@ -1625,13 +1662,13 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 	return nil
 }
+// heartbeatInfo collects the device facts required for a heartbeat.
 func heartbeatInfo() map[string]any {
 	host, _ := os.Hostname()
 	return map[string]any{"hostname": host, "os_family": runtime.GOOS, "os_version": operatingSystemVersion()}
 }
 
-// heartbeatData caches OS metadata so the 30-second heartbeat does not spawn
-// platform inspection commands on every poll.
+// heartbeatData builds the Agent heartbeat payload.
 func (c *Client) heartbeatData() map[string]any {
 	if c.heartbeatPayload == nil {
 		c.heartbeatPayload = heartbeatInfo()
@@ -1639,6 +1676,7 @@ func (c *Client) heartbeatData() map[string]any {
 	return c.heartbeatPayload
 }
 
+// operatingSystemVersion returns the operating-system version and build.
 func operatingSystemVersion() string {
 	if runtime.GOOS == "linux" {
 		if b, err := os.ReadFile("/etc/os-release"); err == nil {
@@ -1658,6 +1696,7 @@ func operatingSystemVersion() string {
 	return runtime.GOARCH
 }
 
+// systemInfo collects the current device system inventory.
 func systemInfo() map[string]any {
 	host, _ := os.Hostname()
 	out := map[string]any{
@@ -1674,6 +1713,7 @@ func systemInfo() map[string]any {
 	}
 	return out
 }
+// softwareInventory collects the installed-software inventory.
 func softwareInventory() []map[string]any {
 	var out []map[string]any
 	if runtime.GOOS == "linux" {
@@ -1733,6 +1773,7 @@ func softwareInventory() []map[string]any {
 	})
 	return out
 }
+// saveConfig saves the Agent configuration to its configured path.
 func saveConfig(path string, cfg Config) error {
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -1768,6 +1809,7 @@ func saveConfig(path string, cfg Config) error {
 	}
 	return nil
 }
+// defaultConfigPath returns the platform-specific default Agent configuration path.
 func defaultConfigPath() string {
 	if runtime.GOOS == "windows" {
 		base := os.Getenv("ProgramData")
@@ -1778,4 +1820,5 @@ func defaultConfigPath() string {
 	}
 	return "/etc/euryphos/agent.json"
 }
+// fatal logs a fatal error and terminates the Agent process.
 func fatal(s string) { fmt.Fprintln(os.Stderr, s); os.Exit(1) }
