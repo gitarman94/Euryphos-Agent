@@ -62,6 +62,7 @@ func networkInventory() map[string]any {
 	return out
 }
 
+// classifyInterface classifies a network interface using its normalized properties.
 func classifyInterface(name string, flags net.Flags) string {
 	lower := strings.ToLower(name)
 	switch {
