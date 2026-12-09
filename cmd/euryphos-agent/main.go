@@ -128,6 +128,8 @@ type Client struct {
 	heartbeatPayload            map[string]any
 	natsWorkWake                 chan struct{}
 	natsRuntime                 *agentNATSRuntime
+	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
+	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
