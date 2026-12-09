@@ -58,7 +58,7 @@ Complete each migration with versioned NATS contracts, durable local state, ackn
 - A Server-recorded acceptance remains valid after expiry. Retrying the exact persisted acceptance after a lost acknowledgement remains idempotent.
 - No delivery-expiry signing key, signer registry, signature envelope or Agent signer-trust snapshot is used.
 
-The former additional claim-expiry signing mechanism is being removed. Device certificate trust and instruction code-signing certificate trust remain the two separate product security systems. See the [Server implementation backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) for Server-side status.
+The former additional claim-expiry signing mechanism has been removed. Device certificate trust and instruction code-signing certificate trust remain the two separate product security systems. See the [Server implementation backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) for Server-side status.
 
 ## Current Agent issues
 
