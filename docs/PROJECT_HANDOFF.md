@@ -1,6 +1,6 @@
 # Euryphos-Agent — Continuation Handoff
 
-**Snapshot:** 2026-12-08  
+**Snapshot:** 2026-12-09  
 **Repository:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
@@ -62,7 +62,7 @@ The former additional claim-expiry signing mechanism has been removed. Device ce
 
 ## Current Agent issues
 
-- [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): implemented on Agent main at [8e55843](https://github.com/gitarman94/Euryphos-Agent/commit/8e558436749f18905308789f4c3fbd173b4b0aa9), with JSON wire-tag correction [f66fad5](https://github.com/gitarman94/Euryphos-Agent/commit/f66fad5f78801eab982b3507a93b5e9f43de047b). Full CI run [48144374246](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48144374246) passed Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks. Renewal uses only active-device mTLS, obeys Server #106 eligibility, validates CSR/key/device/chain/fingerprint/serial/previous-certificate/expiry bindings, and stores staged key/CSR/chain/rotation metadata as protected files with idempotent partial-write recovery. Active key/certificate are unchanged; proof-of-possession/cutover/rollback/revocation remains a separate milestone.
+- [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): staged renewal is implemented on Agent main. Paired cutover/rollback work is in open [Agent PR #58](https://github.com/gitarman94/Euryphos-Agent/pull/58) and [Server PR #124](https://github.com/gitarman94/Euryphos/pull/124). Server activation proves possession of the staged certificate over mTLS, records the previous identity and a 30-minute rollback overlap, and supports rollback/finalize. The Linux Agent backs up the old key/certificate, persists each local/server state, swaps the active pair only after Server activation, verifies NATS reconnects with the replacement identity, and finalizes only after NATS readiness. Interrupted cutover/rollback/finalize is reconciled on later cycles. Latest Agent CI run [48283272563](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48283272563) passed Go tests, pinned NATS integration, vet, Linux build, Windows/macOS cross-builds, Windows process-tree and supply-chain checks. The old certificate serial is not yet inserted into the signed CRL; that is the next privileged Setup/PKI-helper task. Windows native DPAPI identity rotation is not included.
 - [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): implemented on Agent main (latest commit [4192799](https://github.com/gitarman94/Euryphos-Agent/commit/41927994cc83d1f80f0e4334457e82f7163db0d2)); full Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks passed. Server HTTP/NATS result paths persist `indeterminate`, aggregate it as completed-with-errors and audit the exact outcome. Deadline expiry and restart from `executing` report indeterminate; earlier `starting` recovery remains a confirmed pre-execution failure. Reporting retries preserve the stable error and result and never replay the action.
 - [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
@@ -87,7 +87,7 @@ Check file paths against current main before relying on this map.
 
 ## Work order
 
-1. Implement proof-of-possession activation/cutover, overlap, rollback and revocation for the staged device certificate (#47).
+1. Complete review/merge of paired Server #124 and Agent #58 PRs; then implement privileged Setup/PKI-helper revocation of the previous endpoint certificate serial in the signed CRL. Do not grant the Server process CA private-key access.
 2. Continue P3.1.1e check-in/policy sync after Agent #48 outcome handling.
 3. Qualify the NATS-only Linux installer/package and Setup-provisioned broker workflow (#22/#53); migrate claim/start/presence/inventory through P3.1.1e.
 4. Complete Debian 13 and real Windows endpoint qualification before broad release claims.
