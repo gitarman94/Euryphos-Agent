@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// runManagedProcess runs a command using the platform fallback process handler.
 func runManagedProcess(ctx context.Context, name string, args ...string) (string, bool, error) {
 	if ctx == nil {
 		return "", false, errors.New("managed process requires a context")
