@@ -37,6 +37,7 @@ type endpointDeviceServerCRLResponse struct {
 	RevokedCount    int       `json:"revoked_count"`
 }
 
+// endpointDeviceServerCRLPath returns the local path used to store the Server CRL.
 func endpointDeviceServerCRLPath(configPath string) (string, error) {
 	if strings.TrimSpace(configPath) == "" {
 		return "", errors.New("Agent configuration path is required for protected Server CRL storage")
@@ -63,9 +64,7 @@ type endpointDeviceServerCRLMetadata struct {
 	RevokedCount int
 }
 
-// inspectEndpointDeviceServerCRL validates the CRL signature and its direct
-// issuer. allowExpired is used only to compare a previously persisted signed
-// list while recovering it with a newer, currently valid list.
+// inspectEndpointDeviceServerCRL validates the Server CRL signature, issuer and freshness.
 func inspectEndpointDeviceServerCRL(crlPEM []byte, issuer *x509.Certificate, now time.Time, allowExpired bool) (*x509.RevocationList, endpointDeviceServerCRLMetadata, error) {
 	var metadata endpointDeviceServerCRLMetadata
 	if issuer == nil || now.IsZero() || len(crlPEM) == 0 || len(crlPEM) > maxEndpointDeviceServerCRLBytes {
@@ -126,6 +125,7 @@ func inspectEndpointDeviceServerCRL(crlPEM []byte, issuer *x509.Certificate, now
 	return revocationList, metadata, nil
 }
 
+// parseEndpointDeviceServerCRLIssuer parses the issuing certificate supplied with the Server CRL.
 func parseEndpointDeviceServerCRLIssuer(issuerPEM []byte) (*x509.Certificate, error) {
 	if len(issuerPEM) == 0 || len(issuerPEM) > 128<<10 {
 		return nil, errors.New("Server CRL issuer certificate is empty or oversized")
@@ -141,6 +141,7 @@ func parseEndpointDeviceServerCRLIssuer(issuerPEM []byte) (*x509.Certificate, er
 	return issuer, nil
 }
 
+// validateEndpointDeviceServerCRLForTLS checks the TLS peer against the locally verified Server CRL.
 func validateEndpointDeviceServerCRLForTLS(state tls.ConnectionState, crlPath string, now time.Time) error {
 	if crlPath == "" || len(state.PeerCertificates) < 2 ||
 		len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) < 2 {
@@ -174,6 +175,7 @@ func validateEndpointDeviceServerCRLForTLS(state tls.ConnectionState, crlPath st
 	return nil
 }
 
+// atomicReplaceEndpointDeviceServerCRL replaces the stored CRL without exposing a partial file.
 func atomicReplaceEndpointDeviceServerCRL(path string, data []byte) error {
 	if len(data) == 0 || len(data) > maxEndpointDeviceServerCRLBytes {
 		return errors.New("Server CRL is empty or exceeds the allowed size")
@@ -219,6 +221,7 @@ func atomicReplaceEndpointDeviceServerCRL(path string, data []byte) error {
 	return syncIdentityDirectory(dir)
 }
 
+// refreshServerCertificateRevocationList refreshes the Server CRL over authenticated device mTLS.
 func (c *Client) refreshServerCertificateRevocationList(ctx context.Context) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("device mTLS CRL enforcement is available only for the Linux file-backed identity")
