@@ -24,12 +24,12 @@ const (
 )
 
 type endpointDeviceCertificateRotationAPIResponse struct {
-	Status            string \`json:"status"\`
-	DeviceID          string \`json:"device_id"\`
-	RotationID        string \`json:"rotation_id"\`
-	FingerprintSHA256 string \`json:"fingerprint_sha256"\`
-	RollbackDeadline  string \`json:"rollback_deadline"\`
-	Idempotent        bool   \`json:"idempotent"\`
+	Status            string `json:"status"`
+	DeviceID          string `json:"device_id"`
+	RotationID        string `json:"rotation_id"`
+	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	RollbackDeadline  string `json:"rollback_deadline"`
+	Idempotent        bool   `json:"idempotent"`
 }
 
 func endpointDeviceCertificateRotationBackupPaths(configPath string) (string, string, error) {
@@ -154,7 +154,7 @@ func (c *Client) requestEndpointDeviceCertificateRotation(
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		var failure struct { Code string \`json:"error"\` }
+		var failure struct { Code string `json:"error"` }
 		_ = json.NewDecoder(response.Body).Decode(&failure)
 		return result, &HTTPStatusError{StatusCode: response.StatusCode, Path: path, Code: failure.Code}
 	}
