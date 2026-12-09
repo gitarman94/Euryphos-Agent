@@ -132,6 +132,7 @@ func validateAgentNATSConfig(config AgentNATSConfig) (agentBrokerSettings, error
 	}, nil
 }
 
+// validBrokerServerName validates the expected NATS broker server name.
 func validBrokerServerName(value string) bool {
 	if net.ParseIP(value) != nil {
 		return true
@@ -153,6 +154,7 @@ func validBrokerServerName(value string) bool {
 	return true
 }
 
+// validateAgentBrokerIdentity validates the broker certificate against the configured identity.
 func validateAgentBrokerIdentity(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "spiffe" || parsed.Host != "euryphos" ||
@@ -245,6 +247,7 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
 }
 
 
+// newAgentNATSTLSConfig builds the TLS configuration for the Agent NATS connection.
 func newAgentNATSTLSConfig(config AgentNATSConfig) (*tls.Config, error) {
 	settings, err := validateAgentNATSConfig(config)
 	if err != nil {
@@ -298,6 +301,7 @@ func newAgentNATSTLSConfig(config AgentNATSConfig) (*tls.Config, error) {
 	return tlsConfig, nil
 }
 
+// verifyAgentBrokerCertificate validates the broker certificate presented during the TLS handshake.
 func verifyAgentBrokerCertificate(
 	peerCertificates []*x509.Certificate,
 	verifiedChains [][]*x509.Certificate,
@@ -343,6 +347,7 @@ func verifyAgentBrokerCertificate(
 	return nil
 }
 
+// newAgentNATSInboxPrefix builds the device-scoped NATS inbox prefix.
 func newAgentNATSInboxPrefix() (string, error) {
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -372,6 +377,7 @@ type agentNATSDialer struct {
 	connected atomic.Bool
 }
 
+// Dial opens the configured Agent NATS connection.
 func (d *agentNATSDialer) Dial(network, address string) (net.Conn, error) {
 	if d.ctx == nil {
 		return nil, errors.New("Agent NATS dial context is required")
@@ -406,6 +412,7 @@ func validateAgentNATSBootstrapCredential(bootstrapToken string) error {
 	return nil
 }
 
+// connectAgentNATS establishes the authenticated Agent NATS connection.
 func connectAgentNATS(
 	ctx context.Context,
 	config AgentNATSConfig,
@@ -469,6 +476,7 @@ subscribe operation while the extractable shared bootstrap credential is in
 use. The broker auth service must permit publish only to
 agentNATSBootstrapSubject and subscribe only to the supplied session inbox.
 */
+// requestAgentNATSBootstrap requests NATS bootstrap over the authenticated transport.
 func requestAgentNATSBootstrap(
 	ctx context.Context,
 	config AgentNATSConfig,
@@ -557,6 +565,7 @@ type agentNATSRuntime struct {
 	closeOnce sync.Once
 }
 
+// natsRuntimeConfigured reports whether the required NATS runtime settings are present.
 func natsRuntimeConfigured() bool {
 	for _, key := range agentNATSRuntimeEnvironmentKeys {
 		if strings.TrimSpace(os.Getenv(key)) != "" {
@@ -566,6 +575,7 @@ func natsRuntimeConfigured() bool {
 	return false
 }
 
+// startAgentNATSRuntime starts the Agent NATS connection and runtime.
 func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRuntime, error) {
 	if parent == nil {
 		return nil, errors.New("Agent NATS runtime context is required")
@@ -594,6 +604,7 @@ func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRu
 	return runtime, nil
 }
 
+// run runs the Agent NATS reconnect and delivery loop.
 func (r *agentNATSRuntime) run() {
 	defer close(r.done)
 	backoff := agentNATSReconnectInitialDelay
@@ -744,6 +755,7 @@ func (r *agentNATSRuntime) reconnectForCRLUpdate() {
 	}
 }
 
+// setState updates the observable Agent NATS connection state.
 func (r *agentNATSRuntime) setState(connected bool, err error, connection *nats.Conn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -761,6 +773,7 @@ func (r *agentNATSRuntime) setState(connected bool, err error, connection *nats.
 	}
 }
 
+// clearConnection clears the current NATS connection state.
 func (r *agentNATSRuntime) clearConnection(connection *nats.Conn) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -770,6 +783,7 @@ func (r *agentNATSRuntime) clearConnection(connection *nats.Conn) {
 	}
 }
 
+// setConnected marks the NATS transport as connected.
 func (r *agentNATSRuntime) setConnected(connection *nats.Conn, connected bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -782,6 +796,7 @@ func (r *agentNATSRuntime) setConnected(connection *nats.Conn, connected bool) {
 	}
 }
 
+// setError records the latest NATS transport error.
 func (r *agentNATSRuntime) setError(err error) {
 	if err == nil {
 		return
@@ -827,6 +842,7 @@ func (r *agentNATSRuntime) Request(ctx context.Context, subject string, payload 
 	return append([]byte(nil), response.Data...), nil
 }
 
+// Ready reports whether the NATS runtime is ready.
 func (r *agentNATSRuntime) Ready() bool {
 	if r == nil {
 		return false
@@ -836,6 +852,7 @@ func (r *agentNATSRuntime) Ready() bool {
 	return r.connected && r.conn != nil && r.conn.IsConnected()
 }
 
+// LastError returns the latest NATS runtime error.
 func (r *agentNATSRuntime) LastError() string {
 	if r == nil {
 		return "Agent NATS runtime is not configured"
@@ -845,6 +862,7 @@ func (r *agentNATSRuntime) LastError() string {
 	return r.lastError
 }
 
+// WaitReady waits until the NATS runtime becomes ready or the context ends.
 func (r *agentNATSRuntime) WaitReady(ctx context.Context) error {
 	if r == nil {
 		return errors.New("Agent NATS runtime is not configured")
@@ -870,6 +888,7 @@ func (r *agentNATSRuntime) WaitReady(ctx context.Context) error {
 	}
 }
 
+// Close stops the NATS runtime and releases its connection.
 func (r *agentNATSRuntime) Close() error {
 	if r == nil {
 		return nil
@@ -883,6 +902,7 @@ func (r *agentNATSRuntime) Close() error {
 	}
 }
 
+// drainAgentNATSConnection drains and closes the Agent NATS connection.
 func drainAgentNATSConnection(connection *nats.Conn) error {
 	if connection == nil {
 		return nil
@@ -915,6 +935,7 @@ func drainAgentNATSConnection(connection *nats.Conn) error {
 	}
 }
 
+// waitAgentNATSBackoff waits for the NATS reconnect backoff interval.
 func waitAgentNATSBackoff(ctx context.Context, delay time.Duration) bool {
 	if ctx == nil {
 		return false
@@ -929,6 +950,7 @@ func waitAgentNATSBackoff(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+// nextAgentNATSBackoff calculates the next bounded NATS reconnect delay.
 func nextAgentNATSBackoff(current time.Duration) time.Duration {
 	if current <= 0 {
 		return agentNATSReconnectInitialDelay
@@ -940,6 +962,7 @@ func nextAgentNATSBackoff(current time.Duration) time.Duration {
 	return next
 }
 
+// sleepAgentContext waits for a delay while honoring context cancellation.
 func sleepAgentContext(ctx context.Context, delay time.Duration) bool {
 	if ctx == nil {
 		return false
