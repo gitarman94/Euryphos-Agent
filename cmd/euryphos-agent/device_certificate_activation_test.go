@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *testing.T) {
