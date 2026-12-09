@@ -271,7 +271,7 @@ func (c *Client) waitForEndpointDeviceRotationNATS(ctx context.Context) error {
 		return c.deviceCertificateRotationNATSCheck(ctx)
 	}
 	if c.natsRuntime == nil {
-		return nil
+		return errors.New("Agent NATS runtime is not configured; endpoint certificate rotation cannot be finalized")
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, endpointDeviceRotationNATSReconnectLimit)
 	defer cancel()
@@ -291,6 +291,9 @@ func (c *Client) waitForEndpointDeviceRotationNATS(ctx context.Context) error {
 }
 
 func (c *Client) checkEndpointDeviceRotationNATS(ctx context.Context) error {
+	if c.deviceCertificateRotationNATSCheck == nil && c.natsRuntime == nil {
+		return errors.New("Agent NATS runtime is not configured; endpoint certificate rotation cannot be finalized")
+	}
 	if c.deviceCertificateRotationNATSCheck == nil && c.natsRuntime != nil {
 		c.natsRuntime.reconnectForCRLUpdate()
 		waitCtx, cancel := context.WithTimeout(ctx, endpointDeviceRotationNATSReconnectLimit)
