@@ -28,6 +28,7 @@ var commonNameOID = asn1.ObjectIdentifier{2, 5, 4, 3}
 var extensionRequestOID = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 14}
 var subjectAltNameOID = asn1.ObjectIdentifier{2, 5, 29, 17}
 
+// endpointDeviceCertificatePath returns the protected path for the installed device certificate.
 func endpointDeviceCertificatePath(configPath string) (string, error) {
 	if strings.TrimSpace(configPath) == "" {
 		return "", errors.New("agent configuration path is required")
@@ -62,6 +63,7 @@ func endpointDeviceIdentityPaths(configPath string) (string, string, error) {
 	return filepath.Join(dir, base+"-device-key.pem"), filepath.Join(dir, base+"-device.csr.pem"), nil
 }
 
+// validEndpointDeviceID validates a Server-assigned device identifier.
 func validEndpointDeviceID(value string) bool {
 	if len(value) == 0 || len(value) > 128 || strings.Contains(value, "..") {
 		return false
@@ -106,6 +108,7 @@ func generateEndpointDeviceCSR(deviceID string) ([]byte, []byte, error) {
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
 }
 
+// parseEndpointPrivateKey parses the Agent endpoint private key.
 func parseEndpointPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 	data = []byte(strings.TrimSpace(string(data)))
 	if !strings.HasPrefix(string(data), "-----BEGIN ") {
@@ -126,6 +129,7 @@ func parseEndpointPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
+// parseEndpointCSR parses and validates a device certificate request.
 func parseEndpointCSR(data []byte) (*x509.CertificateRequest, error) {
 	data = []byte(strings.TrimSpace(string(data)))
 	if !strings.HasPrefix(string(data), "-----BEGIN ") {
@@ -145,6 +149,7 @@ func parseEndpointCSR(data []byte) (*x509.CertificateRequest, error) {
 	return request, nil
 }
 
+// validateEndpointDeviceCSR checks a CSR against the Server-assigned device identity.
 func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) error {
 	if !validEndpointDeviceID(deviceID) {
 		return errors.New("device ID is not a valid endpoint certificate identity")
@@ -185,6 +190,7 @@ func validateEndpointDeviceCSR(deviceID string, privateKeyPEM, csrPEM []byte) er
 	return nil
 }
 
+// validatePrivateIdentityDirectory checks that the private identity directory has safe ownership and permissions.
 func validatePrivateIdentityDirectory(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -203,6 +209,7 @@ func validatePrivateIdentityDirectory(path string) error {
 	return nil
 }
 
+// syncIdentityDirectory creates or secures the private identity directory.
 func syncIdentityDirectory(path string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -218,6 +225,7 @@ func syncIdentityDirectory(path string) error {
 	return nil
 }
 
+// inspectProtectedIdentityFile checks the type, ownership and permissions of a protected identity file.
 func inspectProtectedIdentityFile(path string, maxBytes int64) ([]byte, bool, error) {
 	linkInfo, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -259,6 +267,7 @@ func inspectProtectedIdentityFile(path string, maxBytes int64) ([]byte, bool, er
 	return data, true, nil
 }
 
+// writeProtectedIdentityFileExclusive creates a protected identity file without replacing an existing file.
 func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int) error {
 	if len(data) == 0 || len(data) > maxBytes {
 		return errors.New("endpoint identity data is empty or exceeds the allowed size")
