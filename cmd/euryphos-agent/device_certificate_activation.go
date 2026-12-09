@@ -275,6 +275,15 @@ func (c *Client) waitForEndpointDeviceRotationNATS(ctx context.Context) error {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, endpointDeviceRotationNATSReconnectLimit)
 	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for c.natsRuntime.Ready() {
+		select {
+		case <-waitCtx.Done():
+			return fmt.Errorf("Agent NATS session did not close before rollback reconnect: %w", waitCtx.Err())
+		case <-ticker.C:
+		}
+	}
 	if err := c.natsRuntime.WaitReady(waitCtx); err != nil {
 		return fmt.Errorf("Agent NATS did not reconnect with the selected device identity: %w", err)
 	}
