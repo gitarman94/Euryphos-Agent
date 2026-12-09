@@ -180,6 +180,7 @@ type agentNATSJobHeartbeatAck struct {
 	Error           string `json:"error,omitempty"`
 }
 
+// newAgentNATSMessageID creates a unique identifier for an Agent NATS message.
 func newAgentNATSMessageID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -194,6 +195,7 @@ func newAgentNATSMessageID() (string, error) {
 		hex.EncodeToString(raw[10:16]), nil
 }
 
+// encodeAgentNATSJobResult validates and encodes a job result for NATS delivery.
 func encodeAgentNATSJobResult(pending *PendingJob, deviceID string, emittedAt time.Time) ([]byte, error) {
 	if pending == nil || pending.Phase != "reporting" ||
 		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
@@ -238,6 +240,7 @@ func encodeAgentNATSJobResult(pending *PendingJob, deviceID string, emittedAt ti
 	return message, nil
 }
 
+// decodeAgentNATSJobResultAck decodes a validated NATS job result acknowledgement.
 func decodeAgentNATSJobResultAck(payload []byte) (agentNATSJobResultAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSWorkMessageMaxBytes {
 		return agentNATSJobResultAck{}, errors.New("NATS job result acknowledgement is empty or oversized")
@@ -264,6 +267,7 @@ func decodeAgentNATSJobResultAck(payload []byte) (agentNATSJobResultAck, error) 
 	return ack, nil
 }
 
+// sendPendingJobResultNATS publishes a pending job result and waits for its acknowledgement.
 func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJob) error {
 	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
 		return errors.New("Agent NATS result transport is not ready")
@@ -298,6 +302,7 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 }
 
 
+// validateAgentNATSJobForceCancelMessage validates a received NATS Force Cancel message.
 func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage) error {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion {
 		return errors.New("Agent NATS Force cancel protocol version is unsupported")
@@ -332,6 +337,7 @@ func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessa
 	return nil
 }
 
+// encodeAgentNATSJobForceCancelMessage encodes a validated NATS Force Cancel message.
 func encodeAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage)([]byte,error){
 	if err:=validateAgentNATSJobForceCancelMessage(message);err!=nil{return nil,err}
 	payload,err:=json.Marshal(message);if err!=nil{return nil,fmt.Errorf("encode Agent NATS Force cancel message: %w",err)}
@@ -339,6 +345,7 @@ func encodeAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage
 	return payload,nil
 }
 
+// decodeAgentNATSJobForceCancelMessage decodes and validates a NATS Force Cancel message.
 func decodeAgentNATSJobForceCancelMessage(payload []byte)(agentNATSJobForceCancelMessage,error){
 	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return agentNATSJobForceCancelMessage{},errors.New("Agent NATS Force cancel message is empty or oversized")}
 	decoder:=json.NewDecoder(bytes.NewReader(payload));decoder.DisallowUnknownFields()
@@ -349,6 +356,7 @@ func decodeAgentNATSJobForceCancelMessage(payload []byte)(agentNATSJobForceCance
 	return message,nil
 }
 
+// validateAgentNATSJobForceCancelResult validates a Force Cancel outcome before publication.
 func validateAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultMessage)error{
 	if result.ProtocolVersion!=agentNATSWorkMessageVersion||result.Type!=agentNATSJobForceCancelResultType||
 		!agentNATSResultUUIDPattern.MatchString(result.MessageID)||!agentNATSResultUUIDPattern.MatchString(result.RequestID)||
@@ -362,6 +370,7 @@ func validateAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultM
 	return nil
 }
 
+// encodeAgentNATSJobForceCancelResult encodes a validated Force Cancel outcome.
 func encodeAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultMessage)([]byte,error){
 	if err:=validateAgentNATSJobForceCancelResult(result);err!=nil{return nil,err}
 	payload,err:=json.Marshal(result);if err!=nil{return nil,fmt.Errorf("encode Agent NATS Force cancel result: %w",err)}
@@ -369,6 +378,7 @@ func encodeAgentNATSJobForceCancelResult(result agentNATSJobForceCancelResultMes
 	return payload,nil
 }
 
+// decodeAgentNATSJobForceCancelAck decodes a validated Force Cancel acknowledgement.
 func decodeAgentNATSJobForceCancelAck(payload []byte)(agentNATSJobForceCancelAck,error){
 	if len(payload)==0||len(payload)>agentNATSJobForceCancelMaxBytes{return agentNATSJobForceCancelAck{},errors.New("Agent NATS Force cancel acknowledgement is empty or oversized")}
 	decoder:=json.NewDecoder(bytes.NewReader(payload));decoder.DisallowUnknownFields()
@@ -385,6 +395,7 @@ func decodeAgentNATSJobForceCancelAck(payload []byte)(agentNATSJobForceCancelAck
 	return ack,nil
 }
 
+// sendJobForceCancelResultNATS publishes a Force Cancel outcome and waits for acknowledgement.
 func (c *Client) sendJobForceCancelResultNATS(ctx context.Context,result agentNATSJobForceCancelResultMessage)error{
 	if c==nil||c.natsRuntime==nil||!c.natsRuntime.Ready(){return errors.New("Agent Force cancel NATS session is unavailable")}
 	payload,err:=encodeAgentNATSJobForceCancelResult(result);if err!=nil{return err}
@@ -402,6 +413,7 @@ func (c *Client) sendJobForceCancelResultNATS(ctx context.Context,result agentNA
 	return nil
 }
 
+// validAgentNATSJobProgressStage reports whether a job progress stage is supported.
 func validAgentNATSJobProgressStage(stage string) bool {
 	switch stage {
 	case "preparing", "executing", "reporting":
@@ -411,6 +423,7 @@ func validAgentNATSJobProgressStage(stage string) bool {
 	}
 }
 
+// newAgentNATSJobProgressMessage builds a progress message for the pending job.
 func newAgentNATSJobProgressMessage(pending *PendingJob, event PendingJobProgress, deviceID string) (agentNATSJobProgressMessage, error) {
 	if pending == nil || (pending.Phase != "executing" && pending.Phase != "reporting") ||
 		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
@@ -437,6 +450,7 @@ func newAgentNATSJobProgressMessage(pending *PendingJob, event PendingJobProgres
 	}, nil
 }
 
+// encodeAgentNATSJobProgress validates and encodes a NATS job progress message.
 func encodeAgentNATSJobProgress(message agentNATSJobProgressMessage) ([]byte, error) {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
 		message.Type != agentNATSJobProgressType ||
@@ -461,6 +475,7 @@ func encodeAgentNATSJobProgress(message agentNATSJobProgressMessage) ([]byte, er
 	return payload, nil
 }
 
+// decodeAgentNATSJobProgressAck decodes a validated NATS progress acknowledgement.
 func decodeAgentNATSJobProgressAck(payload []byte) (agentNATSJobProgressAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSJobProgressMaxBytes {
 		return agentNATSJobProgressAck{}, errors.New("Agent NATS job progress acknowledgement is empty or oversized")
@@ -489,6 +504,7 @@ func decodeAgentNATSJobProgressAck(payload []byte) (agentNATSJobProgressAck, err
 	return ack, nil
 }
 
+// sendPendingJobProgressNATS publishes pending job progress and waits for acknowledgement.
 func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *PendingJob, event PendingJobProgress) error {
 	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
 		return errors.New("Agent NATS job progress transport is not ready")
@@ -530,6 +546,7 @@ func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *Pendin
 	return nil
 }
 
+// newAgentNATSJobHeartbeatMessage builds a sequenced heartbeat for the pending job.
 func newAgentNATSJobHeartbeatMessage(pending *PendingJob, deviceID string, sequence uint64) (agentNATSJobHeartbeatMessage, error) {
 	if pending == nil || pending.Phase != "executing" ||
 		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
@@ -553,6 +570,7 @@ func newAgentNATSJobHeartbeatMessage(pending *PendingJob, deviceID string, seque
 	}, nil
 }
 
+// encodeAgentNATSJobHeartbeat validates and encodes a NATS job heartbeat.
 func encodeAgentNATSJobHeartbeat(message agentNATSJobHeartbeatMessage) ([]byte, error) {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
 		message.Type != agentNATSJobHeartbeatType ||
@@ -573,6 +591,7 @@ func encodeAgentNATSJobHeartbeat(message agentNATSJobHeartbeatMessage) ([]byte, 
 	return payload, nil
 }
 
+// decodeAgentNATSJobHeartbeatAck decodes a validated NATS heartbeat acknowledgement.
 func decodeAgentNATSJobHeartbeatAck(payload []byte) (agentNATSJobHeartbeatAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSJobHeartbeatMaxBytes {
 		return agentNATSJobHeartbeatAck{}, errors.New("Agent NATS job heartbeat acknowledgement is empty or oversized")
@@ -601,6 +620,7 @@ func decodeAgentNATSJobHeartbeatAck(payload []byte) (agentNATSJobHeartbeatAck, e
 	return ack, nil
 }
 
+// sendJobHeartbeatNATS publishes a job heartbeat and waits for acknowledgement.
 func (c *Client) sendJobHeartbeatNATS(ctx context.Context, pending *PendingJob, sequence uint64) error {
 	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
 		return errors.New("Agent NATS job heartbeat transport is not ready")
@@ -639,6 +659,7 @@ func (c *Client) sendJobHeartbeatNATS(ctx context.Context, pending *PendingJob, 
 	return nil
 }
 
+// receiveNATSJobForceCancel handles a Force Cancel message received from NATS.
 func (c *Client) receiveNATSJobForceCancel(connection *nats.Conn,message *nats.Msg)error{
 	if c==nil||c.journal==nil||connection==nil||message==nil{return errors.New("Agent Force cancel receiver is unavailable")}
 	control,err:=decodeAgentNATSJobForceCancelMessage(message.Data);if err!=nil{return err}
@@ -653,6 +674,7 @@ func (c *Client) receiveNATSJobForceCancel(connection *nats.Conn,message *nats.M
 	return nil
 }
 
+// decodeAgentNATSWorkAvailable decodes and validates a NATS work notification.
 func decodeAgentNATSWorkAvailable(payload []byte) (agentNATSWorkAvailableMessage, error) {
 	if len(payload) == 0 || len(payload) > agentNATSWorkMessageMaxBytes {
 		return agentNATSWorkAvailableMessage{}, errors.New("NATS work notification is empty or oversized")
@@ -678,6 +700,7 @@ func decodeAgentNATSWorkAvailable(payload []byte) (agentNATSWorkAvailableMessage
 	return message, nil
 }
 
+// encodeAgentNATSWorkReceipt encodes the receipt for a NATS work notification.
 func encodeAgentNATSWorkReceipt(message agentNATSWorkAvailableMessage, receivedAt time.Time) ([]byte, error) {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
 		message.Type != agentNATSWorkAvailableType ||
@@ -697,6 +720,7 @@ func encodeAgentNATSWorkReceipt(message agentNATSWorkAvailableMessage, receivedA
 	})
 }
 
+// signalNATSWorkAvailable wakes the Agent worker after a new work notification.
 func (c *Client) signalNATSWorkAvailable() {
 	if c == nil || c.natsWorkWake == nil {
 		return
@@ -707,9 +731,7 @@ func (c *Client) signalNATSWorkAvailable() {
 	}
 }
 
-// receiveNATSWorkAvailable durably records the wake-up before acknowledging it.
-// SQL remains the authoritative job/claim store; this notification never carries
-// an executable job payload or replaces the existing HTTPS claim protocol.
+// receiveNATSWorkAvailable persists a work notification before acknowledging it.
 func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.Msg) error {
 	if c == nil || c.journal == nil || connection == nil || message == nil {
 		return errors.New("Agent NATS inbox, journal, or connection is unavailable")
@@ -744,9 +766,7 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	return nil
 }
 
-// natsInboxSnapshot returns the durable notification keys that existed before
-// the next authoritative HTTP job poll. New arrivals during the poll are not
-// included, so clearing a completed snapshot cannot erase a newer wake-up.
+// natsInboxSnapshot returns the durable notification keys pending before the next poll.
 func (c *Client) natsInboxSnapshot() ([]string, error) {
 	if c == nil || c.journal == nil {
 		return nil, nil
@@ -754,6 +774,7 @@ func (c *Client) natsInboxSnapshot() ([]string, error) {
 	return c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
 }
 
+// clearNATSInboxSnapshot removes processed notifications from the durable inbox.
 func (c *Client) clearNATSInboxSnapshot(keys []string) error {
 	if c == nil || c.journal == nil {
 		return nil
@@ -769,8 +790,7 @@ func (c *Client) clearNATSInboxSnapshot(keys []string) error {
 	return nil
 }
 
-// sleepAgentContextOrNATSWork keeps the established jittered HTTP check-in
-// schedule but lets a durable NATS wake-up trigger an immediate HTTP claim.
+// sleepAgentContextOrNATSWork waits for cancellation, a work notification, or the next poll.
 func sleepAgentContextOrNATSWork(ctxDone <-chan struct{}, wake <-chan struct{}, delay time.Duration) bool {
 	if ctxDone == nil {
 		return false
