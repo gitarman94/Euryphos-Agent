@@ -8,10 +8,7 @@ import (
 	"time"
 )
 
-// acknowledgeDurableJobAcceptance reports only after the exact claim and its
-// execution payload have been persisted locally. The acceptance ID and local
-// receipt time are themselves persisted before the request, so a lost reply
-// is retried with the same identity and timestamp after an Agent restart.
+// acknowledgeDurableJobAcceptance reports a claim only after its payload and receipt are durably stored.
 func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *PendingJob) error {
 	if c == nil || ctx == nil || pending == nil {
 		return errors.New("Agent, context, and pending job are required for durable acceptance")
@@ -74,6 +71,7 @@ func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *P
 	}
 	return nil
 }
+// discardPendingJobAfterServerExpiry discards an unaccepted job only after the Server confirms expiry.
 func (c *Client) discardPendingJobAfterServerExpiry(pending *PendingJob, cause error) (bool, error) {
 	var statusErr *HTTPStatusError
 	if !errors.As(cause, &statusErr) || statusErr.StatusCode != http.StatusGone || statusErr.Code != "delivery_expired" {
