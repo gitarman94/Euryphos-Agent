@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+// collectServicesInventory collects installed Windows services.
 func collectServicesInventory() map[string]any {
 	script := `
 $ErrorActionPreference = 'Stop'
@@ -48,10 +49,12 @@ $out | ConvertTo-Json -Depth 5 -Compress
 	return out
 }
 
+// collectStorageInventory collects storage inventory using the current operating system.
 func collectStorageInventory() map[string]any {
 	return collectWindowsStorageInventory()
 }
 
+// collectWindowsStorageInventory collects Windows disk and volume inventory.
 func collectWindowsStorageInventory() map[string]any {
 	script := `
 $ErrorActionPreference = 'SilentlyContinue'
@@ -112,6 +115,7 @@ $out | ConvertTo-Json -Depth 5 -Compress
 	return out
 }
 
+// collectPlatformFacts collects Windows-specific hardware and operating-system facts.
 func collectPlatformFacts() map[string]any {
 	script := `
 $ErrorActionPreference = 'Stop'
@@ -188,6 +192,7 @@ $out | ConvertTo-Json -Depth 6 -Compress
 	return out
 }
 
+// platformNetworkFacts collects Windows network interface facts.
 func platformNetworkFacts() map[string]any {
 	script := `
 $ErrorActionPreference = 'SilentlyContinue'
@@ -237,6 +242,7 @@ $out | ConvertTo-Json -Depth 5 -Compress
 	return out
 }
 
+// defaultGateway returns the default gateway for the Windows host.
 func defaultGateway() string {
 	script := "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty NextHop)"
 	out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
