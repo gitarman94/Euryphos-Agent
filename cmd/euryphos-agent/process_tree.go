@@ -16,6 +16,7 @@ type boundedProcessOutput struct {
 	truncated bool
 }
 
+// Write appends process output while enforcing the configured capture limit.
 func (w *boundedProcessOutput) Write(p []byte) (int,error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -29,6 +30,7 @@ func (w *boundedProcessOutput) Write(p []byte) (int,error) {
 	return n,nil
 }
 
+// String returns captured process output with a truncation notice when required.
 func (w *boundedProcessOutput) String() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
