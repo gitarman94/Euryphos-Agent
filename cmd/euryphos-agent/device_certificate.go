@@ -18,6 +18,7 @@ import (
 
 const maxEndpointDeviceCertificateBytes = 1 << 20
 
+// ensureEndpointDeviceCertificate ensures the Agent has a valid Server-issued device certificate.
 func (c *Client) ensureEndpointDeviceCertificate(ctx context.Context) error {
 	if runtime.GOOS != "linux" {
 		return nil
@@ -76,6 +77,7 @@ func (c *Client) ensureEndpointDeviceCertificate(ctx context.Context) error {
 	return nil
 }
 
+// validateEndpointDeviceCertificate validates the installed device certificate against the enrolled identity.
 func validateEndpointDeviceCertificate(deviceID string, privateKeyPEM, chainPEM []byte, now time.Time) error {
 	if !validEndpointDeviceID(deviceID) || now.IsZero() || len(chainPEM) == 0 || len(chainPEM) > maxEndpointDeviceCertificateBytes {
 		return errors.New("endpoint device certificate validation input is invalid")
