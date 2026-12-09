@@ -427,6 +427,30 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 	if err != nil {
 		return err
 	}
+	if metadata.PreviousExpiresAt == "" {
+		previousChain := []byte(nil)
+		if backupKeyPath, backupChainPath, pathErr := endpointDeviceCertificateRotationBackupPaths(c.configPath); pathErr == nil {
+			if candidate, exists, readErr := inspectProtectedIdentityFile(backupChainPath, maxEndpointDeviceCertificateBytes); readErr == nil && exists {
+				previousChain = candidate
+			} else if readErr != nil {
+				return readErr
+			}
+			_ = backupKeyPath
+		}
+		if len(previousChain) == 0 {
+			candidate, exists, readErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+			if readErr != nil { return readErr }
+			if exists { previousChain = candidate }
+		}
+		previousLeaf, parseErr := parseEndpointDeviceCertificateLeaf(previousChain)
+		if parseErr != nil || !strings.EqualFold(endpointCertificateFingerprint(previousLeaf), metadata.PreviousFingerprintSHA256) {
+			return errors.New("cannot recover previous-certificate expiry from the active or backed-up identity")
+		}
+		metadata.PreviousExpiresAt = previousLeaf.NotAfter.Format(time.RFC3339Nano)
+		if err := c.saveEndpointDeviceRotationMetadata(metadata); err != nil {
+			return fmt.Errorf("upgrade legacy endpoint rotation journal: %w", err)
+		}
+	}
 	previousExpiry, err := time.Parse(time.RFC3339Nano, metadata.PreviousExpiresAt)
 	if err != nil || !stagedLeaf.NotAfter.After(previousExpiry) {
 		return errors.New("endpoint certificate rotation journal has invalid previous-certificate expiry metadata")
@@ -478,16 +502,27 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 			return fmt.Errorf("persist local endpoint identity cutover: %w", err)
 		}
 	}
-	if metadata.ActivationState != "local_installed" {
+	if metadata.ActivationState == "local_installed" {
+		if err := c.checkEndpointDeviceRotationNATS(ctx); err != nil {
+			rollbackErr := c.rollbackEndpointDeviceCertificateRotation(ctx, &metadata,
+				"replacement endpoint certificate could not establish NATS connectivity")
+			if rollbackErr != nil {
+				return fmt.Errorf("replacement NATS verification failed: %v; rollback failed: %w", err, rollbackErr)
+			}
+			return fmt.Errorf("replacement NATS verification failed; previous identity restored: %w", err)
+		}
+		metadata.ActivationState = "nats_verified"
+		if err := c.saveEndpointDeviceRotationMetadata(metadata); err != nil {
+			return fmt.Errorf("persist replacement NATS verification: %w", err)
+		}
+	}
+	if metadata.ActivationState != "nats_verified" {
 		return fmt.Errorf("unsupported endpoint certificate rotation state %q", metadata.ActivationState)
 	}
-	if err := c.checkEndpointDeviceRotationNATS(ctx); err != nil {
-		rollbackErr := c.rollbackEndpointDeviceCertificateRotation(ctx, &metadata,
-			"replacement endpoint certificate could not establish NATS connectivity")
-		if rollbackErr != nil {
-			return fmt.Errorf("replacement NATS verification failed: %v; rollback failed: %w", err, rollbackErr)
+	if c.natsRuntime != nil && !c.natsRuntime.Ready() {
+		if err := c.checkEndpointDeviceRotationNATS(ctx); err != nil {
+			return fmt.Errorf("replacement identity is installed but NATS readiness is temporarily lost: %w", err)
 		}
-		return fmt.Errorf("replacement NATS verification failed; previous identity restored: %w", err)
 	}
 	response, err := c.requestEndpointDeviceCertificateRotation(ctx, c.cfg, "finalize", metadata.RotationID, "")
 	if err != nil {
