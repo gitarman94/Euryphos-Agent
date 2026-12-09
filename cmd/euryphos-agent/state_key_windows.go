@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// loadOrCreateAgentStateKey loads or securely creates the Windows Agent state encryption key.
 func loadOrCreateAgentStateKey(keyPath, databasePath string) ([]byte, error) {
 	info, err := os.Lstat(keyPath)
 	if err == nil {
@@ -56,6 +57,7 @@ func loadOrCreateAgentStateKey(keyPath, databasePath string) ([]byte, error) {
 	return key, nil
 }
 
+// protectAgentStateKey protects the Agent state key using Windows machine-bound encryption.
 func protectAgentStateKey(key []byte) ([]byte, error) {
 	if len(key) != 32 { return nil, errors.New("agent state key must be 32 bytes") }
 	input := windows.DataBlob{Size: uint32(len(key)), Data: &key[0]}
@@ -67,6 +69,7 @@ func protectAgentStateKey(key []byte) ([]byte, error) {
 	return append([]byte(nil), unsafe.Slice(output.Data, output.Size)...), nil
 }
 
+// unprotectAgentStateKey unprotects the Agent state key for the local Agent service.
 func unprotectAgentStateKey(protected []byte) ([]byte, error) {
 	if len(protected) == 0 { return nil, errors.New("protected agent state key is empty") }
 	input := windows.DataBlob{Size: uint32(len(protected)), Data: &protected[0]}
