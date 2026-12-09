@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// runManagedProcess runs a command inside a Windows job object.
 func runManagedProcess(ctx context.Context, name string, args ...string) (string, bool, error) {
 	if ctx == nil {
 		return "", false, errors.New("managed process requires a context")
