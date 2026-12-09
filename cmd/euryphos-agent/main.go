@@ -596,6 +596,11 @@ func (c *Client) cycle(ctx context.Context) error {
 			}
 		}
 	}
+	if runtime.GOOS == "linux" && c.cfg.AgentAPIURL != "" {
+		if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate rotation:", err)
+		}
+	}
 	heartbeat := c.heartbeatData()
 	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
 		return err
@@ -620,6 +625,9 @@ func (c *Client) cycle(ctx context.Context) error {
 					// The Server owns renewal eligibility. A staging outage must
 					// not interrupt normal Agent heartbeats or job delivery.
 					fmt.Fprintln(os.Stderr, "Euryphos staged endpoint certificate renewal deferred:", err)
+				}
+				if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
+					fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate cutover deferred:", err)
 				}
 			}
 		}
