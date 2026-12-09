@@ -134,3 +134,40 @@ func TestEndpointDeviceCertificateRotationRollsBackWhenReplacementNATSFails(t *t
 		t.Fatalf("successful rollback left the rotation journal: %v", err)
 	}
 }
+
+func TestEndpointDeviceCertificateRotationDoesNotFinalizeWithoutNATSRuntime(t *testing.T) {
+	fixture := newEndpointRenewalTestFixture(t, false)
+	oldKey, err := os.ReadFile(fixture.client.cfg.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldChain, err := os.ReadFile(fixture.client.cfg.DeviceCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err != nil {
+		t.Fatalf("stage endpoint certificate renewal: %v", err)
+	}
+	if fixture.client.natsRuntime != nil || fixture.client.deviceCertificateRotationNATSCheck != nil {
+		t.Fatal("test must exercise the missing-NATS-runtime production path")
+	}
+	err = fixture.client.reconcileEndpointDeviceCertificateRotation(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "previous NATS identity is not connected") {
+		t.Fatalf("missing NATS runtime did not prevent finalization and report rollback: %v", err)
+	}
+	restoredKey, err := os.ReadFile(fixture.client.cfg.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredChain, err := os.ReadFile(fixture.client.cfg.DeviceCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restoredKey, oldKey) || !bytes.Equal(restoredChain, oldChain) {
+		t.Fatal("missing NATS runtime did not restore the previous endpoint identity")
+	}
+	if fixture.activationCalls != 1 || fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
+		t.Fatalf("expected activation/rollback and no finalize, got activation=%d rollback=%d finalize=%d",
+			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
+	}
+}
