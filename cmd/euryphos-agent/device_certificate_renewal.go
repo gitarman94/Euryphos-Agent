@@ -34,7 +34,10 @@ type endpointDeviceCertificateRenewalResponse struct {
 	FingerprintSHA256         string `json:"fingerprint_sha256"`
 	SerialNumber              string `json:"serial_number"`
 	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
-	IssuedAt                  string `json:"issued_at"`
+	PreviousExpiresAt          string `json:"previous_expires_at"`
+	ActivationState            string `json:"activation_state,omitempty"`
+	RollbackDeadline            string `json:"rollback_deadline,omitempty"`
+	IssuedAt                    string `json:"issued_at"`
 	ExpiresAt                 string `json:"expires_at"`
 	Idempotent                bool   `json:"idempotent"`
 }
@@ -397,6 +400,7 @@ func validateEndpointDeviceRenewalMetadata(metadata endpointDeviceCertificateRen
 	if metadata.Version != endpointDeviceRenewalVersion || metadata.DeviceID != deviceID ||
 		metadata.CSRHash != csrFingerprint ||
 		!strings.EqualFold(metadata.PreviousFingerprintSHA256, activeFingerprint) ||
+		metadata.PreviousExpiresAt != activeLeaf.NotAfter.Format(time.RFC3339Nano) ||
 		!validEndpointCertificateRotationID(metadata.RotationID) {
 		return errors.New("staged renewal metadata does not match the current device, CSR, active certificate or rotation ID")
 	}
