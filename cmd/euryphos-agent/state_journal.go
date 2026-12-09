@@ -13,6 +13,7 @@ import (
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
+// agentStatePaths returns the protected local Agent state paths.
 func agentStatePaths(configPath string) (string, string, error) {
 	if strings.TrimSpace(configPath) == "" {
 		return "", "", errors.New("agent configuration path is required for durable state")
@@ -29,6 +30,7 @@ func agentStatePaths(configPath string) (string, string, error) {
 	return filepath.Join(dir, base+"-state.db"), filepath.Join(dir, base+"-state.key"), nil
 }
 
+// openAgentStateJournal opens the encrypted Agent state journal.
 func openAgentStateJournal(configPath string) (*agentstate.Journal, error) {
 	databasePath, keyPath, err := agentStatePaths(configPath)
 	if err != nil { return nil, err }
@@ -56,6 +58,7 @@ func openAgentStateJournal(configPath string) (*agentstate.Journal, error) {
 	return journal, nil
 }
 
+// ensureAgentStateDatabaseFile creates or validates the local Agent state database file.
 func ensureAgentStateDatabaseFile(path string) error {
 	info, err := os.Lstat(path)
 	if err == nil {
@@ -76,6 +79,7 @@ func ensureAgentStateDatabaseFile(path string) error {
 	return nil
 }
 
+// loadPendingJobFromJournal loads a pending job and its recovery state from the journal.
 func loadPendingJobFromJournal(c *Client) error {
 	if c == nil || c.journal == nil {
 		return errors.New("agent state journal is not open")
