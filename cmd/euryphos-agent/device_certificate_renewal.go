@@ -34,7 +34,7 @@ type endpointDeviceCertificateRenewalResponse struct {
 	FingerprintSHA256         string `json:"fingerprint_sha256"`
 	SerialNumber              string `json:"serial_number"`
 	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
-	IssuedAt                  string `json:"issued_at"`
+	IssuedAt                    string `json:"issued_at"`
 	ExpiresAt                 string `json:"expires_at"`
 	Idempotent                bool   `json:"idempotent"`
 }
@@ -47,6 +47,9 @@ type endpointDeviceCertificateRenewalMetadata struct {
 	FingerprintSHA256         string `json:"fingerprint_sha256"`
 	SerialNumber              string `json:"serial_number"`
 	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
+	PreviousExpiresAt         string `json:"previous_expires_at,omitempty"`
+	ActivationState           string `json:"activation_state,omitempty"`
+	RollbackDeadline          string `json:"rollback_deadline,omitempty"`
 	IssuedAt                  string `json:"issued_at"`
 	ExpiresAt                 string `json:"expires_at"`
 }
@@ -289,9 +292,20 @@ func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) erro
 		if err := json.Unmarshal(localMetadataBytes, &localMetadata); err != nil {
 			return fmt.Errorf("decode staged endpoint renewal metadata: %w", err)
 		}
+		if localMetadata.ActivationState != "" {
+			return nil
+		}
 		if err := validateEndpointDeviceRenewalMetadata(localMetadata, c.cfg.DeviceID, csrFingerprint,
 			activeFingerprint, activeLeaf, stagedKeyPEM, now, localChain, hasLocalChain); err != nil {
 			return fmt.Errorf("validate previously staged endpoint renewal: %w", err)
+		}
+		if localMetadata.PreviousExpiresAt == "" {
+			localMetadata.PreviousExpiresAt = activeLeaf.NotAfter.Format(time.RFC3339Nano)
+			encoded, marshalErr := json.Marshal(localMetadata)
+			if marshalErr != nil { return marshalErr }
+			if writeErr := writeProtectedIdentityFileAtomicReplace(metadataPath, encoded, maxEndpointDeviceRenewalMetadataBytes); writeErr != nil {
+				return fmt.Errorf("upgrade staged renewal metadata with previous certificate expiry: %w", writeErr)
+			}
 		}
 		if hasLocalChain {
 			return nil
@@ -354,6 +368,7 @@ func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) erro
 		FingerprintSHA256: response.FingerprintSHA256,
 		SerialNumber: response.SerialNumber,
 		PreviousFingerprintSHA256: response.PreviousFingerprintSHA256,
+		PreviousExpiresAt: activeLeaf.NotAfter.Format(time.RFC3339Nano),
 		IssuedAt: issuedAt.Format(time.RFC3339Nano),
 		ExpiresAt: expiresAt.Format(time.RFC3339Nano),
 	}
@@ -387,6 +402,7 @@ func endpointDeviceRenewalMetadataMatchesResponse(a, b endpointDeviceCertificate
 		strings.EqualFold(a.FingerprintSHA256, b.FingerprintSHA256) &&
 		strings.EqualFold(a.SerialNumber, b.SerialNumber) &&
 		strings.EqualFold(a.PreviousFingerprintSHA256, b.PreviousFingerprintSHA256) &&
+		(a.PreviousExpiresAt == "" || a.PreviousExpiresAt == b.PreviousExpiresAt) &&
 		a.IssuedAt == b.IssuedAt && a.ExpiresAt == b.ExpiresAt
 }
 
@@ -397,6 +413,7 @@ func validateEndpointDeviceRenewalMetadata(metadata endpointDeviceCertificateRen
 	if metadata.Version != endpointDeviceRenewalVersion || metadata.DeviceID != deviceID ||
 		metadata.CSRHash != csrFingerprint ||
 		!strings.EqualFold(metadata.PreviousFingerprintSHA256, activeFingerprint) ||
+		(metadata.PreviousExpiresAt != "" && metadata.PreviousExpiresAt != activeLeaf.NotAfter.Format(time.RFC3339Nano)) ||
 		!validEndpointCertificateRotationID(metadata.RotationID) {
 		return errors.New("staged renewal metadata does not match the current device, CSR, active certificate or rotation ID")
 	}

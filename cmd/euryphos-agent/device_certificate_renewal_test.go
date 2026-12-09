@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,6 +33,9 @@ type endpointRenewalTestFixture struct {
 	requestCSRs            []string
 	authHeaders            []string
 	clientCertFingerprints []string
+	activationCalls        int
+	finalizeCalls          int
+	rollbackCalls          int
 }
 
 func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRenewalTestFixture {
@@ -138,49 +142,110 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		serverCRLRefreshOverride: func(context.Context) error { return nil },
 		configPath: configPath,
 	}
+	fixture.client.deviceCertificateRotationHTTPClient = func(rotationConfig Config) (*http.Client, error) {
+		keyPEM, err := os.ReadFile(rotationConfig.DevicePrivateKeyFile)
+		if err != nil { return nil, err }
+		chainPEM, err := os.ReadFile(rotationConfig.DeviceCertificateFile)
+		if err != nil { return nil, err }
+		pair, err := tls.X509KeyPair(chainPEM, keyPEM)
+		if err != nil { return nil, err }
+		base := fixture.server.Client()
+		baseTransport, ok := base.Transport.(*http.Transport)
+		if !ok || baseTransport.TLSClientConfig == nil {
+			return nil, errors.New("test TLS transport is unavailable")
+		}
+		transport := baseTransport.Clone()
+		transport.TLSClientConfig = baseTransport.TLSClientConfig.Clone()
+		transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
+		transport.TLSClientConfig.GetClientCertificate = nil
+		return &http.Client{Transport: transport, Timeout: 10 * time.Second}, nil
+	}
 	t.Cleanup(fixture.server.Close)
 	return fixture
 }
 
 func (f *endpointRenewalTestFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.requests++
-	if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+f.deviceID+"/identity/certificate/renewal" {
+	prefix := "/api/v1/devices/" + f.deviceID + "/identity/certificate/"
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, prefix) {
 		http.Error(w, "unexpected request", http.StatusNotFound)
 		return
 	}
 	f.authHeaders = append(f.authHeaders, r.Header.Get("Authorization"))
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
-		http.Error(w, "active device mTLS certificate required", http.StatusUnauthorized)
+		http.Error(w, "device mTLS certificate required", http.StatusUnauthorized)
 		return
 	}
-	f.clientCertFingerprints = append(f.clientCertFingerprints, endpointCertificateFingerprint(r.TLS.PeerCertificates[0]))
-	var body struct {
-		CSRPEM string `json:"csr_pem"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "invalid renewal request", http.StatusBadRequest)
-		return
-	}
-	f.requestCSRs = append(f.requestCSRs, body.CSRPEM)
-	if err := validateEndpointDeviceCSR(f.deviceID, f.stagedKey, []byte(body.CSRPEM)); err != nil {
-		http.Error(w, "CSR does not match staged replacement key", http.StatusBadRequest)
-		return
-	}
-	if f.errorCode != "" {
+	presented := endpointCertificateFingerprint(r.TLS.PeerCertificates[0])
+	f.clientCertFingerprints = append(f.clientCertFingerprints, presented)
+	if r.URL.Path == prefix+"renewal" {
+		var body struct { CSRPEM string `json:"csr_pem"` }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid renewal request", http.StatusBadRequest)
+			return
+		}
+		f.requestCSRs = append(f.requestCSRs, body.CSRPEM)
+		if err := validateEndpointDeviceCSR(f.deviceID, f.stagedKey, []byte(body.CSRPEM)); err != nil {
+			http.Error(w, "CSR does not match staged replacement key", http.StatusBadRequest)
+			return
+		}
+		if f.errorCode != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(f.status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.errorCode})
+			return
+		}
+		response := f.response
+		response.Idempotent = f.requests > 1
+		status := f.status
+		if f.requests > 1 && status == http.StatusCreated { status = http.StatusOK }
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(f.status)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": f.errorCode})
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(response)
 		return
 	}
-	response := f.response
-	response.Idempotent = f.requests > 1
-	status := f.status
-	if f.requests > 1 && status == http.StatusCreated {
-		status = http.StatusOK
+	var body struct {
+		RotationID string `json:"rotation_id"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RotationID != f.response.RotationID {
+		http.Error(w, "invalid rotation request", http.StatusBadRequest)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(response)
+	switch strings.TrimPrefix(r.URL.Path, prefix) {
+	case "activation":
+		f.activationCalls++
+		if !strings.EqualFold(presented, f.response.FingerprintSHA256) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error":"replacement_certificate_proof_of_possession_required"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":"activated","device_id":f.deviceID,"rotation_id":body.RotationID,
+			"fingerprint_sha256":f.response.FingerprintSHA256,
+			"rollback_deadline":time.Now().UTC().Add(30*time.Minute).Format(time.RFC3339Nano),
+		})
+	case "finalize":
+		f.finalizeCalls++
+		if !strings.EqualFold(presented, f.response.FingerprintSHA256) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error":"replacement_certificate_required"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status":"finalized","device_id":f.deviceID,"rotation_id":body.RotationID})
+	case "rollback":
+		f.rollbackCalls++
+		activeLeaf, err := parseEndpointDeviceCertificateLeaf(f.activeChain)
+		if err != nil || !strings.EqualFold(presented, endpointCertificateFingerprint(activeLeaf)) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error":"previous_certificate_proof_of_possession_required"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status":"rolled_back","device_id":f.deviceID,"rotation_id":body.RotationID})
+	default:
+		http.Error(w, "unexpected rotation endpoint", http.StatusNotFound)
+	}
 }
 
 func assertEndpointRenewalMTLS(t *testing.T, fixture *endpointRenewalTestFixture) {
