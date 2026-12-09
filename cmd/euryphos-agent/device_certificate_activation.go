@@ -297,12 +297,22 @@ func (c *Client) restoreEndpointDevicePreviousIdentity(metadata endpointDeviceCe
 		return err
 	}
 	backupKey, hasKey, err := inspectProtectedIdentityFile(backupKeyPath, maxDevicePrivateKeyBytes)
-	if err != nil || !hasKey {
-		return errors.New("previous endpoint private-key backup is unavailable for rollback")
-	}
+	if err != nil { return err }
 	backupChain, hasChain, err := inspectProtectedIdentityFile(backupChainPath, maxEndpointDeviceCertificateBytes)
-	if err != nil || !hasChain {
-		return errors.New("previous endpoint certificate backup is unavailable for rollback")
+	if err != nil { return err }
+	if !hasKey || !hasChain {
+		// A crash may occur after the previous pair was restored and its
+		// backups retired but before the rollback journal was removed.
+		currentKey, hasCurrentKey, keyErr := inspectProtectedIdentityFile(c.cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
+		currentChain, hasCurrentChain, chainErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+		if keyErr == nil && chainErr == nil && hasCurrentKey && hasCurrentChain &&
+			validateEndpointDeviceCertificate(c.cfg.DeviceID, currentKey, currentChain, time.Now().UTC()) == nil {
+			currentLeaf, parseErr := parseEndpointDeviceCertificateLeaf(currentChain)
+			if parseErr == nil && strings.EqualFold(endpointCertificateFingerprint(currentLeaf), metadata.PreviousFingerprintSHA256) {
+				return nil
+			}
+		}
+		return errors.New("previous endpoint identity backup is unavailable for rollback")
 	}
 	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, backupKey, backupChain, time.Now().UTC()); err != nil {
 		return fmt.Errorf("previous endpoint identity backup failed validation: %w", err)
@@ -335,7 +345,10 @@ func (c *Client) cleanupEndpointDeviceRotationFiles() error {
 	if err != nil {
 		return err
 	}
-	for _, path := range []string{keyPath, csrPath, chainPath, metadataPath, backupKeyPath, backupChainPath} {
+	// Keep the journal until all disposable key material is retired. If a
+	// rollback cleanup is interrupted, restoreEndpointDevicePreviousIdentity
+	// recognizes the already-restored prior pair and safely resumes.
+	for _, path := range []string{keyPath, csrPath, chainPath, backupKeyPath, backupChainPath, metadataPath} {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove retired endpoint certificate rotation file %s: %w", filepath.Base(path), err)
 		}
@@ -385,6 +398,13 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 		return fmt.Errorf("inspect endpoint rotation journal: %w", err)
 	}
 	if !hasMetadata {
+		backupKeyPath, backupChainPath, pathErr := endpointDeviceCertificateRotationBackupPaths(c.configPath)
+		if pathErr != nil { return pathErr }
+		for _, path := range []string{backupKeyPath, backupChainPath} {
+			if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+				return fmt.Errorf("remove orphaned endpoint identity backup %s: %w", filepath.Base(path), removeErr)
+			}
+		}
 		return nil
 	}
 	stagedKey, hasKey, err := inspectProtectedIdentityFile(keyPath, maxDevicePrivateKeyBytes)
@@ -484,7 +504,7 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 			return errors.New("Server activation response does not match the staged endpoint certificate")
 		}
 		deadline, err := time.Parse(time.RFC3339Nano, response.RollbackDeadline)
-		if err != nil || !deadline.After(time.Now().UTC()) {
+		if err != nil || deadline.IsZero() {
 			return errors.New("Server activation response contains an invalid rollback deadline")
 		}
 		metadata.ActivationState = "server_activated"
