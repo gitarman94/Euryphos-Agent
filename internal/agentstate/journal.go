@@ -28,6 +28,7 @@ type Journal struct {
 	aead cipher.AEAD
 }
 
+// Open opens the encrypted Agent state database.
 func Open(path string, key []byte) (*Journal, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("agent state database path is required")
@@ -72,6 +73,7 @@ func Open(path string, key []byte) (*Journal, error) {
 	return &Journal{db: db, aead: aead}, nil
 }
 
+// PutJSON stores a JSON value in the encrypted state journal.
 func (j *Journal) PutJSON(key string, value any) error {
 	if j == nil || j.db == nil {
 		return errors.New("agent state journal is not open")
@@ -153,6 +155,7 @@ func (j *Journal) PutJSONIfAbsent(key string, value any) (bool, error) {
 	return false, nil
 }
 
+// GetJSON loads and decodes a JSON value from the state journal.
 func (j *Journal) GetJSON(key string, destination any) (bool, error) {
 	if j == nil || j.db == nil {
 		return false, errors.New("agent state journal is not open")
@@ -181,6 +184,7 @@ func (j *Journal) GetJSON(key string, destination any) (bool, error) {
 	return true, nil
 }
 
+// KeysWithPrefix returns journal keys matching a prefix.
 func (j *Journal) KeysWithPrefix(prefix string) ([]string, error) {
 	if j == nil || j.db == nil {
 		return nil, errors.New("agent state journal is not open")
@@ -204,6 +208,7 @@ func (j *Journal) KeysWithPrefix(prefix string) ([]string, error) {
 	return keys, nil
 }
 
+// Delete removes a value from the state journal.
 func (j *Journal) Delete(key string) error {
 	if j == nil || j.db == nil {
 		return errors.New("agent state journal is not open")
@@ -217,6 +222,7 @@ func (j *Journal) Delete(key string) error {
 	return nil
 }
 
+// Close closes the encrypted Agent state database.
 func (j *Journal) Close() error {
 	if j == nil || j.db == nil {
 		return nil
@@ -224,6 +230,7 @@ func (j *Journal) Close() error {
 	return j.db.Close()
 }
 
+// validateKey validates a key used to address a journal entry.
 func validateKey(key string) error {
 	if key == "" || len(key) > 128 || strings.TrimSpace(key) != key {
 		return errors.New("agent state key must contain 1 to 128 non-whitespace characters")
