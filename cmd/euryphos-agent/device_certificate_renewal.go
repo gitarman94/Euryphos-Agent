@@ -51,6 +51,7 @@ type endpointDeviceCertificateRenewalMetadata struct {
 	ExpiresAt                 string `json:"expires_at"`
 }
 
+// endpointDeviceCertificateRenewalPaths returns the protected paths used for staged device certificate renewal.
 func endpointDeviceCertificateRenewalPaths(configPath string) (keyPath, csrPath, chainPath, metadataPath string, err error) {
 	if strings.TrimSpace(configPath) == "" {
 		return "", "", "", "", errors.New("agent configuration path is required")
@@ -70,6 +71,7 @@ func endpointDeviceCertificateRenewalPaths(configPath string) (keyPath, csrPath,
 		filepath.Join(dir, base+"-device-renewal.json"), nil
 }
 
+// writeProtectedIdentityFileAtomicExclusive writes a protected identity file atomically without replacing an existing file.
 func writeProtectedIdentityFileAtomicExclusive(path string, data []byte, maxBytes int) error {
 	if len(data) == 0 || len(data) > maxBytes {
 		return errors.New("staged endpoint identity data is empty or exceeds the allowed size")
@@ -110,6 +112,7 @@ func writeProtectedIdentityFileAtomicExclusive(path string, data []byte, maxByte
 	return syncIdentityDirectory(dir)
 }
 
+// createEndpointDeviceCSRFromPrivateKey creates a device certificate request from the staged private key.
 func createEndpointDeviceCSRFromPrivateKey(deviceID string, privateKeyPEM []byte) ([]byte, error) {
 	if !validEndpointDeviceID(deviceID) {
 		return nil, errors.New("device ID is not a valid endpoint certificate identity")
@@ -133,6 +136,7 @@ func createEndpointDeviceCSRFromPrivateKey(deviceID string, privateKeyPEM []byte
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
 }
 
+// ensureEndpointDeviceRenewalKeyCSR creates or reuses the staged renewal key and certificate request.
 func ensureEndpointDeviceRenewalKeyCSR(configPath, deviceID string) ([]byte, []byte, error) {
 	keyPath, csrPath, _, _, err := endpointDeviceCertificateRenewalPaths(configPath)
 	if err != nil {
@@ -182,6 +186,7 @@ func ensureEndpointDeviceRenewalKeyCSR(configPath, deviceID string) ([]byte, []b
 	return privateKeyPEM, csrPEM, nil
 }
 
+// parseEndpointDeviceCertificateLeaf extracts the leaf certificate from a device certificate chain.
 func parseEndpointDeviceCertificateLeaf(chainPEM []byte) (*x509.Certificate, error) {
 	remaining := bytes.TrimSpace(chainPEM)
 	block, rest := pem.Decode(remaining)
@@ -198,6 +203,7 @@ func parseEndpointDeviceCertificateLeaf(chainPEM []byte) (*x509.Certificate, err
 	return leaf, nil
 }
 
+// endpointCertificateFingerprint returns the SHA-256 fingerprint of a device certificate.
 func endpointCertificateFingerprint(leaf *x509.Certificate) string {
 	if leaf == nil {
 		return ""
@@ -206,6 +212,7 @@ func endpointCertificateFingerprint(leaf *x509.Certificate) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// validEndpointCertificateRotationID validates the identifier for a staged certificate rotation.
 func validEndpointCertificateRotationID(value string) bool {
 	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
 		return false
@@ -214,6 +221,7 @@ func validEndpointCertificateRotationID(value string) bool {
 	return err == nil && len(decoded) == 16
 }
 
+// stageEndpointDeviceCertificateRenewal submits the staged device certificate request to the Server.
 func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) error {
 	if runtime.GOOS != "linux" {
 		return nil
@@ -372,6 +380,7 @@ func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) erro
 	return syncIdentityDirectory(filepath.Dir(chainPath))
 }
 
+// endpointDeviceRenewalMetadataMatchesResponse checks whether the Server response matches the staged renewal metadata.
 func endpointDeviceRenewalMetadataMatchesResponse(a, b endpointDeviceCertificateRenewalMetadata) bool {
 	return a.Version == b.Version && a.DeviceID == b.DeviceID && a.RotationID == b.RotationID &&
 		a.CSRHash == b.CSRHash &&
@@ -381,6 +390,7 @@ func endpointDeviceRenewalMetadataMatchesResponse(a, b endpointDeviceCertificate
 		a.IssuedAt == b.IssuedAt && a.ExpiresAt == b.ExpiresAt
 }
 
+// validateEndpointDeviceRenewalMetadata validates the metadata returned for a staged certificate renewal.
 func validateEndpointDeviceRenewalMetadata(metadata endpointDeviceCertificateRenewalMetadata,
 	deviceID, csrFingerprint, activeFingerprint string, activeLeaf *x509.Certificate,
 	stagedKeyPEM []byte, now time.Time, chainPEM []byte, hasChain bool) error {
