@@ -266,29 +266,41 @@ func (c *Client) installEndpointDeviceReplacementIdentity(stagedKey, stagedChain
 	return nil
 }
 
-func (c *Client) checkEndpointDeviceRotationNATS(ctx context.Context) error {
+func (c *Client) waitForEndpointDeviceRotationNATS(ctx context.Context) error {
 	if c.deviceCertificateRotationNATSCheck != nil {
 		return c.deviceCertificateRotationNATSCheck(ctx)
 	}
 	if c.natsRuntime == nil {
 		return nil
 	}
-	c.natsRuntime.reconnectForCRLUpdate()
 	waitCtx, cancel := context.WithTimeout(ctx, endpointDeviceRotationNATSReconnectLimit)
 	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for c.natsRuntime.Ready() {
-		select {
-		case <-waitCtx.Done():
-			return fmt.Errorf("Agent NATS session did not close for certificate cutover: %w", waitCtx.Err())
-		case <-ticker.C:
-		}
-	}
 	if err := c.natsRuntime.WaitReady(waitCtx); err != nil {
-		return fmt.Errorf("Agent NATS did not reconnect with the replacement device certificate: %w", err)
+		return fmt.Errorf("Agent NATS did not reconnect with the selected device identity: %w", err)
 	}
 	return nil
+}
+
+func (c *Client) checkEndpointDeviceRotationNATS(ctx context.Context) error {
+	if c.deviceCertificateRotationNATSCheck == nil && c.natsRuntime != nil {
+		c.natsRuntime.reconnectForCRLUpdate()
+		waitCtx, cancel := context.WithTimeout(ctx, endpointDeviceRotationNATSReconnectLimit)
+		defer cancel()
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for c.natsRuntime.Ready() {
+			select {
+			case <-waitCtx.Done():
+				return fmt.Errorf("Agent NATS session did not close for certificate cutover: %w", waitCtx.Err())
+			case <-ticker.C:
+			}
+		}
+		if err := c.natsRuntime.WaitReady(waitCtx); err != nil {
+			return fmt.Errorf("Agent NATS did not reconnect with the replacement device certificate: %w", err)
+		}
+		return nil
+	}
+	return c.waitForEndpointDeviceRotationNATS(ctx)
 }
 
 func (c *Client) restoreEndpointDevicePreviousIdentity(metadata endpointDeviceCertificateRenewalMetadata) error {
@@ -364,14 +376,19 @@ func (c *Client) rollbackEndpointDeviceCertificateRotation(ctx context.Context, 
 	if err := c.restoreEndpointDevicePreviousIdentity(*metadata); err != nil {
 		return err
 	}
-	natsErr := c.checkEndpointDeviceRotationNATS(ctx)
+	// Close the candidate-authenticated session before switching the Server
+	// record back. The broker will retry with the restored key after rollback.
+	if c.natsRuntime != nil {
+		c.natsRuntime.reconnectForCRLUpdate()
+	}
 	rollbackResponse, rollbackErr := c.requestEndpointDeviceCertificateRotation(ctx, c.cfg, "rollback", metadata.RotationID, reason)
 	if rollbackErr != nil {
-		return fmt.Errorf("Server rollback failed (previous NATS reconnect: %v): %w", natsErr, rollbackErr)
+		return fmt.Errorf("Server rollback request failed: %w", rollbackErr)
 	}
 	if rollbackResponse.Status != "rolled_back" {
 		return fmt.Errorf("Server returned unsupported certificate rollback status %q", rollbackResponse.Status)
 	}
+	natsErr := c.waitForEndpointDeviceRotationNATS(ctx)
 	if err := c.cleanupEndpointDeviceRotationFiles(); err != nil {
 		return fmt.Errorf("Server rollback succeeded but rotation-file cleanup failed: %w", err)
 	}
