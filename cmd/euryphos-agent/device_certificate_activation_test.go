@@ -13,6 +13,7 @@ import (
 
 func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *testing.T) {
 	fixture := newEndpointRenewalTestFixture(t, false)
+	fixture.client.deviceCertificateRotationNATSCheck = func(context.Context) error { return nil }
 	oldKey, err := os.ReadFile(fixture.client.cfg.DevicePrivateKeyFile)
 	if err != nil {
 		t.Fatal(err)
