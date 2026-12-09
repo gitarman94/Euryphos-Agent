@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 )
 
+// loadOrCreateAgentStateKey loads or securely creates the Unix Agent state encryption key.
 func loadOrCreateAgentStateKey(keyPath, databasePath string) ([]byte, error) {
 	info, err := os.Lstat(keyPath)
 	if err == nil {
