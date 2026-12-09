@@ -20,6 +20,7 @@ type cappedCommandOutput struct {
 	truncated bool
 }
 
+// Write appends command output while enforcing the configured size limit.
 func (w *cappedCommandOutput) Write(p []byte) (int, error) {
 	n := len(p)
 	remaining := w.limit - w.buffer.Len()
@@ -31,6 +32,7 @@ func (w *cappedCommandOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// String returns captured command output with a truncation notice when required.
 func (w *cappedCommandOutput) String() string {
 	value := strings.TrimSpace(w.buffer.String())
 	if w.truncated { value += "\n[output truncated]" }
@@ -39,6 +41,7 @@ func (w *cappedCommandOutput) String() string {
 
 type patchCommandRunner func(context.Context, string, ...string) (string, error)
 
+// patchCommand maps a supported patch action to its package-manager command.
 func patchCommand(manager, action string) (string, []string, error) {
 	switch manager {
 	case "apt-get":
@@ -60,6 +63,7 @@ func patchCommand(manager, action string) (string, []string, error) {
 	return "", nil, fmt.Errorf("patch action %q is not supported by package manager %q", action, manager)
 }
 
+// runPatchAction executes a validated patch action and returns its result.
 func runPatchAction(ctx context.Context, manager, action string, run patchCommandRunner) (map[string]any, error) {
 	command,args,err:=patchCommand(manager,action)
 	if err!=nil{return nil,err}
@@ -71,6 +75,7 @@ func runPatchAction(ctx context.Context, manager, action string, run patchComman
 	return map[string]any{"action":action,"package_manager":manager,"output":output},nil
 }
 
+// patchAction runs the requested patch action using the detected package manager.
 func patchAction(ctx context.Context, action string) (map[string]any, error) {
 	if action == "patch.install" && os.Geteuid() != 0 {
 		return nil, errors.New("patch installation requires the Euryphos Agent service to run with root privileges")
@@ -86,6 +91,7 @@ func patchAction(ctx context.Context, action string) (map[string]any, error) {
 	return runPatchAction(ctx, manager, action, runPatchManagerCommand)
 }
 
+// runPatchManagerCommand runs a package-manager command and normalizes its result.
 func runPatchManagerCommand(ctx context.Context, name string, args ...string) (string, error) {
 	output,forceCancelled,err:=runManagedProcess(ctx,name,args...)
 	if forceCancelled{return output,errManagedProcessTreeStopped}
