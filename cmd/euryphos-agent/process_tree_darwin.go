@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// waitDarwinManagedProcessGroup waits for the managed Darwin process group to exit.
 func waitDarwinManagedProcessGroup(pgid int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -28,6 +29,7 @@ func waitDarwinManagedProcessGroup(pgid int, timeout time.Duration) error {
 	}
 }
 
+// runManagedProcess runs a command while tracking its managed process group.
 func runManagedProcess(ctx context.Context, name string, args ...string) (string, bool, error) {
 	if ctx == nil {
 		return "", false, errors.New("managed process requires a context")
