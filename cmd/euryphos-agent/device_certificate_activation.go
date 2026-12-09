@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -409,6 +410,9 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 	if metadata.ActivationState == "finalized" {
 		return c.cleanupEndpointDeviceRotationFiles()
 	}
+	if metadata.ActivationState == "rolling_back" {
+		return c.rollbackEndpointDeviceCertificateRotation(ctx, &metadata, "resume interrupted endpoint certificate rollback")
+	}
 	if err := validateEndpointDeviceCSR(c.cfg.DeviceID, stagedKey, stagedCSR); err != nil {
 		return fmt.Errorf("validate persisted replacement key and CSR: %w", err)
 	}
@@ -435,12 +439,15 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 		!strings.EqualFold(stagedLeaf.SerialNumber.Text(16), metadata.SerialNumber) {
 		return errors.New("endpoint certificate rotation journal does not match the staged certificate")
 	}
-	if metadata.ActivationState == "rolling_back" {
-		return c.rollbackEndpointDeviceCertificateRotation(ctx, &metadata, "resume interrupted endpoint certificate rollback")
-	}
 	if metadata.ActivationState == "" || metadata.ActivationState == "staged" {
-		if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
-			return fmt.Errorf("refresh signed Server CRL before replacement proof-of-possession: %w", err)
+		var refreshErr error
+		if c.serverCRLRefreshOverride != nil {
+			refreshErr = c.serverCRLRefreshOverride(ctx)
+		} else {
+			refreshErr = c.refreshServerCertificateRevocationList(ctx)
+		}
+		if refreshErr != nil {
+			return fmt.Errorf("refresh signed Server CRL before replacement proof-of-possession: %w", refreshErr)
 		}
 		stagedConfig := c.cfg
 		stagedConfig.DevicePrivateKeyFile = keyPath
