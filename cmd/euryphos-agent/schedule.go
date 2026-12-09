@@ -23,12 +23,14 @@ func agentStartupDelay(enrollOnce bool, staggerWindow time.Duration) (time.Durat
   return randomScheduleDelay(staggerWindow)
 }
 
+// randomScheduleDelay returns a randomized delay for a scheduled operation.
 func randomScheduleDelay(max time.Duration) (time.Duration, error) {
 	return randomScheduleDelayWithSource(max, func(limit *big.Int) (*big.Int, error) {
 		return rand.Int(rand.Reader, limit)
 	})
 }
 
+// randomScheduleDelayWithSource returns a randomized delay using the supplied random source.
 func randomScheduleDelayWithSource(max time.Duration, draw scheduleRandomInt) (time.Duration, error) {
 	if max <= 0 { return 0, nil }
 	if draw == nil { return 0, errors.New("schedule random source is required") }
@@ -41,6 +43,7 @@ func randomScheduleDelayWithSource(max time.Duration, draw scheduleRandomInt) (t
 	return time.Duration(value.Int64()), nil
 }
 
+// retryBackoffLimit returns the maximum retry backoff interval.
 func retryBackoffLimit(base, stagger time.Duration, attempt uint32) time.Duration {
 	if base <= 0 { return 0 }
 	if stagger <= 0 { return base }
@@ -58,12 +61,14 @@ func retryBackoffLimit(base, stagger time.Duration, attempt uint32) time.Duratio
 	return limit
 }
 
+// randomizedRetryDelay returns a jittered retry delay within the configured limit.
 func randomizedRetryDelay(base, stagger time.Duration, attempt uint32) (time.Duration, error) {
 	return randomizedRetryDelayWithSource(base, stagger, attempt, func(limit *big.Int) (*big.Int, error) {
 		return rand.Int(rand.Reader, limit)
 	})
 }
 
+// randomizedRetryDelayWithSource returns a jittered retry delay using the supplied random source.
 func randomizedRetryDelayWithSource(base, stagger time.Duration, attempt uint32, draw scheduleRandomInt) (time.Duration, error) {
 	if stagger <= 0 { return base, nil }
 	limit := retryBackoffLimit(base, stagger, attempt)
@@ -88,6 +93,7 @@ func randomizedCheckinDelay(interval, stagger time.Duration) (time.Duration, err
 	})
 }
 
+// randomizedCheckinDelayWithSource returns a jittered delay before the next check-in.
 func randomizedCheckinDelayWithSource(interval, stagger time.Duration, draw scheduleRandomInt) (time.Duration, error) {
 	if interval <= 0 {
 		return 0, errors.New("check-in interval must be positive")
@@ -114,6 +120,7 @@ func randomizedInventoryDelay(interval, stagger time.Duration) (time.Duration, e
 	})
 }
 
+// randomizedInventoryDelayWithSource returns a jittered delay before the next inventory run.
 func randomizedInventoryDelayWithSource(interval, stagger time.Duration, draw scheduleRandomInt) (time.Duration, error) {
 	if interval <= 0 {
 		return 0, errors.New("inventory interval must be positive")
