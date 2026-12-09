@@ -59,6 +59,7 @@ func agentNATSDeviceConfigFromEnvironment(cfg Config, configPath string) (AgentN
 	return config, nil
 }
 
+// agentNATSBootstrapConfigFromEnvironment loads the NATS bootstrap settings from the Agent environment.
 func agentNATSBootstrapConfigFromEnvironment() (AgentNATSConfig, error) {
 	url := os.Getenv("EURYPHOS_AGENT_NATS_URL")
 	serverName := os.Getenv("EURYPHOS_AGENT_NATS_SERVER_NAME")
@@ -89,6 +90,7 @@ func agentNATSBootstrapConfigFromEnvironment() (AgentNATSConfig, error) {
 	return config, nil
 }
 
+// validNATSBootstrapDeviceID validates a device identifier used during NATS bootstrap.
 func validNATSBootstrapDeviceID(value string) bool {
 	if len(value) != 36 {
 		return false
@@ -108,6 +110,7 @@ func validNATSBootstrapDeviceID(value string) bool {
 	return true
 }
 
+// validNATSBootstrapDeviceToken validates the one-time credential used during NATS bootstrap.
 func validNATSBootstrapDeviceToken(value string) bool {
 	if len(value) != 64 {
 		return false
@@ -120,6 +123,7 @@ func validNATSBootstrapDeviceToken(value string) bool {
 	return true
 }
 
+// validNATSBootstrapErrorCode checks whether a Server bootstrap error code is supported.
 func validNATSBootstrapErrorCode(value string) bool {
 	if len(value) == 0 || len(value) > 80 {
 		return false
@@ -132,6 +136,7 @@ func validNATSBootstrapErrorCode(value string) bool {
 	return true
 }
 
+// decodeNATSBootstrapEnrollmentResponse decodes and validates a NATS enrollment response.
 func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollmentResponse, error) {
 	if len(payload) == 0 || len(payload) > maxAgentNATSBootstrapPayload {
 		return natsBootstrapEnrollmentResponse{}, errors.New("NATS enrollment response is empty or oversized")
@@ -162,6 +167,7 @@ func decodeNATSBootstrapEnrollmentResponse(payload []byte) (natsBootstrapEnrollm
 	return result, nil
 }
 
+// requestNATSBootstrapEnrollment requests device identity and NATS access through bootstrap.
 func requestNATSBootstrapEnrollment(
 	ctx context.Context,
 	config AgentNATSConfig,
@@ -187,6 +193,7 @@ func requestNATSBootstrapEnrollment(
 	return decodeNATSBootstrapEnrollmentResponse(response)
 }
 
+// requestNATSBootstrapEnrollmentFromEnvironment runs NATS bootstrap using the configured environment.
 func requestNATSBootstrapEnrollmentFromEnvironment(
 	bootstrapToken, hostname, osFamily, osVersion string,
 ) (natsBootstrapEnrollmentResponse, error) {
