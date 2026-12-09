@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+// decodeMountField decodes an escaped field from the Linux mount table.
 func decodeMountField(value string) string {
 	replacer := strings.NewReplacer(
 		"\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\",
@@ -24,6 +25,7 @@ func decodeMountField(value string) string {
 	return replacer.Replace(value)
 }
 
+// isPseudoFilesystem reports whether a filesystem is a kernel or virtual pseudo-filesystem.
 func isPseudoFilesystem(name string) bool {
 	switch name {
 	case "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "securityfs", "cgroup",
@@ -35,10 +37,12 @@ func isPseudoFilesystem(name string) bool {
 	}
 }
 
+// collectStorageInventory collects storage inventory using the current operating system.
 func collectStorageInventory() map[string]any {
 	return collectLinuxStorageInventory()
 }
 
+// collectLinuxStorageInventory collects Linux mount, filesystem and disk inventory.
 func collectLinuxStorageInventory() map[string]any {
 	disks := make([]map[string]any, 0)
 	volumes := make([]map[string]any, 0)
@@ -115,6 +119,7 @@ func collectLinuxStorageInventory() map[string]any {
 	}
 }
 
+// linuxStorageParentKey returns the normalized parent device key for a Linux storage path.
 func linuxStorageParentKey(device string) string {
 	base := filepath.Base(device)
 	if !strings.HasPrefix(device, "/dev/") || base == "." || base == "/" {
@@ -131,6 +136,7 @@ func linuxStorageParentKey(device string) string {
 	return base
 }
 
+// collectServicesInventory collects the installed service inventory using the current operating system.
 func collectServicesInventory() map[string]any {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return map[string]any{"schema_version": 1, "collection_status": "unsupported",
@@ -157,6 +163,7 @@ func collectServicesInventory() map[string]any {
 		"manager": "systemd", "services": services}
 }
 
+// parseSystemdServices parses service records returned by systemd.
 func parseSystemdServices(unitFilesText, unitsText string) []map[string]any {
 	type serviceState struct {
 		load, active, sub, description string
@@ -201,6 +208,7 @@ func parseSystemdServices(unitFilesText, unitsText string) []map[string]any {
 	return services
 }
 
+// parseSysfsBool parses a boolean value read from sysfs.
 func parseSysfsBool(value string) any {
 	switch strings.TrimSpace(value) {
 	case "0":
@@ -212,6 +220,7 @@ func parseSysfsBool(value string) any {
 	}
 }
 
+// readSysfsLinkBase resolves a sysfs link to its base device path.
 func readSysfsLinkBase(path string) string {
 	target, err := os.Readlink(path)
 	if err != nil {
@@ -220,12 +229,14 @@ func readSysfsLinkBase(path string) string {
 	return filepath.Base(target)
 }
 
+// parsePositiveInt parses a positive integer from system inventory data.
 func parsePositiveInt(value string) any {
 	number, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 	if err != nil || number <= 0 { return nil }
 	return number
 }
 
+// collectPlatformFacts collects Linux-specific hardware and operating-system facts.
 func collectPlatformFacts() map[string]any {
 	out := map[string]any{}
 	hardware := map[string]any{}
@@ -311,6 +322,7 @@ func collectPlatformFacts() map[string]any {
 	return out
 }
 
+// parseOSRelease parses the operating-system release metadata file.
 func parseOSRelease(content string) map[string]string {
 	result := map[string]string{}
 	for _, line := range strings.Split(content, "\n") {
@@ -324,10 +336,12 @@ func parseOSRelease(content string) map[string]string {
 	return result
 }
 
+// platformNetworkFacts collects Linux-specific network interface facts.
 func platformNetworkFacts() map[string]any {
 	return map[string]any{"dhcp_interfaces": collectSystemdDHCPInterfaces()}
 }
 
+// parseSystemdDHCPLease parses a systemd DHCP lease record.
 func parseSystemdDHCPLease(index int, name, content string, modifiedAt time.Time) map[string]any {
 	values := map[string]string{}
 	for _, line := range strings.Split(content, "\n") {
@@ -356,6 +370,7 @@ func parseSystemdDHCPLease(index int, name, content string, modifiedAt time.Time
 	}
 }
 
+// collectSystemdDHCPInterfaces collects DHCP facts for systemd-managed interfaces.
 func collectSystemdDHCPInterfaces() []map[string]any {
 	leaseDir := "/run/systemd/netif/leases"
 	entries, err := os.ReadDir(leaseDir)
@@ -391,6 +406,7 @@ func collectSystemdDHCPInterfaces() []map[string]any {
 	return out
 }
 
+// collectLinuxDirectoryFacts collects Linux directory and domain membership facts.
 func collectLinuxDirectoryFacts() map[string]any {
 	out := map[string]any{}
 	content := readFile("/etc/sssd/sssd.conf")
@@ -425,6 +441,7 @@ func collectLinuxDirectoryFacts() map[string]any {
 	}
 	return out
 }
+// readFile reads a bounded local inventory file.
 func readFile(path string) string {
 	value, err := os.ReadFile(path)
 	if err != nil {
@@ -433,10 +450,12 @@ func readFile(path string) string {
 	return string(value)
 }
 
+// cpuCount returns the number of available logical CPUs.
 func cpuCount() int {
 	return runtime.NumCPU()
 }
 
+// parseCPUInfo parses processor details from the Linux CPU information file.
 func parseCPUInfo(content string) map[string]any {
 	result := map[string]any{}
 	physicalCores := map[string]bool{}
@@ -497,6 +516,7 @@ func parseCPUInfo(content string) map[string]any {
 	return result
 }
 
+// parseMemInfo parses memory totals from the Linux memory information file.
 func parseMemInfo(content string) map[string]any {
 	result := map[string]any{}
 	for _, line := range strings.Split(content, "\n") {
@@ -526,6 +546,7 @@ func parseMemInfo(content string) map[string]any {
 	return result
 }
 
+// collectBatteries collects battery status and health information.
 func collectBatteries() ([]map[string]any, string) {
 	root := "/sys/class/power_supply"
 	entries, err := os.ReadDir(root)
@@ -573,6 +594,7 @@ func collectBatteries() ([]map[string]any, string) {
 	return out, "collected"
 }
 
+// defaultGateway returns the default gateway for the Linux host.
 func defaultGateway() string {
 	content := readFile("/proc/net/route")
 	lines := strings.Split(content, "\n")
