@@ -15,6 +15,7 @@ type agentNATSAuthError struct {
 	err     error
 }
 
+// isNATSPermissionViolation reports whether a NATS error indicates an authorization denial.
 func isNATSPermissionViolation(err error, subject string) bool {
 	if err == nil {
 		return false
@@ -23,6 +24,7 @@ func isNATSPermissionViolation(err error, subject string) bool {
 	return strings.Contains(message, "permission") && (subject == "" || strings.Contains(err.Error(), subject))
 }
 
+// awaitNATSPermissionViolation waits for the Agent NATS client to report an authorization denial.
 func awaitNATSPermissionViolation(ctx context.Context, events <-chan agentNATSAuthError, subject string) error {
 	if ctx == nil {
 		return errors.New("NATS authorization-check context is required")
