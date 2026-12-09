@@ -35,6 +35,7 @@ type natsBootstrapCertificateResponse struct {
 	Error            string `json:"error,omitempty"`
 }
 
+// decodeNATSBootstrapCertificateResponse decodes and validates the NATS bootstrap certificate response.
 func decodeNATSBootstrapCertificateResponse(
 	payload []byte,
 	deviceID string,
@@ -76,6 +77,7 @@ func decodeNATSBootstrapCertificateResponse(
 	return result, nil
 }
 
+// marshalNATSBootstrapCertificateRequest encodes the Agent certificate request for NATS bootstrap.
 func marshalNATSBootstrapCertificateRequest(
 	deviceID, deviceToken string,
 	csrPEM []byte,
@@ -94,6 +96,7 @@ func marshalNATSBootstrapCertificateRequest(
 	})
 }
 
+// requestNATSBootstrapDeviceCertificate requests a Server-issued device certificate through NATS bootstrap.
 func requestNATSBootstrapDeviceCertificate(
 	ctx context.Context,
 	config AgentNATSConfig,
@@ -114,6 +117,7 @@ func requestNATSBootstrapDeviceCertificate(
 	return decodeNATSBootstrapCertificateResponse(response, deviceID)
 }
 
+// requestNATSBootstrapDeviceCertificateFromEnvironment requests a device certificate using the configured bootstrap environment.
 func requestNATSBootstrapDeviceCertificateFromEnvironment(
 	bootstrapToken, deviceID, deviceToken string,
 	csrPEM []byte,
@@ -180,6 +184,7 @@ func (c *Client) ensureNATSBootstrapDeviceCertificate(bootstrapToken string) err
 	return nil
 }
 
+// resumeNATSBootstrapCertificate resumes an interrupted NATS device certificate bootstrap.
 func (c *Client) resumeNATSBootstrapCertificate(configPath string) error {
 	if c == nil || !c.natsBootstrapEnrollment || configPath == "" ||
 		c.cfg.DeviceID == "" || c.cfg.DeviceToken == "" {
