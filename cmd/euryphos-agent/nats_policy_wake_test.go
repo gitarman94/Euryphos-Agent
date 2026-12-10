@@ -130,16 +130,19 @@ func TestAgentNATSPolicySyncWakeInboxSurvivesRestartAndIsIdempotent(t *testing.T
 		t.Fatalf("recovered wake = %+v, want %+v", recovered, message)
 	}
 
-	replay := message
-	replay.Change = "withdrawn"
-	if _, err := reopened.PutJSONIfAbsent(keyName, replay); err != nil {
-		t.Fatalf("persist duplicate Policy-sync wake: %v", err)
+	if _, err := reopened.PutJSONIfAbsent(keyName, message); err != nil {
+		t.Fatalf("persist identical Policy-sync wake replay: %v", err)
 	}
 	var afterReplay agentNATSPolicySyncWakeMessage
 	if found, err := reopened.GetJSON(keyName, &afterReplay); err != nil || !found {
 		t.Fatalf("read inbox after duplicate event: found=%t err=%v", found, err)
 	}
-	if afterReplay.Change != "assigned" {
-		t.Fatalf("duplicate event overwrote first persisted wake: %+v", afterReplay)
+	if afterReplay != message {
+		t.Fatalf("identical replay changed the persisted wake: %+v", afterReplay)
+	}
+	conflictingReplay := message
+	conflictingReplay.Change = "withdrawn"
+	if _, err := reopened.PutJSONIfAbsent(keyName, conflictingReplay); err == nil {
+		t.Fatal("conflicting content reused an existing Policy-sync wake message ID")
 	}
 }
