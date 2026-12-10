@@ -27,7 +27,7 @@ pass() { printf 'PASS: %s\n' "$*"; }
 make_case() {
   local name="$1"
   local root="${TEST_ROOT}/$name"
-  mkdir -p "$root/source/scripts" "$root/source/deploy" "$root/mockbin" "$root/systemd" "$root/state"
+  mkdir -p "$root/source/scripts" "$root/source/deploy" "$root/mockbin" "$root/systemd" "$root/state" "$root/etc/systemd/system"
   cp "$REPO_ROOT/scripts/install.sh" "$root/source/scripts/install.sh"
   cp "$REPO_ROOT/deploy/euryphos-agent.service" "$root/source/deploy/euryphos-agent.service"
   mkdir -p "$root/ca"
