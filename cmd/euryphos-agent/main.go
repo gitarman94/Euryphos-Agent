@@ -317,6 +317,9 @@ func main() {
 	if *natsBootstrap && !*enrollOnce {
 		fatal("--nats-bootstrap can only be used together with --enroll-once")
 	}
+	if *enrollOnce && !*natsBootstrap {
+		fatal("Agent enrollment requires NATS WSS bootstrap; HTTPS enrollment is not supported")
+	}
 	if *natsAuthCheck && (*natsBootstrap || *enrollOnce || *natsRuntimeCheck) {
 		fatal("--nats-auth-check cannot be combined with enrollment or runtime-check flags")
 	}
@@ -508,22 +511,19 @@ func main() {
 }
 // enroll enrolls the Agent and stores its issued device identity.
 func (c *Client) enroll(path string) error {
-	bootstrapToken := ""
-	if c != nil {
-		bootstrapToken = c.cfg.bootstrapToken
-		c.cfg.bootstrapToken = ""
+	if c == nil || path == "" || !c.natsBootstrapEnrollment {
+		return errors.New("NATS WSS bootstrap enrollment is required; HTTPS enrollment is not supported")
 	}
+	bootstrapToken := c.cfg.bootstrapToken
+	c.cfg.bootstrapToken = ""
 	if bootstrapToken == "" {
 		bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
 	}
 	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	defer func() { bootstrapToken = "" }()
 
-	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 {
-		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 characters; supply it temporarily through the installer")
-	}
-	if c == nil || path == "" || (!c.natsBootstrapEnrollment && c.http == nil) {
-		return errors.New("Agent enrollment transport and configuration path are required")
+	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 || strings.ContainsAny(bootstrapToken, " \\t\\r\\n") {
+		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 non-whitespace characters; supply it temporarily through the installer")
 	}
 
 	sys := systemInfo()
@@ -534,37 +534,13 @@ func (c *Client) enroll(path string) error {
 	hostname, _ := sys["hostname"].(string)
 	osVersion, _ := sys["os_version"].(string)
 
-	var deviceID, deviceToken string
-	if c.natsBootstrapEnrollment {
-		result, err := requestNATSBootstrapEnrollmentFromEnvironment(
-			bootstrapToken, hostname, osFamily, osVersion,
-		)
-		if err != nil {
-			return fmt.Errorf("restricted Agent NATS bootstrap enrollment failed: %w", err)
-		}
-		deviceID, deviceToken = result.DeviceID, result.DeviceToken
-	} else {
-		body := map[string]any{
-			"hostname": hostname,
-			"os_family": osFamily,
-			"os_version": osVersion,
-		}
-		var out struct {
-			DeviceID    string `json:"device_id"`
-			DeviceToken string `json:"device_token"`
-			Status      string `json:"status"`
-		}
-		err := c.request(context.Background(), http.MethodPost, "/api/v1/enrollment", body, &out, bootstrapToken)
-		bootstrapToken = ""
-		if err != nil {
-			return fmt.Errorf("restricted Agent bootstrap enrollment failed: %w", err)
-		}
-		if !validEndpointDeviceID(out.DeviceID) || strings.TrimSpace(out.DeviceToken) == "" ||
-			len(out.DeviceToken) > 256 || out.Status != "approved" {
-			return errors.New("Server returned an incomplete or non-approved restricted enrollment response")
-		}
-		deviceID, deviceToken = out.DeviceID, out.DeviceToken
+	result, err := requestNATSBootstrapEnrollmentFromEnvironment(
+		bootstrapToken, hostname, osFamily, osVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("restricted Agent NATS bootstrap enrollment failed: %w", err)
 	}
+	deviceID, deviceToken := result.DeviceID, result.DeviceToken
 
 	c.cfg.DeviceID = deviceID
 	c.cfg.DeviceToken = deviceToken
@@ -577,17 +553,18 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
-	if c.natsBootstrapEnrollment && runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" {
 		if err := c.ensureNATSBootstrapDeviceCertificate(bootstrapToken); err != nil {
 			return fmt.Errorf("device was enrolled and its local key/CSR were saved, but NATS certificate issuance failed: %w", err)
 		}
-	} else if c.natsBootstrapEnrollment {
-		fmt.Fprintln(os.Stderr, "Euryphos Agent: NATS certificate issuance is deferred until protected native key storage is supported on this platform")
+	} else {
+		return errors.New("NATS device certificate issuance requires protected native key storage on this platform")
 	}
 	bootstrapToken = ""
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
 	return nil
 }
+
 // cycle runs one Agent inventory and work-processing cycle.
 func (c *Client) cycle(ctx context.Context) error {
 	if c.cfg.AgentAPIURL != "" {
