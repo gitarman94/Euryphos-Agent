@@ -433,19 +433,23 @@ func main() {
 	if err := c.persistAgentConfig(); err != nil {
 		fatal("Could not persist endpoint device identity paths: " + err.Error())
 	}
-	if natsRuntimeConfigured() {
-		natsRuntime, err := startAgentNATSRuntime(serviceCtx, c)
-		if err != nil {
-			fatal("Could not configure Agent NATS runtime: " + err.Error())
-		}
-		c.natsRuntime = natsRuntime
-		defer func() {
-			if err := natsRuntime.Close(); err != nil {
-				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS shutdown:", err)
-			}
-		}()
-		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: persistent device-authenticated session manager started")
+	if !natsRuntimeConfigured() {
+		fatal("NATS broker settings are required for routine Agent operation; HTTPS device-management fallback is disabled.")
 	}
+	natsRuntime, err := startAgentNATSRuntime(serviceCtx, c)
+	if err != nil {
+		fatal("Could not configure Agent NATS runtime: " + err.Error())
+	}
+	if natsRuntime == nil {
+		fatal("NATS runtime is required for routine Agent operation")
+	}
+	c.natsRuntime = natsRuntime
+	defer func() {
+		if err := natsRuntime.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS shutdown:", err)
+		}
+	}()
+	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: persistent device-authenticated session manager started")
 	c.scheduleNextInventory()
 	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
 	var consecutiveFailures uint32
