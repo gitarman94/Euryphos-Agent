@@ -124,3 +124,49 @@ func TestParseCPUInfo(t *testing.T) {
 		t.Fatalf("unexpected physical core count: %#v", got["physical_cores"])
 	}
 }
+
+
+func TestParseLinuxDirectoryFactsNormalizesADFacts(t *testing.T) {
+	fixture := `[sssd]
+domains = corp.example
+
+[domain/corp.example]
+id_provider = ad
+ad_domain = CORP.EXAMPLE
+ad_site = HQ
+ldap_search_base = OU=Workstations,OU=Computers,DC=corp,DC=example
+`
+	got := parseLinuxDirectoryFacts(fixture, "")
+	if got["directory_type"] != "active_directory" || got["directory_domain"] != "corp.example" {
+		t.Fatalf("unexpected AD identity facts: %#v", got)
+	}
+	if got["organizational_unit"] != "Computers/Workstations" {
+		t.Fatalf("OU path order differs from Windows: %#v", got["organizational_unit"])
+	}
+	if got["directory_site"] != "HQ" {
+		t.Fatalf("directory site was not collected: %#v", got["directory_site"])
+	}
+}
+
+func TestParseLinuxDirectoryFactsDerivesLDAPDomainFromDN(t *testing.T) {
+	fixture := `id_provider = ldap
+ldap_search_base = OU=Linux,OU=Servers,DC=corp,DC=example
+`
+	got := parseLinuxDirectoryFacts(fixture, "")
+	if got["directory_type"] != "ldap" || got["directory_domain"] != "corp.example" {
+		t.Fatalf("LDAP domain should be derived from DC components: %#v", got)
+	}
+	if got["organizational_unit"] != "Servers/Linux" {
+		t.Fatalf("LDAP OU path should be root-first: %#v", got["organizational_unit"])
+	}
+}
+
+func TestParseLinuxDirectoryFactsDoesNotInferProviderFromRealmName(t *testing.T) {
+	got := parseLinuxDirectoryFacts("", "ipa.example")
+	if got["directory_domain"] != "ipa.example" {
+		t.Fatalf("realm domain was not retained: %#v", got)
+	}
+	if _, ok := got["directory_type"]; ok {
+		t.Fatalf("directory type must remain unknown without provider facts: %#v", got)
+	}
+}
