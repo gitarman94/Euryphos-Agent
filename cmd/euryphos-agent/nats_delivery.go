@@ -462,6 +462,23 @@ func decodeAgentNATSJobStartedAck(payload []byte) (agentNATSJobStartedAck, error
 	return ack, nil
 }
 
+
+func validateAgentNATSJobStartedAck(ack agentNATSJobStartedAck, pending *PendingJob, deviceID string) error {
+	if pending == nil || !agentNATSResultUUIDPattern.MatchString(deviceID) ||
+		ack.MessageID != pending.NATSStartMessageID || ack.JobID != pending.ID ||
+		ack.ClaimID != pending.ClaimID || ack.DeviceID != deviceID {
+		return errors.New("NATS Job-start acknowledgement correlation does not match the pending claim")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path:       "/api/v1/devices/" + deviceID + "/jobs/" + pending.ID + "/result",
+			Code:       ack.Error,
+		}
+	}
+	return nil
+}
+
 // ensureNATSStartMessageID persists one stable request ID before a Job-start
 // request can reach the broker. A lost reply can then be retried idempotently.
 func (c *Client) ensureNATSStartMessageID(pending *PendingJob) error {
@@ -529,18 +546,7 @@ func (c *Client) sendJobStartedNATS(ctx context.Context, pending *PendingJob) er
 	if err != nil {
 		return err
 	}
-	if ack.MessageID != pending.NATSStartMessageID || ack.JobID != pending.ID ||
-		ack.ClaimID != pending.ClaimID || ack.DeviceID != c.cfg.DeviceID {
-		return errors.New("NATS Job-start acknowledgement correlation does not match the pending claim")
-	}
-	if !ack.Accepted {
-		return &HTTPStatusError{
-			StatusCode: ack.HTTPStatus,
-			Path:       "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
-			Code:       ack.Error,
-		}
-	}
-	return nil
+	return validateAgentNATSJobStartedAck(ack, pending, c.cfg.DeviceID)
 }
 
 // validateAgentNATSJobForceCancelMessage validates a received NATS Force Cancel message.
