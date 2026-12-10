@@ -675,30 +675,15 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				t.Errorf("agent result claim ID = %q, want the claim returned by the server", in.ClaimID)
 			}
 			if in.Status == "started" {
-				if len(categories) != 0 {
-					t.Errorf("job start was acknowledged after inventory upload began")
-				}
-				configBytes, err := os.ReadFile(configPath)
-				if err != nil {
-					t.Errorf("job start was not persisted before acknowledgement: %v", err)
-				} else {
-					var saved Config
-					if err := json.Unmarshal(configBytes, &saved); err != nil {
-						t.Errorf("decode starting journal: %v", err)
-					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "starting" {
-						t.Errorf("expected starting phase before server acknowledgement, got %#v", saved.PendingJob)
-					}
-				}
-				reportedStarted = true
-			} else {
-				if !reportedStarted {
-					t.Errorf("terminal result arrived before started acknowledgement")
-				}
-				if len(categories) != 5 {
-					reportedBeforeUpload = true
-				}
-				reportedStatus = in.Status
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
 			}
+			if !reportedStarted {
+				t.Errorf("terminal result arrived before NATS start acknowledgement")
+			}
+			if len(categories) != 5 {
+				reportedBeforeUpload = true
+			}
+			reportedStatus = in.Status
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
@@ -722,6 +707,28 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			if pending == nil || pending.NATSStartMessageID == "" {
+				t.Errorf("NATS start acknowledgement did not have a persisted message ID: %#v", pending)
+			}
+			if len(categories) != 0 {
+				t.Errorf("job start was acknowledged after inventory upload began")
+			}
+			configBytes, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Errorf("job start was not persisted before NATS acknowledgement: %v", err)
+			} else {
+				var saved Config
+				if err := json.Unmarshal(configBytes, &saved); err != nil {
+					t.Errorf("decode starting journal: %v", err)
+				} else if saved.PendingJob == nil || saved.PendingJob.Phase != "starting" ||
+					saved.PendingJob.NATSStartMessageID == "" {
+					t.Errorf("expected starting phase and persisted NATS start ID before acknowledgement, got %#v", saved.PendingJob)
+				}
+			}
+			reportedStarted = true
+			return nil
+		},
 	}
 
 	if err := client.cycle(context.Background()); err != nil {
