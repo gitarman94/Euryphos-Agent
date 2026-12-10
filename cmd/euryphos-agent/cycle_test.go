@@ -583,8 +583,8 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"job":{"id":"22222222-2222-4222-8222-222222222222","action":"inventory.refresh","claim_id":"12345678-1234-4234-8234-123456789abc","attempt":1,"payload":{}}}`))
+			t.Error("job claim acquisition unexpectedly used HTTPS")
+			http.Error(w, "HTTPS job polling is disabled", http.StatusGone)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/accept":
 			var in struct {
 				ClaimID string `json:"claim_id"`
@@ -707,6 +707,16 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobClaimNATSOverride: func(_ context.Context, _ *Client) (*PendingJob, error) {
+			return &PendingJob{
+				ID: "22222222-2222-4222-8222-222222222222",
+				ClaimID: "12345678-1234-4234-8234-123456789abc",
+				Action: "inventory.refresh",
+				Attempt: 1,
+				Payload: map[string]any{},
+				Phase: "received",
+			}, nil
+		},
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
 			if pending == nil || pending.NATSStartMessageID == "" {
 				t.Errorf("NATS start acknowledgement did not have a persisted message ID: %#v", pending)
