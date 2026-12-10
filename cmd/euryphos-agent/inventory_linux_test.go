@@ -128,9 +128,9 @@ func TestParseCPUInfo(t *testing.T) {
 
 func TestParseLinuxDirectoryFactsNormalizesADFacts(t *testing.T) {
 	fixture := `[sssd]
-domains = corp.example
+domains = CORP
 
-[domain/corp.example]
+[domain/CORP]
 id_provider = ad
 ad_domain = CORP.EXAMPLE
 ad_site = HQ
