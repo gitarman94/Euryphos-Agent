@@ -368,7 +368,7 @@ const (
 	agentNATSJobStartedRequestTimeout   = 5 * time.Second
 	agentNATSJobClaimRequestType         = "job_claim_request"
 	agentNATSJobClaimAckType             = "job_claim_ack"
-	agentNATSJobClaimMaxBytes            = 64 << 10
+	agentNATSJobClaimMaxBytes            = 256 << 10
 	agentNATSJobClaimRequestTimeout      = 5 * time.Second
 )
 
