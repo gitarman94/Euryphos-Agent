@@ -615,11 +615,6 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.sendDeviceHeartbeat(ctx); err != nil {
 		return fmt.Errorf("device check-in over NATS failed: %w", err)
 	}
-	// Policy definitions are synchronized as opaque data only. Sync failure
-	// must not interrupt check-in or existing Job execution.
-	if err := c.syncPoliciesNATS(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS Policy sync:", err)
-	}
 	if err := c.reconcileCancellationTombstones(ctx); err != nil {
 		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
 	}
@@ -652,6 +647,12 @@ func (c *Client) cycle(ctx context.Context) error {
 	// silently executed again after an agent restart.
 	if c.cfg.PendingJob != nil {
 		return c.resumePendingJob(ctx)
+	}
+
+	// Policy definitions are synchronized as opaque data only. Handle
+	// cancellation and any persisted Job first; sync failure is non-fatal.
+	if err := c.syncPoliciesNATS(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS Policy sync:", err)
 	}
 
 	inboxSnapshot, err := c.natsInboxSnapshot()
