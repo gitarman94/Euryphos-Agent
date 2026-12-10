@@ -431,7 +431,7 @@ func collectLinuxDirectoryFacts() map[string]any {
 // being inferred from unrelated configuration.
 func parseLinuxDirectoryFacts(content, realmDomain string) map[string]any {
 	out := map[string]any{}
-	provider, domain, searchBase, site, sectionDomain := "", "", "", "", ""
+	provider, domain, searchBase, site, sectionDomain, configuredDomain := "", "", "", "", "", ""
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
@@ -457,11 +457,11 @@ func parseLinuxDirectoryFacts(content, realmDomain string) map[string]any {
 				domain = value
 			}
 		case "domains":
-			if domain == "" {
+			if configuredDomain == "" {
 				if first, _, ok := strings.Cut(value, ","); ok {
-					domain = strings.TrimSpace(first)
+					configuredDomain = strings.TrimSpace(first)
 				} else {
-					domain = value
+					configuredDomain = value
 				}
 			}
 		case "ldap_search_base", "ldap_user_search_base":
@@ -473,10 +473,13 @@ func parseLinuxDirectoryFacts(content, realmDomain string) map[string]any {
 		}
 	}
 	if domain == "" {
+		domain = directoryDomainFromDN(searchBase)
+	}
+	if domain == "" {
 		domain = sectionDomain
 	}
 	if domain == "" {
-		domain = directoryDomainFromDN(searchBase)
+		domain = configuredDomain
 	}
 	if domain == "" {
 		domain = realmDomain
