@@ -35,8 +35,8 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 - Agent-generated local key/CSR and protected certificate receipt; device-certificate-authenticated WSS session and per-device subject permissions.
 - CRL handling: refreshes the signed Server CRL over device mTLS; binds its issuer to the verified TLS chain; verifies signature, freshness and monotonic number; stores it in protected local state; enforces revocation for Server HTTPS and NATS broker TLS; and reconnects NATS after persisting a newer list. The refresh throttle is two seconds, not a periodic refresh guarantee. Explicit freshness/established-session propagation policy and Debian 13 qualification remain open under Server #107.
 - Explicit NATS bootstrap CLI mode: `--enroll-once --nats-bootstrap`. The Linux installer now saves broker WSS/CA/deployment/SPIFFE settings in root-only `/etc/euryphos/agent-nats.env`, loads them through systemd, and runs NATS-only one-shot enrollment. The bootstrap credential is not written to configuration, the environment file or arguments. Server issue [#53](https://github.com/gitarman94/Euryphos/issues/53) remains open for installer/package qualification and the supported Setup-provisioned broker workflow.
-- Persistent NATS runtime is opt-in/configuration-dependent. SQL/Core NATS work notifications, encrypted inbox receipts/deduplication, correlated terminal results, progress and running-lease heartbeats are implemented with retry/replay and HTTPS recovery where configured.
-- Durable claim acceptance: Agent persists exact claim payload and stable acceptance identity in encrypted SQLite before requesting Server acceptance; it starts only after a matching Server response.
+- Persistent NATS runtime is configuration-dependent. SQL/Core NATS work notifications, encrypted inbox receipts/deduplication, correlated terminal results, progress, running-lease heartbeats, Force Cancel and versioned device-presence check-in are implemented with durable retry/replay. Durable Job acceptance is moving to strict device-scoped NATS request/reply in paired Agent [PR #61](https://github.com/gitarman94/Euryphos-Agent/pull/61) and Server [PR #158](https://github.com/gitarman94/Euryphos/pull/158): the live pinned-NATS integration passes on the current heads; Server Go tests/vet and supply-chain checks pass, while Linux packaging/build validation is still running. Acceptance has no HTTPS fallback after the Agent PR merges.
+- Durable Job acceptance: Agent persists the exact claim payload and stable acceptance ID/timestamp in encrypted SQLite before sending. Paired Agent PR #61 / Server PR #158 carry that receipt over authenticated per-device NATS request/reply; the Agent requires a correlated acknowledgement, maps typed negative results including delivery expiry, and reuses the same durable receipt after lost replies/restarts. The paired live-broker integration passes; complete merge/CI in dependency-safe order before counting the transport migration as complete.
 - Delivery TTL: optional Server-owned claim deadline, checked against the Server clock before first durable acceptance. Agent persists the received claim and acceptance receipt in encrypted SQLite. A first acceptance after expiry returns `410 delivery_expired` and the Agent discards that unaccepted local claim; an acceptance already recorded before expiry remains valid on retry after a lost acknowledgement. Server #95 retains expiry-boundary and pinned-NATS restart/replay qualification. No signature or additional trust key is used for TTL.
 - Force Cancel implementation: durable local tombstones, device-scoped receipt, pending-work prevention, managed process-tree cancellation and outcome reporting. Linux live Server+Agent+NATS active cancellation, native Windows Agent process-tree tests and local natural-exit race tests pass. Full cross-repository natural-completion races, Agent restart/offline reconnect and Windows Server–Agent–broker qualification remain.
 - Encrypted local journal currently persists in-flight execution, accepted claims, queued results/progress, claim retirement and cancellation records. Broader collected/requested-data and persistent policy database are future work.
@@ -44,11 +44,11 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 ## Transitional transport boundary
 
 The following still use transitional HTTPS/device-mTLS routes and are not yet migrated to NATS. These are implementation gaps, not supported alternate transports:
-- Claim acquisition and start acknowledgement.
-- Ordinary device-presence heartbeat.
-- Inventory synchronization.
+- Job claim acquisition and execution-start acknowledgement.
+- Inventory synchronization/upload.
+- Selected cancellation/tombstone and PKI/renewal control operations.
 
-Complete each migration with versioned NATS contracts, durable local state, acknowledgements, replay/recovery and integration coverage, then retire the Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns logical check-in/policy/event synchronization, claim/start/presence/inventory migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
+Durable acceptance is in paired Agent PR #61 / Server PR #158; device-presence heartbeat is already NATS-only (Server PR #151; Agent PRs #59/#60) and must not be listed as HTTPS work. Complete each remaining migration with versioned NATS contracts, durable local state, correlation, acknowledgements, replay/recovery and integration coverage, then retire the corresponding Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns claim/start/inventory/event migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
 
 ## Delivery TTL and claim acceptance
 
@@ -60,13 +60,14 @@ Complete each migration with versioned NATS contracts, durable local state, ackn
 
 The former additional claim-expiry signing mechanism has been removed. Device certificate trust and instruction code-signing certificate trust remain the two separate product security systems. See the [Server implementation backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) for Server-side status.
 
-## Current Agent issues
+## Open cross-repository dependencies
 
-- [#47 — staged certificate renewal](https://github.com/gitarman94/Euryphos-Agent/issues/47): staged renewal is implemented on Agent main. Paired Server/Agent proof-of-possession cutover and rollback are merged through [Server PR #124](https://github.com/gitarman94/Euryphos/pull/124) and [Agent PR #58](https://github.com/gitarman94/Euryphos-Agent/pull/58). Server activation verifies the staged certificate over mTLS, persists the previous identity and a 30-minute rollback overlap, and provides rollback/finalize. The Linux Agent backs up protected key/certificate files, persists local and Server state, switches only after activation, verifies NATS reconnects with the replacement identity, and finalizes only after NATS readiness. Interrupted transitions reconcile on later cycles. The previous certificate serial is not automatically inserted into the signed CRL; use the privileged Setup/PKI-helper workflow for retirement, keeping CA private-key access outside the Server application. Windows DPAPI identity rotation and Debian 13/real-endpoint qualification remain open.
-- [#48 — indeterminate interrupted outcomes](https://github.com/gitarman94/Euryphos-Agent/issues/48): implemented on Agent main (latest commit [4192799](https://github.com/gitarman94/Euryphos-Agent/commit/41927994cc83d1f80f0e4334457e82f7163db0d2)); full Go tests, pinned NATS integration, vet, Linux/Windows/macOS builds, Windows process-tree and supply-chain checks passed. Server HTTP/NATS result paths persist `indeterminate`, aggregate it as completed-with-errors and audit the exact outcome. Deadline expiry and restart from `executing` report indeterminate; earlier `starting` recovery remains a confirmed pre-execution failure. Reporting retries preserve the stable error and result and never replay the action.
-- [Server #53](https://github.com/gitarman94/Euryphos/issues/53): qualify the NATS-only Linux installer/package path and complete the Setup-provisioned broker workflow; no silent HTTPS fallback.
-- [Server #108](https://github.com/gitarman94/Euryphos/issues/108): cross-repository regression inventory.
+- [Server #22](https://github.com/gitarman94/Euryphos/issues/22) and [Server #53](https://github.com/gitarman94/Euryphos/issues/53): disposable Debian 13/systemd broker activation, Linux NATS-only installer/package first-install/retry/interruption and no-HTTPS-fallback qualification. #53 remains dependent on #22.
+- [Server #107](https://github.com/gitarman94/Euryphos/issues/107): CRL freshness and established-session policy decisions, complete TLS/NATS authorization-consumer inventory, and disposable Debian 13 CRL replacement/distribution/restart/reboot/recovery qualification.
+- [Server #108](https://github.com/gitarman94/Euryphos/issues/108): maintain the single cross-repository regression inventory and evidence-level/readiness gate.
+- [Server #137](https://github.com/gitarman94/Euryphos/issues/137): evaluate FOSS inventory-collector candidates.
 
+Agent issues #47 (staged certificate renewal) and #48 (indeterminate interrupted outcomes) are closed as completed. Their implementations remain documented above; they are not active to-do items.
 ## Platform and release boundaries
 
 - Required target matrix: Windows 10+; Windows Server 2016+; Debian, Arch and Fedora Linux families and derivatives. Test each named OS release/architecture before claiming it supported.
@@ -87,9 +88,10 @@ Check file paths against current main before relying on this map.
 
 ## Work order
 
-1. Complete review/merge of paired Server #124 and Agent #58 PRs; then implement privileged Setup/PKI-helper revocation of the previous endpoint certificate serial in the signed CRL. Do not grant the Server process CA private-key access.
-2. Continue P3.1.1e check-in/policy sync after Agent #48 outcome handling.
-3. Qualify the NATS-only Linux installer/package and Setup-provisioned broker workflow (#22/#53); migrate claim/start/presence/inventory through P3.1.1e.
-4. Complete Debian 13 and real Windows endpoint qualification before broad release claims.
+1. Complete paired Agent #61 / Server #158 durable-acceptance migration. The live pinned-NATS Server/Agent integration passes; Server Go tests/vet and supply-chain checks pass; Linux package/build validation remains in progress. Merge Server PR #158 first, then Agent PR #61, so the Agent is not switched to a transport the deployed Server does not yet understand. Remove this from active work only after both PRs are on main.
+2. Qualify the NATS-only Linux installer/package and Setup-provisioned broker workflow (#22/#53) on disposable Debian 13/systemd, including activation, failure, rollback, interruption and reboot recovery.
+3. Continue P3.1.1e by migrating Job claim acquisition and execution-start acknowledgement, then inventory upload/history, information requests and selected control/PKI endpoints. Device presence is already NATS-only; do not reopen it as pending HTTPS work.
+4. Complete #107 CRL freshness/session policy decisions, authorization-consumer inventory and disposable Debian 13 qualification. Keep CA private-key access outside the Server application.
+5. Complete native Windows service/DPAPI and supported Linux-distribution host qualification before broad release claims; macOS remains deferred.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
