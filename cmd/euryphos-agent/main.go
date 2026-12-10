@@ -649,6 +649,12 @@ func (c *Client) cycle(ctx context.Context) error {
 		return c.resumePendingJob(ctx)
 	}
 
+	// Policy definitions are synchronized as opaque data only. Handle
+	// cancellation and any persisted Job first; sync failure is non-fatal.
+	if err := c.syncPoliciesNATS(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS Policy sync:", err)
+	}
+
 	inboxSnapshot, err := c.natsInboxSnapshot()
 	if err != nil {
 		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
