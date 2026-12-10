@@ -269,8 +269,8 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}
 	cfg := Config{
 		ServerURL: "http://127.0.0.1",
-		DeviceID: "device-test",
-		DeviceToken: "device-test-token",
+		DeviceID: "11111111-1111-4111-8111-111111111111",
+		DeviceToken: "11111111-1111-4111-8111-111111111111-token",
 		IntervalSeconds: 30,
 		InventoryIntervalSeconds: 900,
 		PendingJob: pending,
@@ -281,18 +281,18 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 
 	var inventoryReached atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+		if r.Header.Get("Authorization") != "Bearer 11111111-1111-4111-8111-111111111111-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/jobs/22222222-2222-4222-8222-222222222222/result":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/force-cancellations":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/force-cancellations":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"items":[],"count":0}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/progress":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/jobs/22222222-2222-4222-8222-222222222222/progress":
 			var event struct {
 				Sequence uint64 `json:"sequence"`
 			}
@@ -303,16 +303,9 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "progress_recorded", "sequence": event.Sequence})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
-			inventoryReached.Store(true)
-			// The deadline should cancel the client request and release this
-			// handler. Keep a bounded fallback so a transport regression cannot
-			// leave httptest.Server.Close blocked forever.
-			select {
-			case <-r.Context().Done():
-			case <-time.After(3 * time.Second):
-			}
-			w.WriteHeader(http.StatusGatewayTimeout)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/inventory":
+			t.Error("inventory refresh unexpectedly used HTTPS")
+			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
 		default:
 			http.NotFound(w, r)
 		}
