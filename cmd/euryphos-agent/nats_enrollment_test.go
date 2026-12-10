@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,16 @@ func TestDecodeNATSBootstrapEnrollmentResponseRejectsInvalidResponses(t *testing
 	}
 	if _, err := decodeNATSBootstrapEnrollmentResponse(oversized); err == nil {
 		t.Fatal("oversized NATS enrollment response was accepted")
+	}
+}
+
+func TestAgentEnrollmentRejectsHTTPSOnlyTransport(t *testing.T) {
+	client := &Client{
+		cfg: Config{bootstrapToken: strings.Repeat("b", 64)},
+		http: newHTTPClient(),
+	}
+	err := client.enroll(filepath.Join(t.TempDir(), "agent.json"))
+	if err == nil || !strings.Contains(err.Error(), "NATS WSS bootstrap enrollment is required") {
+		t.Fatalf("HTTPS-only enrollment was not rejected: %v", err)
 	}
 }
