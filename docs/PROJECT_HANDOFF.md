@@ -66,7 +66,6 @@ The former additional claim-expiry signing mechanism has been removed. Device ce
 - [Server #22](https://github.com/gitarman94/Euryphos/issues/22) and [Server #53](https://github.com/gitarman94/Euryphos/issues/53): disposable Debian 13/systemd broker activation, Linux NATS-only installer/package first-install/retry/interruption and no-HTTPS-fallback qualification. #53 remains dependent on #22.
 - [Server #107](https://github.com/gitarman94/Euryphos/issues/107): CRL freshness and established-session policy decisions, complete TLS/NATS authorization-consumer inventory, and disposable Debian 13 CRL replacement/distribution/restart/reboot/recovery qualification.
 - [Server #108](https://github.com/gitarman94/Euryphos/issues/108): maintain the single cross-repository regression inventory and evidence-level/readiness gate.
-- [Server #137](https://github.com/gitarman94/Euryphos/issues/137): evaluate FOSS inventory-collector candidates.
 
 Agent issues #47 (staged certificate renewal) and #48 (indeterminate interrupted outcomes) are closed as completed. Their implementations remain documented above; they are not active to-do items.
 ## Platform and release boundaries
