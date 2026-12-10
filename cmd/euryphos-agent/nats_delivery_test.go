@@ -1348,11 +1348,10 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 	if err := validateAgentNATSJobStarted(message); err != nil {
 		t.Fatalf("validate Agent NATS Job-start: %v", err)
 	}
-	unknown := strings.TrimSuffix(string(payload), "}") + ",\\\"unexpected\\\":true}"
-	if _, err := decodeAgentNATSJobStartedAck([]byte(unknown)); err == nil {
-		// This payload is a request, not an acknowledgement. Ensure it cannot
-		// be mistaken for the correlated Server reply.
-		t.Fatal("Job-start request was accepted as an acknowledgement")
+	invalidRequest := message
+	invalidRequest.MessageID = "invalid"
+	if err := validateAgentNATSJobStarted(invalidRequest); err == nil {
+		t.Fatal("invalid Job-start request identity was accepted")
 	}
 
 	ack := agentNATSJobStartedAck{
@@ -1374,26 +1373,56 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 	if err != nil || decoded != ack {
 		t.Fatalf("decode Job-start acknowledgement = %+v, err=%v", decoded, err)
 	}
-	ack.MessageID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	ackPayload, _ = json.Marshal(ack)
-	correlated, err := decodeAgentNATSJobStartedAck(ackPayload)
-	if err != nil {
-		t.Fatal(err)
+	if err := validateAgentNATSJobStartedAck(decoded, pending, deviceID); err != nil {
+		t.Fatalf("valid correlated acknowledgement rejected: %v", err)
 	}
-	if correlated.MessageID == pending.NATSStartMessageID {
-		t.Fatal("mismatched acknowledgement fixture unexpectedly retained the request ID")
+
+	unknownAck := strings.TrimSuffix(string(ackPayload), "}") + `,"unexpected":true}`
+	if _, err := decodeAgentNATSJobStartedAck([]byte(unknownAck)); err == nil {
+		t.Fatal("unknown NATS Job-start acknowledgement field was accepted")
 	}
-	ack.Accepted = false
-	ack.HTTPStatus = 409
-	ack.Status = ""
-	ack.Error = "stale_job_claim"
-	negative, _ := json.Marshal(ack)
-	if _, err := decodeAgentNATSJobStartedAck(negative); err != nil {
-		t.Fatalf("decode negative NATS Job-start acknowledgement: %v", err)
+	if _, err := decodeAgentNATSJobStartedAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS Job-start acknowledgement JSON was accepted")
 	}
-	ack.Accepted = true
-	invalid, _ := json.Marshal(ack)
-	if _, err := decodeAgentNATSJobStartedAck(invalid); err == nil {
+	if _, err := decodeAgentNATSJobStartedAck(make([]byte, agentNATSJobStartedMaxBytes+1)); err == nil {
+		t.Fatal("oversized NATS Job-start acknowledgement was accepted")
+	}
+
+	for _, mutate := range []struct {
+		name string
+		change func(*agentNATSJobStartedAck)
+	}{
+		{"message ID", func(a *agentNATSJobStartedAck) { a.MessageID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+		{"job ID", func(a *agentNATSJobStartedAck) { a.JobID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+		{"claim ID", func(a *agentNATSJobStartedAck) { a.ClaimID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+		{"device ID", func(a *agentNATSJobStartedAck) { a.DeviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+	} {
+		t.Run("mismatched "+mutate.name, func(t *testing.T) {
+			bad := ack
+			mutate.change(&bad)
+			if err := validateAgentNATSJobStartedAck(bad, pending, deviceID); err == nil {
+				t.Fatal("mismatched Job-start acknowledgement was accepted")
+			}
+		})
+	}
+
+	negative := ack
+	negative.Accepted = false
+	negative.HTTPStatus = 409
+	negative.Status = ""
+	negative.Error = "stale_job_claim"
+	if err := validateAgentNATSJobStartedAck(negative, pending, deviceID); err == nil {
+		t.Fatal("negative NATS Job-start acknowledgement was accepted")
+	} else {
+		var statusErr *HTTPStatusError
+		if !errors.As(err, &statusErr) || statusErr.StatusCode != 409 || statusErr.Code != "stale_job_claim" {
+			t.Fatalf("negative acknowledgement error = %T %v", err, err)
+		}
+	}
+	inconsistent := negative
+	inconsistent.Accepted = true
+	invalidAckPayload, _ := json.Marshal(inconsistent)
+	if _, err := decodeAgentNATSJobStartedAck(invalidAckPayload); err == nil {
 		t.Fatal("inconsistent NATS Job-start acknowledgement was accepted")
 	}
 }
