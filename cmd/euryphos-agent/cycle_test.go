@@ -137,6 +137,9 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 			if in["claim_id"] != claimID {
 				t.Errorf("resumed result claim ID = %v, want %s", in["claim_id"], claimID)
 			}
+			if in["status"] == "started" {
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
+			}
 			statuses = append(statuses, fmt.Sprint(in["status"]))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
@@ -149,7 +152,14 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
+			statuses = append(statuses, "started")
+			return nil
+		},
+	}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("recover job from starting phase: %v", err)
@@ -213,7 +223,11 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
+	}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("report interrupted job: %v", err)
