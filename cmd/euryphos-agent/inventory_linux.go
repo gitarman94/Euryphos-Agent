@@ -408,38 +408,121 @@ func collectSystemdDHCPInterfaces() []map[string]any {
 
 // collectLinuxDirectoryFacts collects Linux directory and domain membership facts.
 func collectLinuxDirectoryFacts() map[string]any {
-	out := map[string]any{}
 	content := readFile("/etc/sssd/sssd.conf")
-	provider, domain, searchBase := "", "", ""
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "#") || !strings.Contains(line, "=") { continue }
-		key, value, _ := strings.Cut(line, "=")
-		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
-		switch key {
-		case "id_provider": provider = strings.ToLower(value)
-		case "ad_domain", "krb5_realm": if domain == "" { domain = strings.ToLower(value) }
-		case "ldap_search_base": searchBase = value
-		}
+	facts := parseLinuxDirectoryFacts(content, "")
+	if _, ok := facts["directory_domain"]; ok {
+		return facts
 	}
-	if domain == "" {
-		if realm, err := exec.Command("realm", "list", "--name-only").Output(); err == nil {
-			for _, line := range strings.Split(string(realm), "\n") {
-				if value := strings.TrimSpace(line); value != "" { domain, provider = strings.ToLower(value), "ad"; break }
+	// Some LDAP configurations identify the domain only through realmd. Do not
+	// infer the directory type from the domain name alone: realmd can join
+	// non-Active-Directory Kerberos realms too.
+	if realm, err := exec.Command("realm", "list", "--name-only").Output(); err == nil {
+		for _, line := range strings.Split(string(realm), "\n") {
+			if value := strings.TrimSpace(line); value != "" {
+				return parseLinuxDirectoryFacts(content, value)
 			}
 		}
 	}
-	if provider == "ad" || provider == "active_directory" { out["directory_type"] = "active_directory" } else if provider == "ldap" { out["directory_type"] = "ldap" }
-	if domain != "" { out["directory_domain"] = domain }
+	return facts
+}
+
+// parseLinuxDirectoryFacts parses the portable facts available from SSSD and
+// an optional realmd domain name. Missing attributes stay absent rather than
+// being inferred from unrelated configuration.
+func parseLinuxDirectoryFacts(content, realmDomain string) map[string]any {
+	out := map[string]any{}
+	provider, domain, searchBase, site, sectionDomain := "", "", "", "", ""
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section := strings.TrimSpace(line[1 : len(line)-1])
+			if strings.HasPrefix(strings.ToLower(section), "domain/") {
+				sectionDomain = strings.TrimSpace(section[len("domain/"):])
+			}
+			continue
+		}
+		if !strings.Contains(line, "=") {
+			continue
+		}
+		key, value, _ := strings.Cut(line, "=")
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
+		switch key {
+		case "id_provider":
+			provider = strings.ToLower(value)
+		case "ad_domain", "krb5_realm":
+			if domain == "" {
+				domain = value
+			}
+		case "domains":
+			if domain == "" {
+				if first, _, ok := strings.Cut(value, ","); ok {
+					domain = strings.TrimSpace(first)
+				} else {
+					domain = value
+				}
+			}
+		case "ldap_search_base", "ldap_user_search_base":
+			if searchBase == "" {
+				searchBase = value
+			}
+		case "ad_site":
+			site = value
+		}
+	}
+	if domain == "" {
+		domain = sectionDomain
+	}
+	if domain == "" {
+		domain = directoryDomainFromDN(searchBase)
+	}
+	if domain == "" {
+		domain = realmDomain
+	}
+	if provider == "ad" || provider == "active_directory" {
+		out["directory_type"] = "active_directory"
+	} else if provider == "ldap" {
+		out["directory_type"] = "ldap"
+	}
+	if domain = strings.ToLower(strings.TrimSpace(domain)); domain != "" {
+		out["directory_domain"] = domain
+	}
 	if searchBase != "" {
 		ous := []string{}
 		for _, part := range strings.Split(searchBase, ",") {
 			key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
-			if ok && strings.EqualFold(strings.TrimSpace(key), "OU") && strings.TrimSpace(value) != "" { ous = append(ous, strings.TrimSpace(value)) }
+			if ok && strings.EqualFold(strings.TrimSpace(key), "OU") && strings.TrimSpace(value) != "" {
+				ous = append(ous, strings.TrimSpace(value))
+			}
 		}
-		if len(ous) > 0 { out["organizational_unit"] = strings.Join(ous, "/") }
+		// LDAP distinguished names are ordered from the leaf toward the root.
+		// Windows reports the same path from the root toward the leaf.
+		for left, right := 0, len(ous)-1; left < right; left, right = left+1, right-1 {
+			ous[left], ous[right] = ous[right], ous[left]
+		}
+		if len(ous) > 0 {
+			out["organizational_unit"] = strings.Join(ous, "/")
+		}
+	}
+	if site = strings.TrimSpace(site); site != "" {
+		out["directory_site"] = site
 	}
 	return out
+}
+
+// directoryDomainFromDN derives a DNS-style domain only from DC components
+// in a configured LDAP distinguished name.
+func directoryDomainFromDN(dn string) string {
+	parts := []string{}
+	for _, part := range strings.Split(dn, ",") {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(key), "DC") && strings.TrimSpace(value) != "" {
+			parts = append(parts, strings.ToLower(strings.TrimSpace(value)))
+		}
+	}
+	return strings.Join(parts, ".")
 }
 // readFile reads a bounded local inventory file.
 func readFile(path string) string {
