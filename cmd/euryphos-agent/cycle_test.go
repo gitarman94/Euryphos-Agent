@@ -616,34 +616,8 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				"status": "accepted", "acceptance_id": in.AcceptanceID, "accepted_at": in.AcceptedAt,
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
-			var in struct {
-				Category string          `json:"category"`
-				Payload  json.RawMessage `json:"payload"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode inventory request: %v", err)
-				http.Error(w, "invalid inventory", http.StatusBadRequest)
-				return
-			}
-			if len(in.Payload) == 0 || string(in.Payload) == "null" {
-				t.Errorf("inventory category %q had no payload", in.Category)
-			}
-			if len(categories) == 0 {
-				configBytes, err := os.ReadFile(configPath)
-				if err != nil {
-					t.Errorf("job journal was not persisted before inventory execution: %v", err)
-				} else {
-					var saved Config
-					if err := json.Unmarshal(configBytes, &saved); err != nil {
-						t.Errorf("decode persisted job journal: %v", err)
-					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "executing" ||
-						saved.PendingJob.ClaimID != "12345678-1234-4234-8234-123456789abc" {
-						t.Errorf("job was not durably marked executing before inventory upload: %#v", saved.PendingJob)
-					}
-				}
-			}
-			categories = append(categories, in.Category)
-			w.WriteHeader(http.StatusAccepted)
+			t.Error("inventory upload unexpectedly used HTTPS")
+			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/progress":
 			var in agentNATSJobProgressMessage
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -716,6 +690,31 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				Payload: map[string]any{},
 				Phase: "received",
 			}, nil
+		},
+		inventoryNATSOverride: func(_ context.Context, _ *Client, pending PendingInventoryUpload) error {
+			if pending.MessageID == "" || pending.DeviceID != "33333333-3333-4333-8333-333333333333" ||
+				!json.Valid(pending.Payload) || len(pending.Payload) == 0 {
+				t.Errorf("invalid pending inventory NATS upload: %+v", pending)
+			}
+			if !reportedStarted {
+				t.Error("inventory upload began before NATS Job-start acknowledgement")
+			}
+			if len(categories) == 0 {
+				configBytes, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Errorf("job journal was not persisted before inventory execution: %v", err)
+				} else {
+					var saved Config
+					if err := json.Unmarshal(configBytes, &saved); err != nil {
+						t.Errorf("decode persisted job journal: %v", err)
+					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "executing" ||
+						saved.PendingJob.ClaimID != "12345678-1234-4234-8234-123456789abc" {
+						t.Errorf("job was not durably marked executing before inventory upload: %#v", saved.PendingJob)
+					}
+				}
+			}
+			categories = append(categories, pending.Category)
+			return nil
 		},
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
 			if pending == nil || pending.NATSStartMessageID == "" {
