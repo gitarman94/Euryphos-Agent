@@ -138,6 +138,8 @@ type Client struct {
 	jobStartedNATSOverride func(context.Context, *Client, *PendingJob) error
 	// jobClaimNATSOverride is a test seam; production claims only over NATS.
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
+	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
+	inventoryNATSOverride func(context.Context, *Client, PendingInventoryUpload) error
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
@@ -691,6 +693,15 @@ func (c *Client) cycle(ctx context.Context) error {
 		return err
 	}
 
+	pendingInventory, err := c.hasPendingInventoryUploadsNATS()
+	if err != nil {
+		return err
+	}
+	if pendingInventory {
+		if err := c.flushPendingInventoryUploadsNATS(ctx); err != nil {
+			return fmt.Errorf("retry pending NATS inventory before collecting a new snapshot: %w", err)
+		}
+	}
 	if c.nextInventoryAt.IsZero() || !time.Now().Before(c.nextInventoryAt) {
 		if err := c.uploadInventory(ctx); err != nil {
 			return err
@@ -862,8 +873,12 @@ func (c *Client) scheduleNextInventory() {
 	c.nextInventoryAt = time.Now().Add(delay)
 }
 
-// uploadInventory sends the current device inventory to the Server.
+// uploadInventory queues one bounded, encrypted snapshot per category and
+// waits for a correlated Server acknowledgement before retiring each entry.
 func (c *Client) uploadInventory(ctx context.Context) error {
+	if c == nil || ctx == nil {
+		return errors.New("Agent inventory client and context are required")
+	}
 	system := systemInfo()
 	items := []struct {
 		name string
@@ -875,14 +890,40 @@ func (c *Client) uploadInventory(ctx context.Context) error {
 		{"services", collectServicesInventory()},
 		{"software", softwareInventory()},
 	}
+	observedAt := time.Now().UTC()
+	pending := make([]PendingInventoryUpload, 0, len(items))
 	for _, item := range items {
-		if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/inventory", map[string]any{
-			"category": item.name, "payload": item.data, "observed_at": time.Now().UTC(),
-		}, nil, c.cfg.DeviceToken); err != nil {
+		snapshot, err := newPendingInventoryUpload(c.cfg.DeviceID, item.name, item.data, observedAt)
+		if err != nil {
+			return err
+		}
+		// Validate the compressed broker frame before writing any part of the
+		// snapshot set to the journal. Oversized input must fail boundedly.
+		if _, err := encodeAgentNATSInventoryUpload(snapshot); err != nil {
+			return err
+		}
+		pending = append(pending, snapshot)
+	}
+	if c.journal == nil {
+		if c.inventoryNATSOverride == nil {
+			return errors.New("encrypted Agent journal is required for durable NATS inventory upload")
+		}
+		for _, snapshot := range pending {
+			if err := c.sendInventoryUploadNATS(ctx, snapshot); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := c.flushPendingInventoryUploadsNATS(ctx); err != nil {
+		return fmt.Errorf("flush older inventory snapshots before replacing them: %w", err)
+	}
+	for _, snapshot := range pending {
+		if err := c.queueInventoryUploadNATS(snapshot); err != nil {
 			return err
 		}
 	}
-	return nil
+	return c.flushPendingInventoryUploadsNATS(ctx)
 }
 // execute dispatches a validated job to its execution handler.
 func (c *Client) execute(ctx context.Context, id, claimID, action string, payload map[string]any) error {
