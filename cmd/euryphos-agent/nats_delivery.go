@@ -630,6 +630,27 @@ func encodeAgentNATSDeviceHeartbeat(message agentNATSDeviceHeartbeatMessage) ([]
 	return payload, nil
 }
 
+// decodeAgentNATSDeviceHeartbeat decodes a strict versioned device presence check-in.
+func decodeAgentNATSDeviceHeartbeat(payload []byte) (agentNATSDeviceHeartbeatMessage, error) {
+	if len(payload) == 0 || len(payload) > agentNATSDeviceHeartbeatMaxBytes {
+		return agentNATSDeviceHeartbeatMessage{}, errors.New("Agent NATS device heartbeat is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message agentNATSDeviceHeartbeatMessage
+	if err := decoder.Decode(&message); err != nil {
+		return agentNATSDeviceHeartbeatMessage{}, errors.New("Agent NATS device heartbeat is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSDeviceHeartbeatMessage{}, errors.New("Agent NATS device heartbeat contains trailing JSON")
+	}
+	if _, err := encodeAgentNATSDeviceHeartbeat(message); err != nil {
+		return agentNATSDeviceHeartbeatMessage{}, err
+	}
+	return message, nil
+}
+
 // decodeAgentNATSDeviceHeartbeatAck decodes a strict correlated check-in acknowledgement.
 func decodeAgentNATSDeviceHeartbeatAck(payload []byte) (agentNATSDeviceHeartbeatAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSDeviceHeartbeatMaxBytes {
