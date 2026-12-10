@@ -476,13 +476,20 @@ func parseLinuxDirectoryFacts(content, realmDomain string) map[string]any {
 		domain = directoryDomainFromDN(searchBase)
 	}
 	if domain == "" {
-		domain = sectionDomain
-	}
-	if domain == "" {
-		domain = configuredDomain
-	}
-	if domain == "" {
 		domain = realmDomain
+	}
+	if domain == "" {
+		// SSSD domain section names are aliases, not guaranteed DNS names.
+		// Retain them only when they are already qualified; otherwise leave
+		// the DNS domain unknown and let realmd provide an explicit realm.
+		candidate := sectionDomain
+		if candidate == "" {
+			candidate = configuredDomain
+		}
+		candidate = strings.ToLower(strings.TrimSpace(candidate))
+		if strings.Contains(candidate, ".") {
+			domain = candidate
+		}
 	}
 	if provider == "ad" || provider == "active_directory" {
 		out["directory_type"] = "active_directory"
