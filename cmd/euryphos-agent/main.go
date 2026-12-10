@@ -522,8 +522,8 @@ func (c *Client) enroll(path string) error {
 	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	defer func() { bootstrapToken = "" }()
 
-	if len(bootstrapToken) < 32 || len(bootstrapToken) > 256 || strings.ContainsAny(bootstrapToken, " \\t\\r\\n") {
-		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 non-whitespace characters; supply it temporarily through the installer")
+	if err := validateAgentNATSBootstrapCredential(bootstrapToken); err != nil {
+		return fmt.Errorf("EURYPHOS_AGENT_BOOTSTRAP_TOKEN: %w", err)
 	}
 
 	sys := systemInfo()
