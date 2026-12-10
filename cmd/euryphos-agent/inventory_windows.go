@@ -139,7 +139,7 @@ if ($cs.PartOfDomain) {
     $base = [string]$root.defaultNamingContext
     if ($base) {
       $searcher = New-Object System.DirectoryServices.DirectorySearcher([ADSI]('LDAP://' + $base))
-      $searcher.Filter = '(&(objectCategory=computer)(sAMAccountName=' + $env:COMPUTERNAME + '$)'
+      $searcher.Filter = '(&(objectCategory=computer)(sAMAccountName=' + $env:COMPUTERNAME + '$))'
       [void]$searcher.PropertiesToLoad.Add('distinguishedName')
       $found = $searcher.FindOne()
       if ($found) {
