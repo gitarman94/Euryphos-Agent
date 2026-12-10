@@ -127,9 +127,13 @@ $mem = [uint64]$cs.TotalPhysicalMemory
 $ou = ''
 $directoryType = 'workgroup'
 $domain = ''
+$site = ''
 if ($cs.PartOfDomain) {
   $directoryType = 'active_directory'
   $domain = [string]$cs.Domain
+  try {
+    $site = [System.DirectoryServices.ActiveDirectory.ActiveDirectorySite]::GetComputerSite().Name
+  } catch {}
   try {
     $root = [ADSI]'LDAP://RootDSE'
     $base = [string]$root.defaultNamingContext
@@ -156,6 +160,7 @@ $out = [ordered]@{
   os_build = [string]$os.BuildNumber
   directory_type = $directoryType
   directory_domain = $domain
+  directory_site = $site
   organizational_unit = $ou
   hardware = @{
     manufacturer = [string]$cs.Manufacturer
