@@ -43,25 +43,14 @@ func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *P
 		return errors.New("persisted durable acceptance timestamp is invalid or non-canonical")
 	}
 
-	path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/accept"
-	request := map[string]any{
-		"claim_id": pending.ClaimID,
-		"acceptance_id": pending.AcceptanceID,
-		"accepted_at": pending.AcceptedAt,
+	var sendErr error
+	if c.jobAcceptanceNATSOverride != nil {
+		sendErr = c.jobAcceptanceNATSOverride(ctx, pending)
+	} else {
+		sendErr = c.sendJobAcceptanceNATS(ctx, pending)
 	}
-	var acknowledgement struct {
-		Status string `json:"status"`
-		AcceptanceID string `json:"acceptance_id"`
-		AcceptedAt string `json:"accepted_at"`
-	}
-	if err := c.request(ctx, http.MethodPost, path, request, &acknowledgement, c.cfg.DeviceToken); err != nil {
-		return err
-	}
-	if acknowledgement.AcceptanceID != pending.AcceptanceID || acknowledgement.AcceptedAt != pending.AcceptedAt {
-		return errors.New("Server durable acceptance acknowledgement does not match the persisted claim receipt")
-	}
-	if acknowledgement.Status != "accepted" && acknowledgement.Status != "already_recorded" {
-		return fmt.Errorf("Server returned unsupported durable acceptance status %q", acknowledgement.Status)
+	if sendErr != nil {
+		return sendErr
 	}
 
 	pending.Phase = "accepted"
