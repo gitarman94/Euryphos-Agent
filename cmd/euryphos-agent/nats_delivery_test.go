@@ -1414,8 +1414,8 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 	if err := validateAgentNATSJobStartedAck(negative, pending, deviceID); err == nil {
 		t.Fatal("negative NATS Job-start acknowledgement was accepted")
 	} else {
-		var statusErr *HTTPStatusError
-		if !errors.As(err, &statusErr) || statusErr.StatusCode != 409 || statusErr.Code != "stale_job_claim" {
+		statusErr, ok := err.(*HTTPStatusError)
+		if !ok || statusErr.StatusCode != 409 || statusErr.Code != "stale_job_claim" {
 			t.Fatalf("negative acknowledgement error = %T %v", err, err)
 		}
 	}
