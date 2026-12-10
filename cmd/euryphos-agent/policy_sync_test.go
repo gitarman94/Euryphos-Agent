@@ -136,4 +136,18 @@ func journalDBForPolicySyncTest(t *testing.T, journal *agentstate.Journal) *sql.
 	_ = db
 	_ = err
 	return nil
-}
+}	inspectDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inspectDB.Close()
+	var nonce, ciphertext []byte
+	if err := inspectDB.QueryRow(
+		"SELECT nonce,ciphertext FROM encrypted_state WHERE state_key=?", agentNATSPolicySyncJournalKey,
+	).Scan(&nonce, &ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	if len(nonce) == 0 || len(ciphertext) == 0 ||
+		bytes.Contains(ciphertext, []byte("Opaque policy")) || bytes.Contains(ciphertext, []byte("owner-deferred")) {
+		t.Fatal("Policy definition was not stored as ciphertext in the Agent journal")
+	}
