@@ -1491,6 +1491,18 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if c == nil || c.journal == nil || connection == nil || message == nil {
 		return errors.New("Agent NATS inbox, journal, or connection is unavailable")
 	}
+	if len(message.Data) == 0 || len(message.Data) > agentNATSWorkMessageMaxBytes {
+		return errors.New("Agent NATS work notification is empty or oversized")
+	}
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(message.Data, &header); err != nil {
+		return errors.New("Agent NATS work notification header is malformed")
+	}
+	if header.Type == agentNATSPolicySyncWakeType {
+		return c.receiveNATSPolicySyncWake(connection, message)
+	}
 	work, err := decodeAgentNATSWorkAvailable(message.Data)
 	if err != nil {
 		return err
