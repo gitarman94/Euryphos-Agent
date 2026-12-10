@@ -128,6 +128,8 @@ type Client struct {
 	heartbeatPayload            map[string]any
 	natsWorkWake                 chan struct{}
 	natsRuntime                 *agentNATSRuntime
+	// deviceHeartbeatNATSOverride is a unit-test seam; production always uses the NATS runtime.
+	deviceHeartbeatNATSOverride func(context.Context, map[string]any) error
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
@@ -601,9 +603,8 @@ func (c *Client) cycle(ctx context.Context) error {
 			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate rotation:", err)
 		}
 	}
-	heartbeat := c.heartbeatData()
-	if err := c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat", heartbeat, nil, c.cfg.DeviceToken); err != nil {
-		return err
+	if err := c.sendDeviceHeartbeat(ctx); err != nil {
+		return fmt.Errorf("device check-in over NATS failed: %w", err)
 	}
 	if err := c.reconcileCancellationTombstones(ctx); err != nil {
 		return fmt.Errorf("reconcile retired job claims before ordinary work: %w", err)
@@ -1184,8 +1185,9 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 				return
 			case <-ticker.C:
 				deviceCtx, deviceCancel := context.WithTimeout(heartbeatCtx, 10*time.Second)
-				_ = c.request(deviceCtx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/heartbeat",
-					c.heartbeatData(), nil, c.cfg.DeviceToken)
+				if err := c.sendDeviceHeartbeat(deviceCtx); err != nil && heartbeatCtx.Err() == nil {
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS device heartbeat:", err)
+				}
 				deviceCancel()
 				cancelPollCtx,cancelPollCancel:=context.WithTimeout(heartbeatCtx,5*time.Second)
 				if err:=c.reconcileForceCancellations(cancelPollCtx);err!=nil&&heartbeatCtx.Err()==nil{
@@ -1684,6 +1686,19 @@ func (c *Client) heartbeatData() map[string]any {
 		c.heartbeatPayload = heartbeatInfo()
 	}
 	return c.heartbeatPayload
+}
+
+// sendDeviceHeartbeat submits device presence through the certificate-authenticated
+// NATS request/reply session. Production never falls back to device-management HTTPS.
+func (c *Client) sendDeviceHeartbeat(ctx context.Context) error {
+	if c == nil || ctx == nil {
+		return errors.New("Agent device heartbeat client and context are required")
+	}
+	data := c.heartbeatData()
+	if c.deviceHeartbeatNATSOverride != nil {
+		return c.deviceHeartbeatNATSOverride(ctx, data)
+	}
+	return c.sendDeviceHeartbeatNATS(ctx, data)
 }
 
 // operatingSystemVersion returns the operating-system version and build.
