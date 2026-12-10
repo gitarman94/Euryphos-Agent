@@ -221,7 +221,7 @@ configure_first_enrollment() {
     fi
   fi
 
-  if [[ -eq "$existing_identity" ]]; then
+  if [[ "$existing_identity" -eq 1 ]]; then
     :
   else
     ui "First-time enrollment configuration"
