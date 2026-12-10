@@ -16,7 +16,7 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 	if err != nil { t.Fatal(err) }
 	defer journal.Close()
 
-	const deviceID = "device-1"
+	const deviceID = "11111111-1111-4111-8111-111111111111"
 	const jobID = "job-1"
 	const claimID = "12345678-1234-1234-1234-123456789012"
 	tombstone := ClaimTombstone{
@@ -26,7 +26,7 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 	if err := journal.PutJSON(claimTombstoneKey(jobID, claimID), tombstone); err != nil { t.Fatal(err) }
 
 	journalAction := "retain"
-	nextCalls := 0
+	claimCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/devices/" + deviceID + "/heartbeat":
@@ -37,8 +37,8 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 				"journal_action": journalAction,
 			})
 		case "/api/v1/devices/" + deviceID + "/jobs/next":
-			nextCalls++
-			_ = json.NewEncoder(w).Encode(map[string]any{"job": nil})
+			t.Error("Job claim acquisition unexpectedly used HTTPS")
+			http.Error(w, "HTTPS claim is disabled", http.StatusGone)
 		case "/api/v1/devices/" + deviceID + "/force-cancellations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
@@ -54,12 +54,16 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 		},
 		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobClaimNATSOverride: func(context.Context, *Client) (*PendingJob, error) {
+			claimCalls++
+			return nil, nil
+		},
 	}
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("unresolved tombstone did not block the cycle")
 	}
-	if nextCalls != 0 {
-		t.Fatalf("ordinary jobs were polled before tombstone reconciliation: calls=%d", nextCalls)
+	if claimCalls != 0 {
+		t.Fatalf("ordinary NATS claims were requested before tombstone reconciliation: calls=%d", claimCalls)
 	}
 	var stored ClaimTombstone
 	found, err := journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
@@ -71,8 +75,8 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("cycle did not proceed after explicit server retirement: %v", err)
 	}
-	if nextCalls != 1 {
-		t.Fatalf("ordinary jobs were not polled after reconciliation: calls=%d", nextCalls)
+	if claimCalls != 1 {
+		t.Fatalf("ordinary NATS claim was not requested after reconciliation: calls=%d", claimCalls)
 	}
 	found, err = journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
 	if err != nil { t.Fatal(err) }
