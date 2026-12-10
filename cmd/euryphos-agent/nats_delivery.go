@@ -362,9 +362,10 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 
 
 const (
-	agentNATSJobStartedType    = "job_started"
-	agentNATSJobStartedAckType = "job_started_ack"
-	agentNATSJobStartedMaxBytes = 4 << 10
+	agentNATSJobStartedType             = "job_started"
+	agentNATSJobStartedAckType          = "job_started_ack"
+	agentNATSJobStartedMaxBytes         = 4 << 10
+	agentNATSJobStartedRequestTimeout   = 5 * time.Second
 )
 
 type agentNATSJobStartedMessage struct {
@@ -538,7 +539,9 @@ func (c *Client) sendJobStartedNATS(ctx context.Context, pending *PendingJob) er
 		return err
 	}
 	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
-	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	requestCtx, cancel := context.WithTimeout(ctx, agentNATSJobStartedRequestTimeout)
+	defer cancel()
+	response, err := c.natsRuntime.Request(requestCtx, subject, payload)
 	if err != nil {
 		return fmt.Errorf("send NATS Job-start acknowledgement %s: %w", pending.NATSStartMessageID, err)
 	}
