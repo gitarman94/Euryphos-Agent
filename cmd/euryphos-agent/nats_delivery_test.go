@@ -1639,7 +1639,7 @@ func TestAgentNATSJobClaimRequestIDPersistsAndRetriesWithoutHTTPSFallback(t *tes
 		http: httpServer.Client(),
 		configPath: configPath,
 	}
-	err := client.claimNextJobNATS(context.Background())
+	_, err := client.claimNextJobNATS(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("unavailable NATS claim transport error = %v", err)
 	}
@@ -1665,7 +1665,7 @@ func TestAgentNATSJobClaimRequestIDPersistsAndRetriesWithoutHTTPSFallback(t *tes
 	// A simulated process restart reloads the exact request ID from the
 	// Agent config. It must be replayed rather than generating another claim.
 	restarted := &Client{cfg: persisted, http: httpServer.Client(), configPath: configPath}
-	err = restarted.claimNextJobNATS(context.Background())
+	_, err = restarted.claimNextJobNATS(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("restarted NATS claim transport error = %v", err)
 	}
