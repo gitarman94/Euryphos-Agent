@@ -269,8 +269,8 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}
 	cfg := Config{
 		ServerURL: "http://127.0.0.1",
-		DeviceID: "device-test",
-		DeviceToken: "device-test-token",
+		DeviceID: "11111111-1111-4111-8111-111111111111",
+		DeviceToken: "11111111-1111-4111-8111-111111111111-token",
 		IntervalSeconds: 30,
 		InventoryIntervalSeconds: 900,
 		PendingJob: pending,
@@ -281,18 +281,18 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 
 	var inventoryReached atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-test-token" {
+		if r.Header.Get("Authorization") != "Bearer 11111111-1111-4111-8111-111111111111-token" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/jobs/22222222-2222-4222-8222-222222222222/result":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/force-cancellations":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/force-cancellations":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"items":[],"count":0}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/progress":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/jobs/22222222-2222-4222-8222-222222222222/progress":
 			var event struct {
 				Sequence uint64 `json:"sequence"`
 			}
@@ -303,16 +303,9 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "progress_recorded", "sequence": event.Sequence})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/inventory":
-			inventoryReached.Store(true)
-			// The deadline should cancel the client request and release this
-			// handler. Keep a bounded fallback so a transport regression cannot
-			// leave httptest.Server.Close blocked forever.
-			select {
-			case <-r.Context().Done():
-			case <-time.After(3 * time.Second):
-			}
-			w.WriteHeader(http.StatusGatewayTimeout)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/11111111-1111-4111-8111-111111111111/inventory":
+			t.Error("inventory refresh unexpectedly used HTTPS")
+			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
 		default:
 			http.NotFound(w, r)
 		}
@@ -323,6 +316,11 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 		cfg: cfg, http: server.Client(), configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
+		inventoryNATSOverride: func(ctx context.Context, _ *Client, _ PendingInventoryUpload) error {
+			inventoryReached.Store(true)
+			<-ctx.Done()
+			return ctx.Err()
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -616,34 +614,8 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				"status": "accepted", "acceptance_id": in.AcceptanceID, "accepted_at": in.AcceptedAt,
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
-			var in struct {
-				Category string          `json:"category"`
-				Payload  json.RawMessage `json:"payload"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode inventory request: %v", err)
-				http.Error(w, "invalid inventory", http.StatusBadRequest)
-				return
-			}
-			if len(in.Payload) == 0 || string(in.Payload) == "null" {
-				t.Errorf("inventory category %q had no payload", in.Category)
-			}
-			if len(categories) == 0 {
-				configBytes, err := os.ReadFile(configPath)
-				if err != nil {
-					t.Errorf("job journal was not persisted before inventory execution: %v", err)
-				} else {
-					var saved Config
-					if err := json.Unmarshal(configBytes, &saved); err != nil {
-						t.Errorf("decode persisted job journal: %v", err)
-					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "executing" ||
-						saved.PendingJob.ClaimID != "12345678-1234-4234-8234-123456789abc" {
-						t.Errorf("job was not durably marked executing before inventory upload: %#v", saved.PendingJob)
-					}
-				}
-			}
-			categories = append(categories, in.Category)
-			w.WriteHeader(http.StatusAccepted)
+			t.Error("inventory upload unexpectedly used HTTPS")
+			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/progress":
 			var in agentNATSJobProgressMessage
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -716,6 +688,31 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				Payload: map[string]any{},
 				Phase: "received",
 			}, nil
+		},
+		inventoryNATSOverride: func(_ context.Context, _ *Client, pending PendingInventoryUpload) error {
+			if pending.MessageID == "" || pending.DeviceID != "33333333-3333-4333-8333-333333333333" ||
+				!json.Valid(pending.Payload) || len(pending.Payload) == 0 {
+				t.Errorf("invalid pending inventory NATS upload: %+v", pending)
+			}
+			if !reportedStarted {
+				t.Error("inventory upload began before NATS Job-start acknowledgement")
+			}
+			if len(categories) == 0 {
+				configBytes, err := os.ReadFile(configPath)
+				if err != nil {
+					t.Errorf("job journal was not persisted before inventory execution: %v", err)
+				} else {
+					var saved Config
+					if err := json.Unmarshal(configBytes, &saved); err != nil {
+						t.Errorf("decode persisted job journal: %v", err)
+					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "executing" ||
+						saved.PendingJob.ClaimID != "12345678-1234-4234-8234-123456789abc" {
+						t.Errorf("job was not durably marked executing before inventory upload: %#v", saved.PendingJob)
+					}
+				}
+			}
+			categories = append(categories, pending.Category)
+			return nil
 		},
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
 			if pending == nil || pending.NATSStartMessageID == "" {
