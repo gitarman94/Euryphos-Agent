@@ -28,6 +28,12 @@ const (
 	agentNATSJobResultAckType = "job_result_ack"
 	agentNATSJobHeartbeatType = "job_heartbeat"
 	agentNATSJobHeartbeatAckType = "job_heartbeat_ack"
+	agentNATSDeviceHeartbeatType = "device_heartbeat"
+	agentNATSDeviceHeartbeatAckType = "device_heartbeat_ack"
+	agentNATSDeviceHeartbeatMaxBytes = 16 << 10
+	agentNATSDeviceHostnameMaxBytes = 255
+	agentNATSDeviceOSFamilyMaxBytes = 32
+	agentNATSDeviceOSVersionMaxBytes = 512
 	agentNATSJobProgressType = "job_progress"
 	agentNATSJobProgressAckType = "job_progress_ack"
 	agentNATSJobForceCancelType = "job_force_cancel"
@@ -178,6 +184,29 @@ type agentNATSJobHeartbeatAck struct {
 	HTTPStatus      int    `json:"http_status"`
 	Status          string `json:"status,omitempty"`
 	Error           string `json:"error,omitempty"`
+}
+
+type agentNATSDeviceHeartbeatMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	Hostname        string    `json:"hostname"`
+	OSFamily        string    `json:"os_family"`
+	OSVersion       string    `json:"os_version"`
+	ReportedAt      time.Time `json:"reported_at"`
+}
+
+type agentNATSDeviceHeartbeatAck struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	Accepted        bool      `json:"accepted"`
+	HTTPStatus      int       `json:"http_status"`
+	Status          string    `json:"status,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	ServerTime      time.Time `json:"server_time"`
 }
 
 // newAgentNATSMessageID creates a unique identifier for an Agent NATS message.
@@ -542,6 +571,129 @@ func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *Pendin
 	}
 	if ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored" {
 		return errors.New("NATS job progress acknowledgement has an unsupported status")
+	}
+	return nil
+}
+
+// newAgentNATSDeviceHeartbeatMessage builds a versioned device presence check-in.
+func newAgentNATSDeviceHeartbeatMessage(deviceID string, data map[string]any, reportedAt time.Time) (agentNATSDeviceHeartbeatMessage, error) {
+	if !agentNATSResultUUIDPattern.MatchString(deviceID) || data == nil || reportedAt.IsZero() {
+		return agentNATSDeviceHeartbeatMessage{}, errors.New("Agent NATS device heartbeat identity or timestamp is invalid")
+	}
+	hostname, _ := data["hostname"].(string)
+	osFamily, _ := data["os_family"].(string)
+	osVersion, _ := data["os_version"].(string)
+	messageID, err := newAgentNATSMessageID()
+	if err != nil {
+		return agentNATSDeviceHeartbeatMessage{}, err
+	}
+	message := agentNATSDeviceHeartbeatMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSDeviceHeartbeatType,
+		MessageID: messageID,
+		DeviceID: deviceID,
+		Hostname: hostname,
+		OSFamily: osFamily,
+		OSVersion: osVersion,
+		ReportedAt: reportedAt.UTC(),
+	}
+	if _, err := encodeAgentNATSDeviceHeartbeat(message); err != nil {
+		return agentNATSDeviceHeartbeatMessage{}, err
+	}
+	return message, nil
+}
+
+// encodeAgentNATSDeviceHeartbeat validates and encodes a device presence check-in.
+func encodeAgentNATSDeviceHeartbeat(message agentNATSDeviceHeartbeatMessage) ([]byte, error) {
+	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
+		message.Type != agentNATSDeviceHeartbeatType ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
+		len(message.Hostname) > agentNATSDeviceHostnameMaxBytes ||
+		strings.TrimSpace(message.Hostname) != message.Hostname ||
+		strings.ContainsAny(message.Hostname, "\\r\\n") ||
+		len(message.OSFamily) == 0 || len(message.OSFamily) > agentNATSDeviceOSFamilyMaxBytes ||
+		!brokerIdentityToken.MatchString(message.OSFamily) ||
+		len(message.OSVersion) > agentNATSDeviceOSVersionMaxBytes ||
+		strings.TrimSpace(message.OSVersion) != message.OSVersion ||
+		strings.ContainsAny(message.OSVersion, "\\r\\n") ||
+		message.ReportedAt.IsZero() {
+		return nil, errors.New("Agent NATS device heartbeat has an unsupported version or invalid identity/platform fields")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS device heartbeat: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSDeviceHeartbeatMaxBytes {
+		return nil, errors.New("Agent NATS device heartbeat is empty or oversized")
+	}
+	return payload, nil
+}
+
+// decodeAgentNATSDeviceHeartbeatAck decodes a strict correlated check-in acknowledgement.
+func decodeAgentNATSDeviceHeartbeatAck(payload []byte) (agentNATSDeviceHeartbeatAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSDeviceHeartbeatMaxBytes {
+		return agentNATSDeviceHeartbeatAck{}, errors.New("Agent NATS device heartbeat acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSDeviceHeartbeatAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSDeviceHeartbeatAck{}, errors.New("Agent NATS device heartbeat acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSDeviceHeartbeatAck{}, errors.New("Agent NATS device heartbeat acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSDeviceHeartbeatAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) ||
+		ack.ServerTime.IsZero() {
+		return agentNATSDeviceHeartbeatAck{}, errors.New("Agent NATS device heartbeat acknowledgement has invalid fields")
+	}
+	return ack, nil
+}
+
+// sendDeviceHeartbeatNATS publishes device presence and requires a matching Server acknowledgement.
+func (c *Client) sendDeviceHeartbeatNATS(ctx context.Context, data map[string]any) error {
+	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS device heartbeat transport is not ready")
+	}
+	if ctx == nil {
+		return errors.New("Agent NATS device heartbeat context is required")
+	}
+	message, err := newAgentNATSDeviceHeartbeatMessage(c.cfg.DeviceID, data, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	payload, err := encodeAgentNATSDeviceHeartbeat(message)
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS device heartbeat %s: %w", message.MessageID, err)
+	}
+	ack, err := decodeAgentNATSDeviceHeartbeatAck(response)
+	if err != nil {
+		return err
+	}
+	if ack.MessageID != message.MessageID || ack.DeviceID != message.DeviceID {
+		return errors.New("NATS device heartbeat acknowledgement correlation does not match the request")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/heartbeat",
+			Code: ack.Error,
+		}
+	}
+	if ack.Status != "ok" {
+		return errors.New("NATS device heartbeat acknowledgement has an unsupported status")
 	}
 	return nil
 }
