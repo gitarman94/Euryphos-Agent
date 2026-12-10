@@ -37,6 +37,11 @@ jobs:
       - name: Check Linux installer syntax
         run: bash -n scripts/install.sh
         
+      - name: Check Agent installer qualification harness syntax
+        run: bash -n scripts/test-installer.sh
+      - name: Exercise first install, NATS failure and interrupted enrollment recovery
+        run: sudo bash scripts/test-installer.sh
+
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
       - name: Verify agent transport security contract
