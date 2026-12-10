@@ -195,6 +195,7 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 			},
 		},
 		http: server.Client(), configPath: configPath, journal: stateJournal,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 	}
 	journal = client
 	if err := client.persistConfig(); err != nil { t.Fatal(err) }
