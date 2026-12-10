@@ -74,7 +74,7 @@ jobs:
           grep -Fq 'resumeNATSBootstrapCertificate' cmd/euryphos-agent/main.go
           grep -Fq 'NATS WSS bootstrap enrollment is required' cmd/euryphos-agent/main.go
           ! grep -Fq '"/api/v1/enrollment"' cmd/euryphos-agent/main.go
-          grep -Fq 'Saved device identity retained; NATS certificate recovery will validate the saved certificate' scripts/install.sh
+          grep -Fq 'Existing device identity retained; NATS certificate recovery will validate the saved certificate' scripts/install.sh
           grep -Fq 'pending NATS certificate issuance will be resumed' scripts/install.sh
           grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
           grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
