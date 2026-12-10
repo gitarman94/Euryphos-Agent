@@ -99,6 +99,7 @@ type Config struct {
 	JobTimeoutSeconds        int           `json:"job_timeout_seconds"`
 	Privacy                  PrivacyConfig `json:"privacy"`
 	PendingJob               *PendingJob   `json:"pending_job,omitempty"`
+	NATSClaimRequestID       string        `json:"nats_claim_request_id,omitempty"`
 }
 
 type PrivacyConfig struct {
@@ -135,6 +136,8 @@ type Client struct {
 	jobAcceptanceNATSOverride func(context.Context, *Client, *PendingJob) error
 	// jobStartedNATSOverride is an explicit test seam; production uses NATS request/reply.
 	jobStartedNATSOverride func(context.Context, *Client, *PendingJob) error
+	// jobClaimNATSOverride is a test seam; production claims only over NATS.
+	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
@@ -665,35 +668,24 @@ func (c *Client) cycle(ctx context.Context) error {
 		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
 	}
 
-	var next struct {
-		Job *struct {
-			ID                       string          `json:"id"`
-			Action                   string          `json:"action"`
-			ClaimID                  string          `json:"claim_id"`
-			Attempt                  int             `json:"attempt"`
-			Payload                  map[string]any  `json:"payload"`
-		} `json:"job"`
-	}
-	if err := c.request(ctx, "GET", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/next", nil, &next, c.cfg.DeviceToken); err != nil {
+	pending, err := c.claimNextJobNATS(ctx)
+	if err != nil {
 		return err
 	}
-	if next.Job != nil {
-		if err := validateJobIdentity(next.Job.ID, next.Job.ClaimID); err != nil {
-			return fmt.Errorf("server returned a job with an invalid identity: %w", err)
-		}
-		pending := &PendingJob{
-			ID: next.Job.ID, ClaimID: next.Job.ClaimID, Action: next.Job.Action,
-			Attempt: next.Job.Attempt, Payload: next.Job.Payload, Phase: "received",
-		}
+	if pending != nil {
+		previousPending := c.cfg.PendingJob
+		previousRequestID := c.cfg.NATSClaimRequestID
 		c.cfg.PendingJob = pending
+		c.cfg.NATSClaimRequestID = ""
 		if err := c.persistConfig(); err != nil {
-			c.cfg.PendingJob = nil
-			return fmt.Errorf("persist received job before execution: %w", err)
+			c.cfg.PendingJob = previousPending
+			c.cfg.NATSClaimRequestID = previousRequestID
+			return fmt.Errorf("persist NATS-claimed Job before execution: %w", err)
 		}
 		if err := c.clearNATSInboxSnapshot(inboxSnapshot); err != nil {
 			return err
 		}
-		return c.runClaimedJob(ctx, next.Job.Payload)
+		return c.runClaimedJob(ctx, pending.Payload)
 	}
 	if err := c.clearNATSInboxSnapshot(inboxSnapshot); err != nil {
 		return err
