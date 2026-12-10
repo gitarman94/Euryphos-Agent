@@ -1083,3 +1083,119 @@ func TestAgentRestartDuringExecutionCannotClaimForceCancelStopped(t *testing.T) 
 	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID,&recovered)
 	if err!=nil||found{t.Fatalf("Force cancel tombstone not retired after failed outcome acknowledgement: found=%t err=%v",found,err)}
 }
+
+
+func TestAgentNATSDeviceHeartbeatEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
+	now := time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+	message, err := newAgentNATSDeviceHeartbeatMessage(
+		"33333333-3333-4333-8333-333333333333",
+		map[string]any{
+			"hostname": "managed-linux-01",
+			"os_family": "linux",
+			"os_version": "Debian GNU/Linux 13 (trixie)",
+		},
+		now,
+	)
+	if err != nil {
+		t.Fatalf("build device heartbeat: %v", err)
+	}
+	payload, err := encodeAgentNATSDeviceHeartbeat(message)
+	if err != nil {
+		t.Fatalf("encode device heartbeat: %v", err)
+	}
+	decoded, err := decodeAgentNATSDeviceHeartbeat(payload)
+	if err != nil {
+		t.Fatalf("decode device heartbeat: %v", err)
+	}
+	if decoded.MessageID != message.MessageID || decoded.DeviceID != message.DeviceID ||
+		decoded.Hostname != message.Hostname || decoded.OSFamily != message.OSFamily ||
+		decoded.OSVersion != message.OSVersion || !decoded.ReportedAt.Equal(now) {
+		t.Fatalf("decoded device heartbeat = %+v, want %+v", decoded, message)
+	}
+
+	unknown := bytes.TrimSuffix(payload, []byte("}"))
+	unknown = append(unknown, []byte(`,"unexpected":true}`)...)
+	if _, err := decodeAgentNATSDeviceHeartbeat(unknown); err == nil {
+		t.Fatal("unknown device heartbeat field was accepted")
+	}
+	if _, err := decodeAgentNATSDeviceHeartbeat(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing device heartbeat JSON was accepted")
+	}
+
+	invalid := message
+	invalid.ProtocolVersion++
+	if _, err := encodeAgentNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("unsupported device heartbeat version was accepted")
+	}
+	invalid = message
+	invalid.OSFamily = "linux.*"
+	if _, err := encodeAgentNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("device heartbeat accepted subject metacharacters in OS family")
+	}
+	invalid = message
+	invalid.Hostname = strings.Repeat("h", agentNATSDeviceHostnameMaxBytes+1)
+	if _, err := encodeAgentNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("oversized device hostname was accepted")
+	}
+
+	ack := agentNATSDeviceHeartbeatAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSDeviceHeartbeatAckType,
+		MessageID: message.MessageID,
+		DeviceID: message.DeviceID,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "ok",
+		ServerTime: now.Add(time.Second),
+	}
+	ackPayload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSDeviceHeartbeatAck(ackPayload)
+	if err != nil {
+		t.Fatalf("decode device heartbeat acknowledgement: %v", err)
+	}
+	if decodedAck.MessageID != message.MessageID || decodedAck.DeviceID != message.DeviceID ||
+		!decodedAck.Accepted || decodedAck.Status != "ok" || !decodedAck.ServerTime.Equal(ack.ServerTime) {
+		t.Fatalf("decoded device heartbeat ACK = %+v, want %+v", decodedAck, ack)
+	}
+	ackUnknown := bytes.TrimSuffix(ackPayload, []byte("}"))
+	ackUnknown = append(ackUnknown, []byte(`,"unexpected":true}`)...)
+	if _, err := decodeAgentNATSDeviceHeartbeatAck(ackUnknown); err == nil {
+		t.Fatal("unknown device heartbeat acknowledgement field was accepted")
+	}
+	if _, err := decodeAgentNATSDeviceHeartbeatAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing acknowledgement JSON was accepted")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusServiceUnavailable
+	ack.Error = "database_error"
+	ackPayload, err = json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err = decodeAgentNATSDeviceHeartbeatAck(ackPayload)
+	if err != nil || decodedAck.Accepted || decodedAck.HTTPStatus != http.StatusServiceUnavailable {
+		t.Fatalf("negative device heartbeat acknowledgement = %+v err=%v", decodedAck, err)
+	}
+}
+
+func TestAgentDeviceHeartbeatRequiresNATSAndNeverFallsBackToHTTPS(t *testing.T) {
+	var httpRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := &Client{
+		cfg: Config{ServerURL: server.URL, DeviceID: "33333333-3333-4333-8333-333333333333"},
+		http: server.Client(),
+	}
+	if err := client.sendDeviceHeartbeat(context.Background()); err == nil {
+		t.Fatal("device heartbeat succeeded without a certificate-authenticated NATS runtime")
+	}
+	if got := httpRequests.Load(); got != 0 {
+		t.Fatalf("device heartbeat used HTTPS fallback %d times, want 0", got)
+	}
+}
