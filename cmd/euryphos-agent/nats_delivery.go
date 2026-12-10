@@ -360,6 +360,198 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 }
 
 
+
+const (
+	agentNATSJobStartedType             = "job_started"
+	agentNATSJobStartedAckType          = "job_started_ack"
+	agentNATSJobStartedMaxBytes         = 4 << 10
+	agentNATSJobStartedRequestTimeout   = 5 * time.Second
+)
+
+type agentNATSJobStartedMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	JobID           string    `json:"job_id"`
+	ClaimID         string    `json:"claim_id"`
+	DeviceID        string    `json:"device_id"`
+	StartedAt       time.Time `json:"started_at"`
+}
+
+type agentNATSJobStartedAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func validateAgentNATSJobStarted(message agentNATSJobStartedMessage) error {
+	if message.ProtocolVersion != agentNATSWorkMessageVersion || message.Type != agentNATSJobStartedType {
+		return errors.New("Agent NATS Job-start protocol version or type is unsupported")
+	}
+	if !agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
+		message.StartedAt.IsZero() {
+		return errors.New("Agent NATS Job-start message identity or timestamp is invalid")
+	}
+	return nil
+}
+
+func encodeAgentNATSJobStarted(pending *PendingJob, deviceID string, startedAt time.Time) ([]byte, error) {
+	if pending == nil || pending.Phase != "starting" ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.NATSStartMessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(deviceID) || startedAt.IsZero() {
+		return nil, errors.New("pending Agent NATS Job-start identity or phase is invalid")
+	}
+	message, err := json.Marshal(agentNATSJobStartedMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type:            agentNATSJobStartedType,
+		MessageID:       pending.NATSStartMessageID,
+		JobID:           pending.ID,
+		ClaimID:         pending.ClaimID,
+		DeviceID:        deviceID,
+		StartedAt:       startedAt.UTC(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS Job-start message: %w", err)
+	}
+	if len(message) == 0 || len(message) > agentNATSJobStartedMaxBytes {
+		return nil, errors.New("Agent NATS Job-start message is empty or oversized")
+	}
+	return message, nil
+}
+
+func decodeAgentNATSJobStartedAck(payload []byte) (agentNATSJobStartedAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobStartedMaxBytes {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobStartedAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion || ack.Type != agentNATSJobStartedAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement contains invalid fields")
+	}
+	if ack.Accepted && ack.Status != "recorded" && ack.Status != "heartbeat_recorded" {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement has an unsupported success status")
+	}
+	if len(ack.Error) > 512 {
+		return agentNATSJobStartedAck{}, errors.New("Agent NATS Job-start acknowledgement error is oversized")
+	}
+	return ack, nil
+}
+
+
+func validateAgentNATSJobStartedAck(ack agentNATSJobStartedAck, pending *PendingJob, deviceID string) error {
+	if pending == nil || !agentNATSResultUUIDPattern.MatchString(deviceID) ||
+		ack.MessageID != pending.NATSStartMessageID || ack.JobID != pending.ID ||
+		ack.ClaimID != pending.ClaimID || ack.DeviceID != deviceID {
+		return errors.New("NATS Job-start acknowledgement correlation does not match the pending claim")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path:       "/api/v1/devices/" + deviceID + "/jobs/" + pending.ID + "/result",
+			Code:       ack.Error,
+		}
+	}
+	return nil
+}
+
+// ensureNATSStartMessageID persists one stable request ID before a Job-start
+// request can reach the broker. A lost reply can then be retried idempotently.
+func (c *Client) ensureNATSStartMessageID(pending *PendingJob) error {
+	if c == nil || pending == nil || pending.Phase != "starting" ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) {
+		return errors.New("Agent Job-start journal identity or phase is invalid")
+	}
+	if c.cfg.PendingJob == nil || c.cfg.PendingJob.ID != pending.ID || c.cfg.PendingJob.ClaimID != pending.ClaimID {
+		return errors.New("Agent Job-start journal does not match the active pending claim")
+	}
+	if pending.NATSStartMessageID != "" {
+		if !agentNATSResultUUIDPattern.MatchString(pending.NATSStartMessageID) {
+			return errors.New("Agent Job-start message ID is invalid")
+		}
+		return nil
+	}
+	messageID, err := newAgentNATSMessageID()
+	if err != nil {
+		return err
+	}
+	pending.NATSStartMessageID = messageID
+	if err := c.persistConfig(); err != nil {
+		pending.NATSStartMessageID = ""
+		return fmt.Errorf("persist stable NATS Job-start message ID: %w", err)
+	}
+	return nil
+}
+
+// acknowledgeJobStart sends the durable start receipt over NATS. The override
+// exists only for unit tests; production does not fall back to HTTPS.
+func (c *Client) acknowledgeJobStart(ctx context.Context, pending *PendingJob) error {
+	if err := c.ensureNATSStartMessageID(pending); err != nil {
+		return err
+	}
+	if c.jobStartedNATSOverride != nil {
+		return c.jobStartedNATSOverride(ctx, c, pending)
+	}
+	return c.sendJobStartedNATS(ctx, pending)
+}
+
+func (c *Client) sendJobStartedNATS(ctx context.Context, pending *PendingJob) error {
+	if c == nil || ctx == nil {
+		return errors.New("Agent NATS Job-start client and context are required")
+	}
+	if err := c.ensureNATSStartMessageID(pending); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS Job-start transport is not ready")
+	}
+	payload, err := encodeAgentNATSJobStarted(pending, c.cfg.DeviceID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	requestCtx, cancel := context.WithTimeout(ctx, agentNATSJobStartedRequestTimeout)
+	defer cancel()
+	response, err := c.natsRuntime.Request(requestCtx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS Job-start acknowledgement %s: %w", pending.NATSStartMessageID, err)
+	}
+	ack, err := decodeAgentNATSJobStartedAck(response)
+	if err != nil {
+		return err
+	}
+	return validateAgentNATSJobStartedAck(ack, pending, c.cfg.DeviceID)
+}
+
 // validateAgentNATSJobForceCancelMessage validates a received NATS Force Cancel message.
 func validateAgentNATSJobForceCancelMessage(message agentNATSJobForceCancelMessage) error {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion {

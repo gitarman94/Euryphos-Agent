@@ -45,11 +45,11 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 ## Transitional transport boundary
 
 The following still use transitional HTTPS/device-mTLS routes and are not yet migrated to NATS. These are implementation gaps, not supported alternate transports:
-- Job claim acquisition and execution-start acknowledgement.
+- Job claim acquisition.
 - Inventory synchronization/upload.
 - Selected cancellation/tombstone and PKI/renewal control operations.
 
-Durable acceptance is in paired Agent PR #61 / Server PR #158; device-presence heartbeat is already NATS-only (Server PR #151; Agent PRs #59/#60) and must not be listed as HTTPS work. Complete each remaining migration with versioned NATS contracts, durable local state, correlation, acknowledgements, replay/recovery and integration coverage, then retire the corresponding Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns claim/start/inventory/event migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
+Job execution-start acknowledgement is implemented in paired Agent PR #64 / Server PR #159 using strict per-device NATS request/reply, a stable retry ID persisted in the encrypted Agent journal, correlation validation and no HTTPS fallback (pending merge/CI). Durable acceptance is in paired Agent PR #61 / Server PR #158; device-presence heartbeat is already NATS-only (Server PR #151; Agent PRs #59/#60) and must not be listed as HTTPS work. Complete each remaining migration with versioned NATS contracts, durable local state, correlation, acknowledgements, replay/recovery and integration coverage, then retire the corresponding Agent HTTPS/device-mTLS compatibility routes. Do not retain HTTP fallback for normal Agent work or broker failure; the Agent journals locally and retries through NATS. P3.1.1e in the Server backlog owns claim/start/inventory/event migration and final XML Agent configuration. Browser/admin/Setup ingress remains HTTPS.
 
 ## Delivery TTL and claim acceptance
 
@@ -89,7 +89,7 @@ Check file paths against current main before relying on this map.
 ## Work order
 
 1. Qualify the NATS-only Linux installer/package and Setup-provisioned broker workflow (#22/#53) on disposable Debian 13/systemd, including activation, failure, rollback, interruption and reboot recovery.
-2. Continue P3.1.1e by migrating Job claim acquisition and execution-start acknowledgement, then inventory upload/history, information requests and selected control/PKI endpoints. Device presence and durable Job acceptance are already NATS-only; do not reopen them as pending HTTPS work.
+2. Continue P3.1.1e by migrating Job claim acquisition and inventory upload/history, then information requests and selected control/PKI endpoints. Execution-start acknowledgement is implemented in paired Agent PR #64 / Server PR #159, pending merge/CI; device presence and durable Job acceptance are already NATS-only and must not be reopened as pending HTTPS work.
 3. Complete #107 CRL freshness/session policy decisions, authorization-consumer inventory and disposable Debian 13 qualification. Keep CA private-key access outside the Server application.
 4. Complete native Windows service/DPAPI and supported Linux-distribution host qualification before broad release claims; macOS remains deferred.
 

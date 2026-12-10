@@ -188,6 +188,9 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 				http.Error(w, "invalid", http.StatusBadRequest)
 				return
 			}
+			if in["status"] == "started" {
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
+			}
 			events = append(events, "result:"+in["status"].(string))
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress":
@@ -225,6 +228,10 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 		http: server.Client(), configPath: configPath, journal: stateJournal,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
+			events = append(events, "result:started")
+			return nil
+		},
 	}
 	journal = client
 	if err := client.persistConfig(); err != nil { t.Fatal(err) }

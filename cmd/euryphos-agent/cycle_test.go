@@ -98,12 +98,12 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	claimID := "12345678-1234-4234-8234-123456789abc"
 	cfg := Config{
 		ServerURL: "http://127.0.0.1",
-		DeviceID: "device-test",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
 		DeviceToken: "device-test-token",
 		IntervalSeconds: 30,
 		InventoryIntervalSeconds: 900,
 		PendingJob: &PendingJob{
-			ID: "job-starting",
+			ID: "22222222-2222-4222-8222-222222222222",
 			ClaimID: claimID,
 			Action: "service.control",
 			Attempt: 1,
@@ -121,13 +121,13 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/heartbeat":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
 			t.Error("agent polled for another job while a start acknowledgement was pending")
 			http.Error(w, "unexpected job poll", http.StatusConflict)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-starting/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/result":
 			var in map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				t.Errorf("decode resumed result: %v", err)
@@ -136,6 +136,9 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 			}
 			if in["claim_id"] != claimID {
 				t.Errorf("resumed result claim ID = %v, want %s", in["claim_id"], claimID)
+			}
+			if in["status"] == "started" {
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
 			}
 			statuses = append(statuses, fmt.Sprint(in["status"]))
 			w.Header().Set("Content-Type", "application/json")
@@ -149,7 +152,14 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
+			statuses = append(statuses, "started")
+			return nil
+		},
+	}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("recover job from starting phase: %v", err)
@@ -213,7 +223,10 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+	}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("report interrupted job: %v", err)
@@ -306,7 +319,11 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -658,30 +675,15 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				t.Errorf("agent result claim ID = %q, want the claim returned by the server", in.ClaimID)
 			}
 			if in.Status == "started" {
-				if len(categories) != 0 {
-					t.Errorf("job start was acknowledged after inventory upload began")
-				}
-				configBytes, err := os.ReadFile(configPath)
-				if err != nil {
-					t.Errorf("job start was not persisted before acknowledgement: %v", err)
-				} else {
-					var saved Config
-					if err := json.Unmarshal(configBytes, &saved); err != nil {
-						t.Errorf("decode starting journal: %v", err)
-					} else if saved.PendingJob == nil || saved.PendingJob.Phase != "starting" {
-						t.Errorf("expected starting phase before server acknowledgement, got %#v", saved.PendingJob)
-					}
-				}
-				reportedStarted = true
-			} else {
-				if !reportedStarted {
-					t.Errorf("terminal result arrived before started acknowledgement")
-				}
-				if len(categories) != 5 {
-					reportedBeforeUpload = true
-				}
-				reportedStatus = in.Status
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
 			}
+			if !reportedStarted {
+				t.Errorf("terminal result arrived before NATS start acknowledgement")
+			}
+			if len(categories) != 5 {
+				reportedBeforeUpload = true
+			}
+			reportedStatus = in.Status
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
@@ -705,6 +707,28 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			if pending == nil || pending.NATSStartMessageID == "" {
+				t.Errorf("NATS start acknowledgement did not have a persisted message ID: %#v", pending)
+			}
+			if len(categories) != 0 {
+				t.Errorf("job start was acknowledged after inventory upload began")
+			}
+			configBytes, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Errorf("job start was not persisted before NATS acknowledgement: %v", err)
+			} else {
+				var saved Config
+				if err := json.Unmarshal(configBytes, &saved); err != nil {
+					t.Errorf("decode starting journal: %v", err)
+				} else if saved.PendingJob == nil || saved.PendingJob.Phase != "starting" ||
+					saved.PendingJob.NATSStartMessageID == "" {
+					t.Errorf("expected starting phase and persisted NATS start ID before acknowledgement, got %#v", saved.PendingJob)
+				}
+			}
+			reportedStarted = true
+			return nil
+		},
 	}
 
 	if err := client.cycle(context.Background()); err != nil {
