@@ -1182,9 +1182,9 @@ func TestAgentNATSDeviceHeartbeatEnvelopeAndAcknowledgementAreStrict(t *testing.
 }
 
 func TestAgentDeviceHeartbeatRequiresNATSAndNeverFallsBackToHTTPS(t *testing.T) {
-	var httpRequests atomic.Int32
+	var httpRequests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpRequests.Add(1)
+		httpRequests++
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1195,7 +1195,7 @@ func TestAgentDeviceHeartbeatRequiresNATSAndNeverFallsBackToHTTPS(t *testing.T) 
 	if err := client.sendDeviceHeartbeat(context.Background()); err == nil {
 		t.Fatal("device heartbeat succeeded without a certificate-authenticated NATS runtime")
 	}
-	if got := httpRequests.Load(); got != 0 {
+	if got := httpRequests; got != 0 {
 		t.Fatalf("device heartbeat used HTTPS fallback %d times, want 0", got)
 	}
 }
