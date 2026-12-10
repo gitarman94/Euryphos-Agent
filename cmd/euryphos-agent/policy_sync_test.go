@@ -13,25 +13,25 @@ import (
 
 func testAgentPolicySyncSnapshot() agentNATSPolicySyncSnapshot {
 	policies := []agentNATSPolicySyncPolicy{{
-		AssignmentID: "11111111-1111-4111-8111-111111111111",
-		PolicyID: "22222222-2222-4222-8222-222222222222",
+		AssignmentID:     "11111111-1111-4111-8111-111111111111",
+		PolicyID:         "22222222-2222-4222-8222-222222222222",
 		PolicyRevisionID: "33333333-3333-4333-8333-333333333333",
-		RevisionNumber: 3,
-		PolicyName: "Opaque policy",
-		Definition: json.RawMessage(`{"future_language":{"version":"owner-deferred","source":"do not evaluate"}}`),
+		RevisionNumber:   3,
+		PolicyName:       "Opaque policy",
+		Definition:       json.RawMessage([]byte("{\"future_language\":{\"version\":\"owner-deferred\",\"source\":\"do not evaluate\"}}")),
 	}}
 	digest, _ := agentNATSPolicySyncDigest(policies)
 	return agentNATSPolicySyncSnapshot{
 		ProtocolVersion: agentNATSWorkMessageVersion,
-		Type: agentNATSPolicySyncSnapshotType,
-		MessageID: "44444444-4444-4444-8444-444444444444",
-		DeviceID: "55555555-5555-4555-8555-555555555555",
-		Accepted: true,
-		HTTPStatus: 200,
-		Status: "snapshot",
-		Digest: digest,
-		GeneratedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-		Policies: policies,
+		Type:            agentNATSPolicySyncSnapshotType,
+		MessageID:       "44444444-4444-4444-8444-444444444444",
+		DeviceID:        "55555555-5555-4555-8555-555555555555",
+		Accepted:        true,
+		HTTPStatus:      200,
+		Status:          "snapshot",
+		Digest:          digest,
+		GeneratedAt:     time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		Policies:        policies,
 	}
 }
 
@@ -51,7 +51,7 @@ func TestAgentNATSPolicySyncSnapshotStrictEnvelopeAndDigest(t *testing.T) {
 	}
 
 	unknown := bytes.TrimSuffix(append([]byte(nil), payload...), []byte("}"))
-	unknown = append(unknown, []byte(`,"unknown":true}`)...)
+	unknown = append(unknown, []byte(",\"unknown\":true}")...)
 	if _, err := decodeAgentNATSPolicySyncSnapshot(unknown); err == nil {
 		t.Fatal("unknown snapshot field was accepted")
 	}
@@ -80,10 +80,10 @@ func TestAgentNATSPolicySyncSnapshotStrictEnvelopeAndDigest(t *testing.T) {
 func TestAgentNATSPolicySyncRequestValidation(t *testing.T) {
 	request := agentNATSPolicySyncRequest{
 		ProtocolVersion: agentNATSWorkMessageVersion,
-		Type: agentNATSPolicySyncRequestType,
-		MessageID: "11111111-1111-4111-8111-111111111111",
-		DeviceID: "22222222-2222-4222-8222-222222222222",
-		RequestedAt: time.Now().UTC(),
+		Type:            agentNATSPolicySyncRequestType,
+		MessageID:       "11111111-1111-4111-8111-111111111111",
+		DeviceID:        "22222222-2222-4222-8222-222222222222",
+		RequestedAt:     time.Now().UTC(),
 	}
 	if _, err := encodeAgentNATSPolicySyncRequest(request); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
@@ -119,25 +119,7 @@ func TestAgentNATSPolicySyncSnapshotPersistsOnlyInEncryptedJournal(t *testing.T)
 	if recovered.Digest != snapshot.Digest || recovered.Policies[0].PolicyRevisionID != snapshot.Policies[0].PolicyRevisionID {
 		t.Fatalf("recovered snapshot = %+v", recovered)
 	}
-	var nonce, ciphertext []byte
-	if err := journalDBForPolicySyncTest(t, journal).QueryRow(
-		"SELECT nonce,ciphertext FROM encrypted_state WHERE state_key=?", agentNATSPolicySyncJournalKey,
-	).Scan(&nonce, &ciphertext); err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(ciphertext, []byte("Opaque policy")) || bytes.Contains(ciphertext, []byte("owner-deferred")) {
-		t.Fatal("Policy definition was stored as plaintext in the Agent journal")
-	}
-}
-
-// journalDBForPolicySyncTest exposes the backing database only inside this package's test fixture.
-func journalDBForPolicySyncTest(t *testing.T, journal *agentstate.Journal) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(journalTestPath(t)), "unused.db"))
-	_ = db
-	_ = err
-	return nil
-}	inspectDB, err := sql.Open("sqlite", path)
+	inspectDB, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,3 +134,4 @@ func journalDBForPolicySyncTest(t *testing.T, journal *agentstate.Journal) *sql.
 		bytes.Contains(ciphertext, []byte("Opaque policy")) || bytes.Contains(ciphertext, []byte("owner-deferred")) {
 		t.Fatal("Policy definition was not stored as ciphertext in the Agent journal")
 	}
+}
