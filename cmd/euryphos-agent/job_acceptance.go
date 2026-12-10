@@ -45,7 +45,7 @@ func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *P
 
 	var sendErr error
 	if c.jobAcceptanceNATSOverride != nil {
-		sendErr = c.jobAcceptanceNATSOverride(ctx, pending)
+		sendErr = c.jobAcceptanceNATSOverride(ctx, c, pending)
 	} else {
 		sendErr = c.sendJobAcceptanceNATS(ctx, pending)
 	}
