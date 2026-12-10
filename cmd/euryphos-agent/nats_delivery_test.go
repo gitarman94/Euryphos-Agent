@@ -1428,35 +1428,33 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 }
 
 func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testing.T) {
-	var httpRequests int
+	var httpRequests atomic.Int32
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpRequests++
+		httpRequests.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer httpServer.Close()
 
+	const deviceID = "33333333-3333-4333-8333-333333333333"
 	configPath := privateAgentTestConfigPath(t, "agent-start-message.json")
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer journal.Close()
 	pending := &PendingJob{
 		ID: "22222222-2222-4222-8222-222222222222",
 		ClaimID: "44444444-4444-4444-8444-444444444444",
 		Phase: "starting",
 	}
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: "33333333-3333-4333-8333-333333333333", PendingJob: pending},
-		http: httpServer.Client(), configPath: configPath,
+		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID, PendingJob: pending},
+		http: httpServer.Client(),
+		configPath: configPath,
 		journal: journal,
 	}
 	err = client.sendJobStartedNATS(context.Background(), pending)
 	if err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("unavailable NATS transport error = %v", err)
-	}
-	if httpRequests != 0 {
-		t.Fatalf("Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests)
 	}
 	firstID := pending.NATSStartMessageID
 	if !agentNATSResultUUIDPattern.MatchString(firstID) {
@@ -1467,10 +1465,39 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 	if err != nil || !found || persisted.NATSStartMessageID != firstID {
 		t.Fatalf("encrypted journal did not retain stable Job-start ID: found=%t persisted=%+v err=%v", found, persisted, err)
 	}
-	if err := client.ensureNATSStartMessageID(pending); err != nil {
+	if httpRequests.Load() != 0 {
+		t.Fatalf("Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests.Load())
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatalf("close first Agent journal: %v", err)
+	}
+
+	// Simulate a process restart and retry the same receipt with the same ID.
+	reopened, err := openAgentStateJournal(configPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if pending.NATSStartMessageID != firstID {
-		t.Fatalf("retry changed persisted Job-start ID: first=%s retry=%s", firstID, pending.NATSStartMessageID)
+	defer reopened.Close()
+	restarted := &Client{
+		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		http: httpServer.Client(),
+		configPath: configPath,
+		journal: reopened,
+	}
+	if err := loadPendingJobFromJournal(restarted); err != nil {
+		t.Fatalf("recover pending Job-start from encrypted journal: %v", err)
+	}
+	if restarted.cfg.PendingJob == nil || restarted.cfg.PendingJob.NATSStartMessageID != firstID {
+		t.Fatalf("restart changed or lost stable Job-start ID: %+v", restarted.cfg.PendingJob)
+	}
+	err = restarted.sendJobStartedNATS(context.Background(), restarted.cfg.PendingJob)
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("restarted Agent unavailable NATS transport error = %v", err)
+	}
+	if restarted.cfg.PendingJob.NATSStartMessageID != firstID {
+		t.Fatalf("retry after restart changed Job-start ID: first=%s retry=%s", firstID, restarted.cfg.PendingJob.NATSStartMessageID)
+	}
+	if httpRequests.Load() != 0 {
+		t.Fatalf("restarted Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests.Load())
 	}
 }
