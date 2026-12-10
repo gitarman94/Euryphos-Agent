@@ -67,7 +67,7 @@ func encodeAgentNATSPolicySyncWakeReceipt(message agentNATSPolicySyncWakeMessage
 		!agentNATSResultUUIDPattern.MatchString(message.AssignmentID) ||
 		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
 		(message.Change != "assigned" && message.Change != "withdrawn") ||
-		receivedAt.IsZero() {
+		message.CreatedAt.IsZero() || receivedAt.IsZero() {
 		return nil, errors.New("cannot create receipt for invalid Agent NATS Policy-sync wake notification")
 	}
 	payload, err := json.Marshal(agentNATSPolicySyncWakeReceipt{
