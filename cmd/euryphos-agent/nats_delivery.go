@@ -609,6 +609,27 @@ func encodeAgentNATSJobClaimRequest(request agentNATSJobClaimRequest) ([]byte, e
 	return payload, nil
 }
 
+// decodeAgentNATSJobClaimRequest decodes a strict NATS Job claim request envelope.
+func decodeAgentNATSJobClaimRequest(payload []byte) (agentNATSJobClaimRequest, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobClaimMaxBytes {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var request agentNATSJobClaimRequest
+	if err := decoder.Decode(&request); err != nil {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request contains trailing JSON")
+	}
+	if err := validateAgentNATSJobClaimRequest(request); err != nil {
+		return agentNATSJobClaimRequest{}, err
+	}
+	return request, nil
+}
+
 func decodeAgentNATSJobClaimAck(payload []byte) (agentNATSJobClaimAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSJobClaimMaxBytes {
 		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement is empty or oversized")
