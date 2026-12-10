@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,30 @@ import (
 	"reflect"
 	"testing"
 )
+
+func acceptJobAcceptanceOverHTTPSForTest(ctx context.Context, client *Client, pending *PendingJob) error {
+	path := "/api/v1/devices/" + client.cfg.DeviceID + "/jobs/" + pending.ID + "/accept"
+	request := map[string]any{
+		"claim_id": pending.ClaimID,
+		"acceptance_id": pending.AcceptanceID,
+		"accepted_at": pending.AcceptedAt,
+	}
+	var acknowledgement struct {
+		Status string `json:"status"`
+		AcceptanceID string `json:"acceptance_id"`
+		AcceptedAt string `json:"accepted_at"`
+	}
+	if err := client.request(ctx, http.MethodPost, path, request, &acknowledgement, client.cfg.DeviceToken); err != nil {
+		return err
+	}
+	if acknowledgement.AcceptanceID != pending.AcceptanceID || acknowledgement.AcceptedAt != pending.AcceptedAt {
+		return errors.New("test HTTPS acceptance acknowledgement does not match persisted claim receipt")
+	}
+	if acknowledgement.Status != "accepted" && acknowledgement.Status != "already_recorded" {
+		return fmt.Errorf("test HTTPS acceptance returned unsupported status %q", acknowledgement.Status)
+	}
+	return nil
+}
 
 func privateAgentTestConfigPath(t *testing.T, filename string) string {
 	t.Helper()
@@ -85,6 +111,7 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 			},
 		},
 		http: server.Client(), configPath: configPath, journal: journal,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 	}
 	firstJournal = client
 	if err := client.persistConfig(); err != nil { t.Fatalf("persist received claim: %v", err) }
@@ -105,6 +132,7 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 	restarted := &Client{
 		cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "agent-acceptance-token"},
 		http: server.Client(), configPath: configPath, journal: reopened,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 	}
 	if err := loadPendingJobFromJournal(restarted); err != nil { t.Fatalf("recover encrypted pending job: %v", err) }
 	if restarted.cfg.PendingJob == nil { t.Fatal("restart lost the pending job") }
@@ -196,6 +224,7 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 		},
 		http: server.Client(), configPath: configPath, journal: stateJournal,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 	}
 	journal = client
 	if err := client.persistConfig(); err != nil { t.Fatal(err) }
@@ -251,6 +280,7 @@ func TestExpiredUnacceptedClaimIsDiscardedFromEncryptedJournal(t *testing.T) {
 			},
 		},
 		http: server.Client(), configPath: configPath, journal: journal,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 	}
 	if err := client.persistConfig(); err != nil {
 		t.Fatalf("persist received claim before TTL response: %v", err)
