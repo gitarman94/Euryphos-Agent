@@ -47,6 +47,7 @@ type PendingJob struct {
 	Result              map[string]any      `json:"result,omitempty"`
 	Error               string              `json:"error,omitempty"`
 	NATSResultMessageID string              `json:"nats_result_message_id,omitempty"`
+	NATSStartMessageID  string              `json:"nats_start_message_id,omitempty"`
 	HeartbeatSequence   uint64              `json:"heartbeat_sequence,omitempty"`
 	ProgressSequence    uint64              `json:"progress_sequence,omitempty"`
 	PendingProgress     []PendingJobProgress `json:"pending_progress,omitempty"`
@@ -132,6 +133,8 @@ type Client struct {
 	deviceHeartbeatNATSOverride func(context.Context, map[string]any) error
 	// jobAcceptanceNATSOverride is an explicit test seam; production uses NATS request/reply.
 	jobAcceptanceNATSOverride func(context.Context, *Client, *PendingJob) error
+	// jobStartedNATSOverride is an explicit test seam; production uses NATS request/reply.
+	jobStartedNATSOverride func(context.Context, *Client, *PendingJob) error
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
@@ -980,8 +983,7 @@ func (c *Client) runClaimedJob(ctx context.Context, payload map[string]any) erro
 	}
 	// Tell the server this claim is now owned by an executing agent before
 	// starting work. The server handles a repeated acknowledgement idempotently.
-	if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
-		map[string]any{"message": "Agent accepted execution"}, ""); err != nil {
+	if err := c.acknowledgeJobStart(ctx, pending); err != nil {
 		if c.isClaimConflict(err) {
 			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
 			if reconcileErr == nil && retired {
@@ -1286,8 +1288,7 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 		// The start request may have reached the server even if its response
 		// was lost. Repeating it is safe; the server acknowledges the same
 		// claim idempotently. We still do not run the action after restart.
-		if err := c.submitJobResult(ctx, pending.ID, pending.ClaimID, "started",
-			map[string]any{"message": "Agent recovered the start acknowledgement"}, ""); err != nil {
+		if err := c.acknowledgeJobStart(ctx, pending); err != nil {
 			if c.isClaimConflict(err) {
 				retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
 				if reconcileErr == nil && retired {
