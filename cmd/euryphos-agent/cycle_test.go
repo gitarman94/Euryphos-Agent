@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+func acceptTestDeviceHeartbeat(context.Context, map[string]any) error { return nil }
+
 func TestNormalizeJobTimeoutSeconds(t *testing.T) {
 	cases := []struct {
 		name string
@@ -74,6 +76,10 @@ func TestJobHeartbeatRenewsDeviceAndRunningClaim(t *testing.T) {
 	client := &Client{
 		cfg: Config{ServerURL: server.URL, DeviceID: "device-test", DeviceToken: "device-test-token"},
 		http: server.Client(),
+		deviceHeartbeatNATSOverride: func(context.Context, map[string]any) error {
+			atomic.AddInt32(&deviceHeartbeats, 1)
+			return nil
+		},
 	}
 	pending := &PendingJob{ID: "job-running", ClaimID: "12345678-1234-4234-8234-123456789abc"}
 	stop := client.startJobHeartbeat(context.Background(), pending, 5*time.Millisecond)
@@ -143,7 +149,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("recover job from starting phase: %v", err)
@@ -207,7 +213,7 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("report interrupted job: %v", err)
@@ -300,7 +306,7 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -392,7 +398,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath}
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("first result submission should fail while the server is unavailable")
@@ -417,7 +423,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 		t.Fatalf("restart did not preserve the complete indeterminate result journal: %#v", restartedConfig.PendingJob)
 	}
 	restartedConfig.ServerURL = server.URL
-	client = &Client{cfg: restartedConfig, http: server.Client(), configPath: configPath}
+	client = &Client{cfg: restartedConfig, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("retry persisted indeterminate result after simulated Agent restart: %v", err)
 	}
@@ -697,6 +703,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		},
 		http: server.Client(),
 		configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 	}
 
 	if err := client.cycle(context.Background()); err != nil {

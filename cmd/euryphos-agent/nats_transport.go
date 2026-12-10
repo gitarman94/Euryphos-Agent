@@ -584,7 +584,7 @@ func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRu
 		return nil, errors.New("Agent client is required for NATS runtime")
 	}
 	if !natsRuntimeConfigured() {
-		return nil, nil
+		return nil, errors.New("routine Agent operation requires an explicit NATS broker configuration")
 	}
 	if err := client.refreshServerCertificateRevocationList(parent); err != nil {
 		return nil, fmt.Errorf("refresh signed Server CRL before starting Agent NATS: %w", err)

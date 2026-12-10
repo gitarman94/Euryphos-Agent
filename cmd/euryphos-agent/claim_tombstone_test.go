@@ -53,6 +53,7 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 			InventoryIntervalSeconds: 3600,
 		},
 		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 	}
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("unresolved tombstone did not block the cycle")
