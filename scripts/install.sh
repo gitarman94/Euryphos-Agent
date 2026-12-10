@@ -185,6 +185,7 @@ configure_first_enrollment() {
   local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
   local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
   local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
+  local existing_identity=0 cert_file=""
   unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
 
   if [[ -f "$CONFIG_FILE" ]]; then
@@ -199,34 +200,49 @@ configure_first_enrollment() {
     mv -f "$cleaned" "$CONFIG_FILE"
     chmod 0600 "$CONFIG_FILE"
     chown root:root "$CONFIG_FILE"
+
     if jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null; then
-      bootstrap_token=""
-      ok "Existing agent identity/configuration preserved"
-      return 0
+      existing_identity=1
+      server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
+      [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
+      [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
+      cert_file="$(jq -r '.device_certificate_file // ""' "$CONFIG_FILE")"
+      [[ -n "$cert_file" ]] || cert_file="${CONFIG_DIR}/agent-device-cert-chain.pem"
+      if [[ -s "$cert_file" ]]; then
+        ENROLLMENT_BOOTSTRAP_TOKEN=""
+        ok "Existing device identity retained; NATS certificate recovery will validate the saved certificate"
+        return 0
+      fi
+      ok "Saved device identity found without its certificate; installer will resume certificate issuance over NATS"
+    else
+      [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
+      [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
+      [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
     fi
-    [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
-    [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
-    [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
   fi
 
-  ui "First-time enrollment configuration"
-  if [[ -z "$server_url" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "--server-url or EURYPHOS_SERVER_URL is required in non-interactive mode."
-    [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --server-url."
-    read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
-  fi
-  server_url="${server_url%/}"
-  validate_server_url "$server_url"
-  if [[ -n "$agent_api_url" ]]; then
-    agent_api_url="${agent_api_url%/}"
-    validate_server_url "$agent_api_url"
+  if [[ -eq "$existing_identity" ]]; then
+    :
+  else
+    ui "First-time enrollment configuration"
+    if [[ -z "$server_url" ]]; then
+      [[ "$non_interactive" != "1" ]] || die "--server-url or EURYPHOS_SERVER_URL is required in non-interactive mode."
+      [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --server-url."
+      read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
+    fi
+    server_url="${server_url%/}"
+    validate_server_url "$server_url"
+    if [[ -n "$agent_api_url" ]]; then
+      agent_api_url="${agent_api_url%/}"
+      validate_server_url "$agent_api_url"
+    fi
   fi
 
   if [[ -z "$bootstrap_token" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required in non-interactive mode."
+    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required to perform or resume NATS bootstrap enrollment in non-interactive mode."
     [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
     read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
-    printf '\n' >/dev/tty
+    printf '\\n' >/dev/tty
   fi
   [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
     die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
@@ -235,6 +251,11 @@ configure_first_enrollment() {
 
   ENROLLMENT_BOOTSTRAP_TOKEN="$bootstrap_token"
   bootstrap_token=""
+  if [[ "$existing_identity" -eq 1 ]]; then
+    ok "Existing device ID/token preserved; pending NATS certificate issuance will be resumed"
+    return 0
+  fi
+
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
   temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
@@ -502,13 +523,13 @@ run_install_or_upgrade() {
   switch_current_link "$release_dir"
   systemctl daemon-reload
 
-  if [[ "$mode" == "install" ]] && ! jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1; then
-    ui "Authenticating restricted endpoint enrollment"
+  if [[ "$mode" == "install" ]]; then
+    ui "Authenticating or recovering restricted NATS endpoint enrollment"
     if ! EURYPHOS_AGENT_BOOTSTRAP_TOKEN="$ENROLLMENT_BOOTSTRAP_TOKEN" \
       "$CURRENT_LINK/bin/euryphos-agent" --config "$CONFIG_FILE" --enroll-once --nats-bootstrap; then
       ENROLLMENT_BOOTSTRAP_TOKEN=""
       restore_previous_version "$previous_target" "$was_active" "$was_enabled"
-      die "Restricted endpoint enrollment failed. The shared bootstrap credential was not written to the agent configuration."
+      die "Restricted NATS endpoint enrollment/certificate recovery failed. The shared bootstrap credential was not written to the agent configuration."
     fi
     ENROLLMENT_BOOTSTRAP_TOKEN=""
     jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null 2>&1 ||
