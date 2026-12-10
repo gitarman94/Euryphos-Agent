@@ -1327,3 +1327,111 @@ func TestDurableJobAcceptanceRequiresNATSAndDoesNotFallBackToHTTPS(t *testing.T)
 		t.Fatalf("NATS outage lost the persisted acceptance receipt: %+v", pending)
 	}
 }
+
+
+func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "starting",
+		NATSStartMessageID: "11111111-1111-4111-8111-111111111111",
+	}
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	payload, err := encodeAgentNATSJobStarted(pending, deviceID, time.Date(2026, 12, 10, 13, 0, 0, 123000000, time.UTC))
+	if err != nil {
+		t.Fatalf("encode Agent NATS Job-start: %v", err)
+	}
+	var message agentNATSJobStartedMessage
+	if err := json.Unmarshal(payload, &message); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAgentNATSJobStarted(message); err != nil {
+		t.Fatalf("validate Agent NATS Job-start: %v", err)
+	}
+	unknown := strings.TrimSuffix(string(payload), "}") + ",\\\"unexpected\\\":true}"
+	if _, err := decodeAgentNATSJobStartedAck([]byte(unknown)); err == nil {
+		// This payload is a request, not an acknowledgement. Ensure it cannot
+		// be mistaken for the correlated Server reply.
+		t.Fatal("Job-start request was accepted as an acknowledgement")
+	}
+
+	ack := agentNATSJobStartedAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobStartedAckType,
+		MessageID: message.MessageID,
+		JobID: message.JobID,
+		ClaimID: message.ClaimID,
+		DeviceID: message.DeviceID,
+		Accepted: true,
+		HTTPStatus: 200,
+		Status: "recorded",
+	}
+	ackPayload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeAgentNATSJobStartedAck(ackPayload)
+	if err != nil || decoded != ack {
+		t.Fatalf("decode Job-start acknowledgement = %+v, err=%v", decoded, err)
+	}
+	ack.MessageID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	ackPayload, _ = json.Marshal(ack)
+	correlated, err := decodeAgentNATSJobStartedAck(ackPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if correlated.MessageID == pending.NATSStartMessageID {
+		t.Fatal("mismatched acknowledgement fixture unexpectedly retained the request ID")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = 409
+	ack.Status = ""
+	ack.Error = "stale_job_claim"
+	negative, _ := json.Marshal(ack)
+	if _, err := decodeAgentNATSJobStartedAck(negative); err != nil {
+		t.Fatalf("decode negative NATS Job-start acknowledgement: %v", err)
+	}
+	ack.Accepted = true
+	invalid, _ := json.Marshal(ack)
+	if _, err := decodeAgentNATSJobStartedAck(invalid); err == nil {
+		t.Fatal("inconsistent NATS Job-start acknowledgement was accepted")
+	}
+}
+
+func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testing.T) {
+	configPath := privateAgentTestConfigPath(t, "agent-start-message.json")
+	journal, err := openAgentStateJournal(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		Phase: "starting",
+	}
+	client := &Client{
+		cfg: Config{DeviceID: "33333333-3333-4333-8333-333333333333", PendingJob: pending},
+		configPath: configPath,
+		journal: journal,
+	}
+	err = client.sendJobStartedNATS(context.Background(), pending)
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("unavailable NATS transport error = %v", err)
+	}
+	firstID := pending.NATSStartMessageID
+	if !agentNATSResultUUIDPattern.MatchString(firstID) {
+		t.Fatalf("stable Job-start message ID was not persisted before transport: %q", firstID)
+	}
+	var persisted PendingJob
+	found, err := journal.GetJSON("pending_job", &persisted)
+	if err != nil || !found || persisted.NATSStartMessageID != firstID {
+		t.Fatalf("encrypted journal did not retain stable Job-start ID: found=%t persisted=%+v err=%v", found, persisted, err)
+	}
+	if err := client.ensureNATSStartMessageID(pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending.NATSStartMessageID != firstID {
+		t.Fatalf("retry changed persisted Job-start ID: first=%s retry=%s", firstID, pending.NATSStartMessageID)
+	}
+}
