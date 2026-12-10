@@ -226,7 +226,6 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	client := &Client{
 		cfg: cfg, http: server.Client(), configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
-		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
 	}
 
 	if err := client.cycle(context.Background()); err != nil {
@@ -320,7 +319,11 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{
+		cfg: cfg, http: server.Client(), configPath: configPath,
+		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
