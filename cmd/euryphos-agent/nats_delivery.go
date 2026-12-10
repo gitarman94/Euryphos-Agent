@@ -366,6 +366,10 @@ const (
 	agentNATSJobStartedAckType          = "job_started_ack"
 	agentNATSJobStartedMaxBytes         = 4 << 10
 	agentNATSJobStartedRequestTimeout   = 5 * time.Second
+	agentNATSJobClaimRequestType         = "job_claim_request"
+	agentNATSJobClaimAckType             = "job_claim_ack"
+	agentNATSJobClaimMaxBytes            = 256 << 10
+	agentNATSJobClaimRequestTimeout      = 5 * time.Second
 )
 
 type agentNATSJobStartedMessage struct {
@@ -390,6 +394,35 @@ type agentNATSJobStartedAck struct {
 	Status          string `json:"status,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
+type agentNATSJobClaimRequest struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	RequestedAt     time.Time `json:"requested_at"`
+}
+
+type agentNATSClaimedJob struct {
+	ID      string         `json:"id"`
+	Action  string         `json:"action"`
+	ClaimID string         `json:"claim_id"`
+	Attempt int            `json:"attempt"`
+	Payload map[string]any `json:"payload"`
+}
+
+type agentNATSJobClaimAck struct {
+	ProtocolVersion int                  `json:"protocol_version"`
+	Type            string               `json:"type"`
+	MessageID       string               `json:"message_id"`
+	DeviceID        string               `json:"device_id"`
+	Accepted        bool                 `json:"accepted"`
+	HTTPStatus      int                  `json:"http_status"`
+	Status          string               `json:"status,omitempty"`
+	Error           string               `json:"error,omitempty"`
+	Job             *agentNATSClaimedJob `json:"job"`
+}
+
+
 
 func validateAgentNATSJobStarted(message agentNATSJobStartedMessage) error {
 	if message.ProtocolVersion != agentNATSWorkMessageVersion || message.Type != agentNATSJobStartedType {
@@ -550,6 +583,203 @@ func (c *Client) sendJobStartedNATS(ctx context.Context, pending *PendingJob) er
 		return err
 	}
 	return validateAgentNATSJobStartedAck(ack, pending, c.cfg.DeviceID)
+}
+
+
+func validateAgentNATSJobClaimRequest(request agentNATSJobClaimRequest) error {
+	if request.ProtocolVersion != agentNATSWorkMessageVersion || request.Type != agentNATSJobClaimRequestType ||
+		!agentNATSResultUUIDPattern.MatchString(request.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(request.DeviceID) || request.RequestedAt.IsZero() {
+		return errors.New("Agent NATS Job claim request has an unsupported version or invalid identity")
+	}
+	return nil
+}
+
+func encodeAgentNATSJobClaimRequest(request agentNATSJobClaimRequest) ([]byte, error) {
+	if err := validateAgentNATSJobClaimRequest(request); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS Job claim request: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobClaimMaxBytes {
+		return nil, errors.New("Agent NATS Job claim request is empty or oversized")
+	}
+	return payload, nil
+}
+
+// decodeAgentNATSJobClaimRequest decodes a strict NATS Job claim request envelope.
+func decodeAgentNATSJobClaimRequest(payload []byte) (agentNATSJobClaimRequest, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobClaimMaxBytes {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var request agentNATSJobClaimRequest
+	if err := decoder.Decode(&request); err != nil {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobClaimRequest{}, errors.New("Agent NATS Job claim request contains trailing JSON")
+	}
+	if err := validateAgentNATSJobClaimRequest(request); err != nil {
+		return agentNATSJobClaimRequest{}, err
+	}
+	return request, nil
+}
+
+func decodeAgentNATSJobClaimAck(payload []byte) (agentNATSJobClaimAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobClaimMaxBytes {
+		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobClaimAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion || ack.Type != agentNATSJobClaimAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement has invalid identity or status")
+	}
+	if ack.Accepted {
+		if ack.Error != "" || (ack.Status != "claimed" && ack.Status != "empty") ||
+			((ack.Status == "empty") != (ack.Job == nil)) {
+			return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement has inconsistent result fields")
+		}
+		if ack.Job != nil {
+			if !agentNATSResultUUIDPattern.MatchString(ack.Job.ID) ||
+				!agentNATSResultUUIDPattern.MatchString(ack.Job.ClaimID) ||
+				ack.Job.Action == "" || len(ack.Job.Action) > 128 ||
+				ack.Job.Attempt < 1 || ack.Job.Payload == nil {
+				return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim acknowledgement contains an invalid Job")
+			}
+		}
+	} else if ack.Job != nil || ack.Status != "" || ack.Error == "" || len(ack.Error) > 128 {
+		return agentNATSJobClaimAck{}, errors.New("Agent NATS Job claim rejection contains invalid fields")
+	}
+	return ack, nil
+}
+
+func validateAgentNATSJobClaimCorrelation(ack agentNATSJobClaimAck, messageID, deviceID string) error {
+	if ack.MessageID != messageID || ack.DeviceID != deviceID {
+		return errors.New("Agent NATS Job claim acknowledgement correlation does not match the request")
+	}
+	return nil
+}
+
+// ensureNATSClaimRequestID persists one request ID before a claim can be sent.
+// A lost reply therefore replays the same authoritative SQL claim.
+func (c *Client) ensureNATSClaimRequestID() error {
+	if c == nil || !agentNATSResultUUIDPattern.MatchString(c.cfg.DeviceID) || c.cfg.PendingJob != nil {
+		return errors.New("Agent NATS Job claim requires a valid device and no pending Job")
+	}
+	if c.cfg.NATSClaimRequestID != "" {
+		if !agentNATSResultUUIDPattern.MatchString(c.cfg.NATSClaimRequestID) {
+			return errors.New("persisted NATS Job claim request ID is invalid")
+		}
+		return nil
+	}
+	requestID, err := newAgentNATSMessageID()
+	if err != nil {
+		return err
+	}
+	c.cfg.NATSClaimRequestID = requestID
+	if err := c.persistConfig(); err != nil {
+		c.cfg.NATSClaimRequestID = ""
+		return fmt.Errorf("persist stable NATS Job claim request ID: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) clearNATSClaimRequestID() error {
+	if c == nil || c.cfg.NATSClaimRequestID == "" {
+		return nil
+	}
+	previous := c.cfg.NATSClaimRequestID
+	c.cfg.NATSClaimRequestID = ""
+	if err := c.persistConfig(); err != nil {
+		c.cfg.NATSClaimRequestID = previous
+		return fmt.Errorf("persist cleared NATS Job claim request ID: %w", err)
+	}
+	return nil
+}
+
+// claimNextJobNATS obtains the authoritative claim over the authenticated
+// per-device results subject. There is intentionally no HTTPS fallback.
+func (c *Client) claimNextJobNATS(ctx context.Context) (*PendingJob, error) {
+	if c == nil || ctx == nil {
+		return nil, errors.New("Agent NATS Job claim client and context are required")
+	}
+	if c.jobClaimNATSOverride != nil {
+		return c.jobClaimNATSOverride(ctx, c)
+	}
+	if err := c.ensureNATSClaimRequestID(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return nil, errors.New("Agent NATS Job claim transport is not ready")
+	}
+	request := agentNATSJobClaimRequest{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobClaimRequestType,
+		MessageID: c.cfg.NATSClaimRequestID,
+		DeviceID: c.cfg.DeviceID,
+		RequestedAt: time.Now().UTC(),
+	}
+	payload, err := encodeAgentNATSJobClaimRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, agentNATSJobClaimRequestTimeout)
+	defer cancel()
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(requestCtx, subject, payload)
+	if err != nil {
+		return nil, fmt.Errorf("request NATS Job claim %s: %w", request.MessageID, err)
+	}
+	ack, err := decodeAgentNATSJobClaimAck(response)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateAgentNATSJobClaimCorrelation(ack, request.MessageID, request.DeviceID); err != nil {
+		return nil, err
+	}
+	if !ack.Accepted {
+		if ack.Error == "claim_request_expired" {
+			if err := c.clearNATSClaimRequestID(); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		}
+		return nil, &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/claim",
+			Code: ack.Error,
+		}
+	}
+	if ack.Status == "empty" {
+		if err := c.clearNATSClaimRequestID(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	return &PendingJob{
+		ID: ack.Job.ID, ClaimID: ack.Job.ClaimID, Action: ack.Job.Action,
+		Attempt: ack.Job.Attempt, Payload: ack.Job.Payload, Phase: "received",
+	}, nil
 }
 
 // validateAgentNATSJobForceCancelMessage validates a received NATS Force Cancel message.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1499,5 +1500,215 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 	}
 	if httpRequests != 0 {
 		t.Fatalf("restarted Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests)
+	}
+}
+
+
+func validAgentNATSJobClaimFixture() agentNATSJobClaimRequest {
+	return agentNATSJobClaimRequest{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobClaimRequestType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		DeviceID: "22222222-2222-4222-8222-222222222222",
+		RequestedAt: time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC),
+	}
+}
+
+func TestAgentNATSJobClaimEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
+	request := validAgentNATSJobClaimFixture()
+	payload, err := encodeAgentNATSJobClaimRequest(request)
+	if err != nil {
+		t.Fatalf("encode Agent NATS Job claim request: %v", err)
+	}
+	decoded, err := decodeAgentNATSJobClaimRequest(payload)
+	if err != nil || decoded != request {
+		t.Fatalf("decode Agent NATS Job claim request = %+v, err=%v", decoded, err)
+	}
+	unknownRequest := strings.TrimSuffix(string(payload), "}") + `, "unexpected":true}`
+	if _, err := decodeAgentNATSJobClaimRequest([]byte(unknownRequest)); err == nil {
+		t.Fatal("unknown Agent NATS Job claim request field was accepted")
+	}
+	if _, err := decodeAgentNATSJobClaimRequest(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing Agent NATS Job claim request JSON was accepted")
+	}
+	if _, err := decodeAgentNATSJobClaimRequest(make([]byte, agentNATSJobClaimMaxBytes+1)); err == nil {
+		t.Fatal("oversized Agent NATS Job claim request was accepted")
+	}
+	invalidRequest := request
+	invalidRequest.DeviceID = "not-a-device-id"
+	if err := validateAgentNATSJobClaimRequest(invalidRequest); err == nil {
+		t.Fatal("invalid Agent NATS Job claim request device was accepted")
+	}
+
+	ack := agentNATSJobClaimAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobClaimAckType,
+		MessageID: request.MessageID,
+		DeviceID: request.DeviceID,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "claimed",
+		Job: &agentNATSClaimedJob{
+			ID: "33333333-3333-4333-8333-333333333333",
+			Action: "inventory.refresh",
+			ClaimID: "44444444-4444-4444-8444-444444444444",
+			Attempt: 1,
+			Payload: map[string]any{"categories": []any{"os"}},
+		},
+	}
+	ackPayload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobClaimAck(ackPayload)
+	if err != nil || decodedAck.Job == nil || decodedAck.Job.ID != ack.Job.ID {
+		t.Fatalf("decode valid Agent NATS Job claim acknowledgement = %+v, err=%v", decodedAck, err)
+	}
+	if err := validateAgentNATSJobClaimCorrelation(decodedAck, request.MessageID, request.DeviceID); err != nil {
+		t.Fatalf("valid claim acknowledgement correlation rejected: %v", err)
+	}
+	unknownAck := strings.TrimSuffix(string(ackPayload), "}") + `, "unexpected":true}`
+	if _, err := decodeAgentNATSJobClaimAck([]byte(unknownAck)); err == nil {
+		t.Fatal("unknown Agent NATS Job claim acknowledgement field was accepted")
+	}
+	if _, err := decodeAgentNATSJobClaimAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing Agent NATS Job claim acknowledgement JSON was accepted")
+	}
+	if _, err := decodeAgentNATSJobClaimAck(make([]byte, agentNATSJobClaimMaxBytes+1)); err == nil {
+		t.Fatal("oversized Agent NATS Job claim acknowledgement was accepted")
+	}
+	for _, mutate := range []struct {
+		name string
+		change func(*agentNATSJobClaimAck)
+	}{
+		{"message ID", func(a *agentNATSJobClaimAck) { a.MessageID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+		{"device ID", func(a *agentNATSJobClaimAck) { a.DeviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }},
+	} {
+		t.Run("mismatched "+mutate.name, func(t *testing.T) {
+			bad := decodedAck
+			mutate.change(&bad)
+			if err := validateAgentNATSJobClaimCorrelation(bad, request.MessageID, request.DeviceID); err == nil {
+				t.Fatal("mismatched claim acknowledgement was accepted")
+			}
+		})
+	}
+	emptyAck := agentNATSJobClaimAck{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobClaimAckType,
+		MessageID: request.MessageID, DeviceID: request.DeviceID,
+		Accepted: true, HTTPStatus: http.StatusOK, Status: "empty",
+	}
+	if _, err := decodeAgentNATSJobClaimAck(marshalAgentNATSClaimFixture(t, emptyAck)); err != nil {
+		t.Fatalf("decode valid empty claim acknowledgement: %v", err)
+	}
+	expiredAck := agentNATSJobClaimAck{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobClaimAckType,
+		MessageID: request.MessageID, DeviceID: request.DeviceID,
+		Accepted: false, HTTPStatus: http.StatusConflict, Error: "claim_request_expired",
+	}
+	if _, err := decodeAgentNATSJobClaimAck(marshalAgentNATSClaimFixture(t, expiredAck)); err != nil {
+		t.Fatalf("decode valid expired-claim acknowledgement: %v", err)
+	}
+	invalid := emptyAck
+	invalid.Accepted = false
+	if _, err := decodeAgentNATSJobClaimAck(marshalAgentNATSClaimFixture(t, invalid)); err == nil {
+		t.Fatal("inconsistent empty claim acknowledgement was accepted")
+	}
+}
+
+func marshalAgentNATSClaimFixture(t *testing.T, value any) []byte {
+	t.Helper()
+	payload, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
+
+func TestAgentNATSJobClaimRequestIDPersistsAndRetriesWithoutHTTPSFallback(t *testing.T) {
+	var httpRequests int
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer httpServer.Close()
+
+	const deviceID = "22222222-2222-4222-8222-222222222222"
+	configPath := privateAgentTestConfigPath(t, "agent-claim-request.json")
+	client := &Client{
+		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		http: httpServer.Client(),
+		configPath: configPath,
+	}
+	_, err := client.claimNextJobNATS(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("unavailable NATS claim transport error = %v", err)
+	}
+	firstID := client.cfg.NATSClaimRequestID
+	if !agentNATSResultUUIDPattern.MatchString(firstID) {
+		t.Fatalf("stable claim request ID was not persisted: %q", firstID)
+	}
+	configBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted Config
+	if err := json.Unmarshal(configBytes, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.NATSClaimRequestID != firstID {
+		t.Fatalf("config did not retain stable NATS claim request ID: persisted=%q first=%q", persisted.NATSClaimRequestID, firstID)
+	}
+	if httpRequests != 0 {
+		t.Fatalf("NATS claim outage used HTTPS fallback %d times, want 0", httpRequests)
+	}
+
+	// A simulated process restart reloads the exact request ID from the
+	// Agent config. It must be replayed rather than generating another claim.
+	restarted := &Client{cfg: persisted, http: httpServer.Client(), configPath: configPath}
+	_, err = restarted.claimNextJobNATS(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("restarted NATS claim transport error = %v", err)
+	}
+	if restarted.cfg.NATSClaimRequestID != firstID {
+		t.Fatalf("restart changed the persisted claim request ID: first=%s retry=%s", firstID, restarted.cfg.NATSClaimRequestID)
+	}
+	if httpRequests != 0 {
+		t.Fatalf("restarted NATS claim outage used HTTPS fallback %d times, want 0", httpRequests)
+	}
+}
+
+func TestAgentNATSJobClaimEmptyAndExpiredResponsesClearRequestID(t *testing.T) {
+	const deviceID = "22222222-2222-4222-8222-222222222222"
+	for _, tc := range []struct {
+		name string
+		ack agentNATSJobClaimAck
+	}{
+		{
+			name: "empty",
+			ack: agentNATSJobClaimAck{
+				ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobClaimAckType,
+				MessageID: "11111111-1111-4111-8111-111111111111", DeviceID: deviceID,
+				Accepted: true, HTTPStatus: http.StatusOK, Status: "empty",
+			},
+		},
+		{
+			name: "expired",
+			ack: agentNATSJobClaimAck{
+				ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobClaimAckType,
+				MessageID: "11111111-1111-4111-8111-111111111111", DeviceID: deviceID,
+				Accepted: false, HTTPStatus: http.StatusConflict, Error: "claim_request_expired",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := privateAgentTestConfigPath(t, "agent-claim-clear-"+tc.name+".json")
+			client := &Client{cfg: Config{DeviceID: deviceID, NATSClaimRequestID: tc.ack.MessageID}, configPath: path}
+			if err := client.clearNATSClaimRequestID(); err != nil {
+				t.Fatal(err)
+			}
+			if client.cfg.NATSClaimRequestID != "" {
+				t.Fatalf("claim request ID was not cleared: %q", client.cfg.NATSClaimRequestID)
+			}
+		})
 	}
 }
