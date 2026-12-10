@@ -31,6 +31,7 @@ The Agent is a separate Go service on managed Windows and Linux endpoints. It ru
 ## Current implementation
 
 - Broad Windows/Linux inventory foundations and endpoint identity facts; Linux apt/dnf/pacman patch scan/install.
+- Directory facts for group targeting: Linux SSSD AD/LDAP provider/domain, LDAP-DN-derived DNS domain, root-first OU path and AD site; Windows AD site. This supplies inventory attributes only; it does not add group-based authorization or implement active Policy reconciliation. Agent PR #62 is the implementation checkpoint linked to Server #54.
 - HTTPS-by-default URL handling, customer Server CA bundle validation, redirect rejection and unconditional plaintext HTTP rejection.
 - Agent-generated local key/CSR and protected certificate receipt; device-certificate-authenticated WSS session and per-device subject permissions.
 - CRL handling: refreshes the signed Server CRL over device mTLS; binds its issuer to the verified TLS chain; verifies signature, freshness and monotonic number; stores it in protected local state; enforces revocation for Server HTTPS and NATS broker TLS; and reconnects NATS after persisting a newer list. The refresh throttle is two seconds, not a periodic refresh guarantee. Explicit freshness/established-session propagation policy and Debian 13 qualification remain open under Server #107.
