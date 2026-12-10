@@ -1428,6 +1428,13 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 }
 
 func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testing.T) {
+	var httpRequests int
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer httpServer.Close()
+
 	configPath := privateAgentTestConfigPath(t, "agent-start-message.json")
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil {
@@ -1440,13 +1447,16 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 		Phase: "starting",
 	}
 	client := &Client{
-		cfg: Config{DeviceID: "33333333-3333-4333-8333-333333333333", PendingJob: pending},
-		configPath: configPath,
+		cfg: Config{ServerURL: httpServer.URL, DeviceID: "33333333-3333-4333-8333-333333333333", PendingJob: pending},
+		http: httpServer.Client(), configPath: configPath,
 		journal: journal,
 	}
 	err = client.sendJobStartedNATS(context.Background(), pending)
 	if err == nil || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("unavailable NATS transport error = %v", err)
+	}
+	if httpRequests != 0 {
+		t.Fatalf("Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests)
 	}
 	firstID := pending.NATSStartMessageID
 	if !agentNATSResultUUIDPattern.MatchString(firstID) {
