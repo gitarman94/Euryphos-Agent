@@ -98,12 +98,12 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	claimID := "12345678-1234-4234-8234-123456789abc"
 	cfg := Config{
 		ServerURL: "http://127.0.0.1",
-		DeviceID: "device-test",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
 		DeviceToken: "device-test-token",
 		IntervalSeconds: 30,
 		InventoryIntervalSeconds: 900,
 		PendingJob: &PendingJob{
-			ID: "job-starting",
+			ID: "22222222-2222-4222-8222-222222222222",
 			ClaimID: claimID,
 			Action: "service.control",
 			Attempt: 1,
@@ -127,7 +127,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
 			t.Error("agent polled for another job while a start acknowledgement was pending")
 			http.Error(w, "unexpected job poll", http.StatusConflict)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-starting/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/result":
 			var in map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				t.Errorf("decode resumed result: %v", err)
