@@ -323,6 +323,11 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 		cfg: cfg, http: server.Client(), configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
+		inventoryNATSOverride: func(ctx context.Context, _ *Client, _ PendingInventoryUpload) error {
+			inventoryReached.Store(true)
+			<-ctx.Done()
+			return ctx.Err()
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
