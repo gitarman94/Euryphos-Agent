@@ -449,7 +449,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS shutdown:", err)
 		}
 	}()
-	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: persistent device-authenticated session manager started")
+	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: waiting for certificate-authenticated device session")
+	if err := natsRuntime.WaitReady(serviceCtx); err != nil {
+		_ = natsRuntime.Close()
+		fatal("Agent NATS session did not become ready; routine check-in will not start: " + err.Error())
+	}
+	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: certificate-authenticated device session ready")
 	c.scheduleNextInventory()
 	interval := time.Duration(c.cfg.IntervalSeconds) * time.Second
 	var consecutiveFailures uint32
