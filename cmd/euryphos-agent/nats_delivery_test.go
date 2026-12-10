@@ -1428,9 +1428,9 @@ func TestAgentNATSJobStartedEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
 }
 
 func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testing.T) {
-	var httpRequests atomic.Int32
+	var httpRequests int
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpRequests.Add(1)
+		httpRequests++
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer httpServer.Close()
@@ -1465,8 +1465,8 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 	if err != nil || !found || persisted.NATSStartMessageID != firstID {
 		t.Fatalf("encrypted journal did not retain stable Job-start ID: found=%t persisted=%+v err=%v", found, persisted, err)
 	}
-	if httpRequests.Load() != 0 {
-		t.Fatalf("Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests.Load())
+	if httpRequests != 0 {
+		t.Fatalf("Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests)
 	}
 	if err := journal.Close(); err != nil {
 		t.Fatalf("close first Agent journal: %v", err)
@@ -1497,7 +1497,7 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 	if restarted.cfg.PendingJob.NATSStartMessageID != firstID {
 		t.Fatalf("retry after restart changed Job-start ID: first=%s retry=%s", firstID, restarted.cfg.PendingJob.NATSStartMessageID)
 	}
-	if httpRequests.Load() != 0 {
-		t.Fatalf("restarted Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests.Load())
+	if httpRequests != 0 {
+		t.Fatalf("restarted Job-start acknowledgement used HTTPS fallback %d times, want 0", httpRequests)
 	}
 }
