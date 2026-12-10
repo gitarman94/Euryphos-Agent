@@ -131,7 +131,7 @@ type Client struct {
 	// deviceHeartbeatNATSOverride is a unit-test seam; production always uses the NATS runtime.
 	deviceHeartbeatNATSOverride func(context.Context, map[string]any) error
 	// jobAcceptanceNATSOverride is an explicit test seam; production uses NATS request/reply.
-	jobAcceptanceNATSOverride func(context.Context, *PendingJob) error
+	jobAcceptanceNATSOverride func(context.Context, *Client, *PendingJob) error
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
