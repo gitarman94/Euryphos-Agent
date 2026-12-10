@@ -170,3 +170,20 @@ func TestParseLinuxDirectoryFactsDoesNotInferProviderFromRealmName(t *testing.T)
 		t.Fatalf("directory type must remain unknown without provider facts: %#v", got)
 	}
 }
+
+
+func TestParseLinuxDirectoryFactsDoesNotTreatShortSSSDNameAsDNSDomain(t *testing.T) {
+	fixture := `[sssd]
+domains = CORP
+
+[domain/CORP]
+id_provider = ad
+`
+	got := parseLinuxDirectoryFacts(fixture, "")
+	if got["directory_type"] != "active_directory" {
+		t.Fatalf("directory provider should still be identified: %#v", got)
+	}
+	if _, ok := got["directory_domain"]; ok {
+		t.Fatalf("an unqualified SSSD alias must not be reported as a DNS domain: %#v", got["directory_domain"])
+	}
+}
