@@ -121,13 +121,13 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 			return
 		}
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/heartbeat":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/device-test/jobs/next":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
 			t.Error("agent polled for another job while a start acknowledgement was pending")
 			http.Error(w, "unexpected job poll", http.StatusConflict)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/22222222-2222-4222-8222-222222222222/result":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/result":
 			var in map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				t.Errorf("decode resumed result: %v", err)
