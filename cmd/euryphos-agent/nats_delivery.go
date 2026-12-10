@@ -30,6 +30,9 @@ const (
 	agentNATSJobHeartbeatAckType = "job_heartbeat_ack"
 	agentNATSDeviceHeartbeatType = "device_heartbeat"
 	agentNATSDeviceHeartbeatAckType = "device_heartbeat_ack"
+	agentNATSJobAcceptanceType = "job_acceptance"
+	agentNATSJobAcceptanceAckType = "job_acceptance_ack"
+	agentNATSJobAcceptanceMaxBytes = 4 << 10
 	agentNATSDeviceHeartbeatMaxBytes = 16 << 10
 	agentNATSDeviceHostnameMaxBytes = 255
 	agentNATSDeviceOSFamilyMaxBytes = 32
@@ -207,6 +210,32 @@ type agentNATSDeviceHeartbeatAck struct {
 	Status          string    `json:"status,omitempty"`
 	Error           string    `json:"error,omitempty"`
 	ServerTime      time.Time `json:"server_time"`
+}
+
+type agentNATSJobAcceptanceMessage struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	DeviceID        string `json:"device_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	AcceptanceID    string `json:"acceptance_id"`
+	AcceptedAt      string `json:"accepted_at"`
+}
+
+type agentNATSJobAcceptanceAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	DeviceID        string `json:"device_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	AcceptanceID    string `json:"acceptance_id"`
+	AcceptedAt      string `json:"accepted_at"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 // newAgentNATSMessageID creates a unique identifier for an Agent NATS message.
@@ -571,6 +600,137 @@ func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *Pendin
 	}
 	if ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored" {
 		return errors.New("NATS job progress acknowledgement has an unsupported status")
+	}
+	return nil
+}
+
+// newAgentNATSJobAcceptanceMessage builds the NATS envelope around an already-persisted acceptance receipt.
+func newAgentNATSJobAcceptanceMessage(pending *PendingJob, deviceID string) (agentNATSJobAcceptanceMessage, error) {
+	if pending == nil || !agentNATSResultUUIDPattern.MatchString(pending.ID) ||
+		!agentNATSResultUUIDPattern.MatchString(pending.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(deviceID) ||
+		pending.AcceptanceID == "" || pending.AcceptedAt == "" {
+		return agentNATSJobAcceptanceMessage{}, errors.New("pending NATS Job acceptance identity is incomplete")
+	}
+	messageID, err := newAgentNATSMessageID()
+	if err != nil {
+		return agentNATSJobAcceptanceMessage{}, err
+	}
+	message := agentNATSJobAcceptanceMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobAcceptanceType,
+		MessageID: messageID,
+		DeviceID: deviceID,
+		JobID: pending.ID,
+		ClaimID: pending.ClaimID,
+		AcceptanceID: pending.AcceptanceID,
+		AcceptedAt: pending.AcceptedAt,
+	}
+	if _, err := encodeAgentNATSJobAcceptance(message); err != nil {
+		return agentNATSJobAcceptanceMessage{}, err
+	}
+	return message, nil
+}
+
+// encodeAgentNATSJobAcceptance validates and encodes the durable acceptance receipt.
+func encodeAgentNATSJobAcceptance(message agentNATSJobAcceptanceMessage) ([]byte, error) {
+	if message.ProtocolVersion != agentNATSWorkMessageVersion ||
+		message.Type != agentNATSJobAcceptanceType ||
+		!agentNATSResultUUIDPattern.MatchString(message.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.DeviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(message.AcceptanceID) {
+		return nil, errors.New("Agent NATS Job acceptance has an unsupported version or invalid identity")
+	}
+	acceptedAt, err := time.Parse(time.RFC3339Nano, message.AcceptedAt)
+	if err != nil || acceptedAt.IsZero() ||
+		acceptedAt.UTC().Format(time.RFC3339Nano) != message.AcceptedAt {
+		return nil, errors.New("Agent NATS Job acceptance timestamp is invalid or non-canonical")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS Job acceptance: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobAcceptanceMaxBytes {
+		return nil, errors.New("Agent NATS Job acceptance is empty or oversized")
+	}
+	return payload, nil
+}
+
+// decodeAgentNATSJobAcceptanceAck strictly decodes the Server's correlated acceptance receipt.
+func decodeAgentNATSJobAcceptanceAck(payload []byte) (agentNATSJobAcceptanceAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSJobAcceptanceMaxBytes {
+		return agentNATSJobAcceptanceAck{}, errors.New("Agent NATS Job acceptance acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSJobAcceptanceAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSJobAcceptanceAck{}, errors.New("Agent NATS Job acceptance acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSJobAcceptanceAck{}, errors.New("Agent NATS Job acceptance acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSJobAcceptanceAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.ClaimID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.AcceptanceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return agentNATSJobAcceptanceAck{}, errors.New("Agent NATS Job acceptance acknowledgement has invalid identity or status")
+	}
+	acceptedAt, err := time.Parse(time.RFC3339Nano, ack.AcceptedAt)
+	if err != nil || acceptedAt.IsZero() ||
+		acceptedAt.UTC().Format(time.RFC3339Nano) != ack.AcceptedAt {
+		return agentNATSJobAcceptanceAck{}, errors.New("Agent NATS Job acceptance acknowledgement timestamp is invalid")
+	}
+	return ack, nil
+}
+
+// sendJobAcceptanceNATS submits the Agent's durable acceptance receipt and requires a correlated Server ACK.
+func (c *Client) sendJobAcceptanceNATS(ctx context.Context, pending *PendingJob) error {
+	if c == nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS durable Job acceptance transport is not ready")
+	}
+	if ctx == nil {
+		return errors.New("Agent NATS durable Job acceptance context is required")
+	}
+	message, err := newAgentNATSJobAcceptanceMessage(pending, c.cfg.DeviceID)
+	if err != nil {
+		return err
+	}
+	payload, err := encodeAgentNATSJobAcceptance(message)
+	if err != nil {
+		return err
+	}
+	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	response, err := c.natsRuntime.Request(ctx, subject, payload)
+	if err != nil {
+		return fmt.Errorf("send NATS durable Job acceptance %s: %w", message.MessageID, err)
+	}
+	ack, err := decodeAgentNATSJobAcceptanceAck(response)
+	if err != nil {
+		return err
+	}
+	if ack.MessageID != message.MessageID || ack.DeviceID != message.DeviceID ||
+		ack.JobID != message.JobID || ack.ClaimID != message.ClaimID ||
+		ack.AcceptanceID != message.AcceptanceID || ack.AcceptedAt != message.AcceptedAt {
+		return errors.New("NATS durable Job acceptance acknowledgement does not match the persisted claim receipt")
+	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/accept",
+			Code: ack.Error,
+		}
+	}
+	if ack.Status != "accepted" && ack.Status != "already_recorded" {
+		return errors.New("NATS durable Job acceptance acknowledgement has an unsupported status")
 	}
 	return nil
 }

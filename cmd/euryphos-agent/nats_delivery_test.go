@@ -1199,3 +1199,131 @@ func TestAgentDeviceHeartbeatRequiresNATSAndNeverFallsBackToHTTPS(t *testing.T) 
 		t.Fatalf("device heartbeat used HTTPS fallback %d times, want 0", got)
 	}
 }
+
+
+func TestAgentNATSJobAcceptanceEnvelopeAndAcknowledgementAreStrictlyCorrelated(t *testing.T) {
+	acceptedAt := time.Date(2026, 12, 10, 1, 0, 0, 123000000, time.UTC).Format(time.RFC3339Nano)
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "33333333-3333-4333-8333-333333333333",
+		AcceptanceID: "44444444-4444-4444-8444-444444444444",
+		AcceptedAt: acceptedAt,
+		Phase: "received",
+		Payload: map[string]any{"action": "inventory.refresh"},
+	}
+	message, err := newAgentNATSJobAcceptanceMessage(pending, "11111111-1111-4111-8111-111111111111")
+	if err != nil {
+		t.Fatalf("build NATS Job acceptance: %v", err)
+	}
+	payload, err := encodeAgentNATSJobAcceptance(message)
+	if err != nil {
+		t.Fatalf("encode NATS Job acceptance: %v", err)
+	}
+	var decoded agentNATSJobAcceptanceMessage
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.MessageID != message.MessageID || decoded.JobID != pending.ID ||
+		decoded.ClaimID != pending.ClaimID || decoded.AcceptanceID != pending.AcceptanceID ||
+		decoded.AcceptedAt != pending.AcceptedAt {
+		t.Fatalf("NATS Job acceptance changed persisted receipt: %+v", decoded)
+	}
+
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
+	var strict agentNATSJobAcceptanceMessage
+	decoder := json.NewDecoder(bytes.NewBufferString(unknown))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&strict); err == nil {
+		t.Fatal("unknown NATS Job acceptance field was accepted")
+	}
+	if _, err := encodeAgentNATSJobAcceptance(message); err != nil {
+		t.Fatalf("valid acceptance rejected after strict decode check: %v", err)
+	}
+	if _, err := encodeAgentNATSJobAcceptance(agentNATSJobAcceptanceMessage{
+		ProtocolVersion: message.ProtocolVersion + 1, Type: message.Type,
+		MessageID: message.MessageID, DeviceID: message.DeviceID, JobID: message.JobID,
+		ClaimID: message.ClaimID, AcceptanceID: message.AcceptanceID, AcceptedAt: message.AcceptedAt,
+	}); err == nil {
+		t.Fatal("unsupported Job acceptance version was accepted")
+	}
+	badTime := message
+	badTime.AcceptedAt = "2026-12-10T01:00:00+00:00"
+	if _, err := encodeAgentNATSJobAcceptance(badTime); err == nil {
+		t.Fatal("non-canonical acceptance timestamp was accepted")
+	}
+
+	ack := agentNATSJobAcceptanceAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobAcceptanceAckType,
+		MessageID: message.MessageID,
+		DeviceID: message.DeviceID,
+		JobID: message.JobID,
+		ClaimID: message.ClaimID,
+		AcceptanceID: message.AcceptanceID,
+		AcceptedAt: message.AcceptedAt,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "already_recorded",
+	}
+	ackPayload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobAcceptanceAck(ackPayload)
+	if err != nil {
+		t.Fatalf("decode valid NATS acceptance ACK: %v", err)
+	}
+	if decodedAck.MessageID != message.MessageID || decodedAck.JobID != message.JobID ||
+		decodedAck.ClaimID != message.ClaimID || decodedAck.AcceptanceID != pending.AcceptanceID ||
+		decodedAck.AcceptedAt != pending.AcceptedAt || decodedAck.Status != "already_recorded" {
+		t.Fatalf("NATS acceptance ACK did not echo the durable receipt: %+v", decodedAck)
+	}
+	ackUnknown := strings.TrimSuffix(string(ackPayload), "}") + `,"unexpected":true}`
+	if _, err := decodeAgentNATSJobAcceptanceAck([]byte(ackUnknown)); err == nil {
+		t.Fatal("unknown NATS acceptance ACK field was accepted")
+	}
+	if _, err := decodeAgentNATSJobAcceptanceAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS acceptance ACK JSON was accepted")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusGone
+	ack.Error = "delivery_expired"
+	ackPayload, err = json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err = decodeAgentNATSJobAcceptanceAck(ackPayload)
+	if err != nil || decodedAck.Accepted || decodedAck.HTTPStatus != http.StatusGone {
+		t.Fatalf("negative NATS acceptance ACK = %+v err=%v", decodedAck, err)
+	}
+}
+
+func TestDurableJobAcceptanceRequiresNATSAndDoesNotFallBackToHTTPS(t *testing.T) {
+	var httpRequests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	configPath := privateAgentTestConfigPath(t, "agent-acceptance-no-fallback.json")
+	client := &Client{
+		cfg: Config{ServerURL: server.URL, DeviceID: "11111111-1111-4111-8111-111111111111",
+			DeviceToken: "test-token"},
+		http: server.Client(), configPath: configPath,
+	}
+	pending := &PendingJob{
+		ID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "33333333-3333-4333-8333-333333333333",
+		Phase: "received", Payload: map[string]any{"action": "inventory.refresh"},
+	}
+	if err := client.acknowledgeDurableJobAcceptance(context.Background(), pending); err == nil {
+		t.Fatal("durable acceptance succeeded without an authenticated NATS runtime")
+	}
+	if httpRequests != 0 {
+		t.Fatalf("durable acceptance used HTTPS fallback %d times, want 0", httpRequests)
+	}
+	if pending.AcceptanceID == "" || pending.AcceptedAt == "" || pending.Phase != "received" {
+		t.Fatalf("NATS outage lost the persisted acceptance receipt: %+v", pending)
+	}
+}

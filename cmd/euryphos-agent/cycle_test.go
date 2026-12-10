@@ -704,6 +704,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		http: server.Client(),
 		configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 	}
 
 	if err := client.cycle(context.Background()); err != nil {
