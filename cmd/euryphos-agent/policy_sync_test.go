@@ -18,7 +18,7 @@ func testAgentPolicySyncSnapshot() agentNATSPolicySyncSnapshot {
 		PolicyRevisionID: "33333333-3333-4333-8333-333333333333",
 		RevisionNumber: 3,
 		PolicyName: "Opaque policy",
-		Definition: json.RawMessage(\`{"future_language":{"version":"owner-deferred","source":"do not evaluate"}}\`),
+		Definition: json.RawMessage(`{"future_language":{"version":"owner-deferred","source":"do not evaluate"}}`),
 	}}
 	digest, _ := agentNATSPolicySyncDigest(policies)
 	return agentNATSPolicySyncSnapshot{
@@ -51,7 +51,7 @@ func TestAgentNATSPolicySyncSnapshotStrictEnvelopeAndDigest(t *testing.T) {
 	}
 
 	unknown := bytes.TrimSuffix(append([]byte(nil), payload...), []byte("}"))
-	unknown = append(unknown, []byte(\`,"unknown":true}\`)...)
+	unknown = append(unknown, []byte(`,"unknown":true}`)...)
 	if _, err := decodeAgentNATSPolicySyncSnapshot(unknown); err == nil {
 		t.Fatal("unknown snapshot field was accepted")
 	}
