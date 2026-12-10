@@ -112,6 +112,10 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 		},
 		http: server.Client(), configPath: configPath, journal: journal,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
+			events = append(events, "result:started")
+			return nil
+		},
 	}
 	firstJournal = client
 	if err := client.persistConfig(); err != nil { t.Fatalf("persist received claim: %v", err) }
@@ -187,6 +191,9 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 				t.Errorf("decode job result: %v", err)
 				http.Error(w, "invalid", http.StatusBadRequest)
 				return
+			}
+			if in["status"] == "started" {
+				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
 			}
 			events = append(events, "result:"+in["status"].(string))
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
