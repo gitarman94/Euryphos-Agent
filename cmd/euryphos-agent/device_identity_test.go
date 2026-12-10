@@ -8,7 +8,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,92 +29,46 @@ func makeSecureIdentityTestDir(t *testing.T) string {
 
 
 
-func TestEnrollUsesRestrictedBootstrapAndPersistsOnlyDeviceCredentials(t *testing.T) {
+func TestEnrollRequiresNATSBootstrapAndDoesNotUseHTTPS(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("file-backed endpoint identity storage is Linux-only")
 	}
 	const bootstrap = "0123456789abcdef0123456789abcdef-bootstrap"
-	const deviceID = "device_bootstrap_123"
-	const deviceToken = "server-issued-device-token"
-
 	requests := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/enrollment" {
-			t.Errorf("unexpected enrollment request: %s %s", r.Method, r.URL.Path)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer "+bootstrap {
-			t.Errorf("Authorization = %q, want restricted bootstrap bearer", got)
-		}
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode enrollment body: %v", err)
-		}
-		for _, forbidden := range []string{"username", "password", "token", "device_token", "bootstrap_token"} {
-			if _, exists := body[forbidden]; exists {
-				t.Errorf("enrollment body must not contain %q", forbidden)
-			}
-		}
-		for _, required := range []string{"hostname", "os_family", "os_version"} {
-			value, exists := body[required]
-			if !exists || strings.TrimSpace(fmt.Sprint(value)) == "" {
-				t.Errorf("enrollment body is missing %q", required)
-			}
-		}
-		if body["os_family"] != "linux" {
-			t.Errorf("os_family = %v, want linux", body["os_family"])
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"device_id": deviceID, "device_token": deviceToken, "status": "approved",
-		})
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", bootstrap)
 	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-	httpClient := newHTTPClientWithRoots(roots)
 	client := &Client{
 		cfg: Config{ServerURL: server.URL},
-		http: httpClient,
+		http: server.Client(),
 		configPath: configPath,
+		natsBootstrapEnrollment: true,
 	}
-	if err := client.enroll(configPath); err != nil {
-		t.Fatalf("restricted bootstrap enrollment failed: %v", err)
+	err := client.enroll(configPath)
+	if err == nil || !strings.Contains(err.Error(), "NATS enrollment requires EURYPHOS_AGENT_NATS_URL") {
+		t.Fatalf("missing NATS configuration was not rejected clearly: %v", err)
 	}
-	if requests != 1 {
-		t.Fatalf("enrollment endpoint received %d requests, want 1", requests)
+	if requests != 0 {
+		t.Fatalf("Agent attempted %d HTTPS enrollment requests; want zero", requests)
 	}
 	if _, exists := os.LookupEnv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"); exists {
 		t.Fatal("temporary bootstrap credential remained in the Agent process environment")
 	}
-	if client.cfg.DeviceID != deviceID || client.cfg.DeviceToken != deviceToken {
-		t.Fatalf("unexpected persisted device identity: id=%q token=%q", client.cfg.DeviceID, client.cfg.DeviceToken)
-	}
-
-	configBytes, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configText := string(configBytes)
-	for _, secret := range []string{bootstrap, "EURYPHOS_AGENT_BOOTSTRAP_TOKEN", "username", "password", "bootstrap_token"} {
-		if strings.Contains(configText, secret) {
-			t.Fatalf("Agent config persisted bootstrap or legacy enrollment data %q", secret)
-		}
-	}
-	if !strings.Contains(configText, deviceID) || !strings.Contains(configText, deviceToken) {
-		t.Fatal("Agent config did not persist its unique Server-issued device identity")
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("Agent wrote configuration after NATS bootstrap was unavailable: %v", err)
 	}
 }
 
 func TestEnrollRejectsInvalidBootstrapAndClearsEnvironment(t *testing.T) {
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", "too-short")
-	client := &Client{http: &http.Client{}}
+	client := &Client{natsBootstrapEnrollment: true, http: &http.Client{}}
 	err := client.enroll(filepath.Join(t.TempDir(), "agent.json"))
-	if err == nil || !strings.Contains(err.Error(), "32 to 256 characters") {
+	if err == nil || !strings.Contains(err.Error(), "32 to 256 non-whitespace characters") {
 		t.Fatalf("invalid bootstrap credential was not rejected clearly: %v", err)
 	}
 	if _, exists := os.LookupEnv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"); exists {
