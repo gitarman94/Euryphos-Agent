@@ -370,15 +370,15 @@ func TestLoadDedicatedBrokerCAPoolRejectsWritableAndNonCAFiles(t *testing.T) {
 }
 
 
-func TestNATSRuntimeConfigurationIsOptIn(t *testing.T) {
+func TestNATSRuntimeConfigurationIsRequired(t *testing.T) {
 	for _, key := range agentNATSRuntimeEnvironmentKeys {
 		t.Setenv(key, "")
 	}
 	if natsRuntimeConfigured() {
 		t.Fatal("NATS runtime was enabled without explicit broker settings")
 	}
-	if runtime, err := startAgentNATSRuntime(context.Background(), &Client{}); err != nil || runtime != nil {
-		t.Fatalf("unconfigured NATS runtime = (%v, %v), want (nil, nil)", runtime, err)
+	if runtime, err := startAgentNATSRuntime(context.Background(), &Client{}); err == nil || runtime != nil {
+		t.Fatalf("unconfigured NATS runtime = (%v, %v), want an error and no runtime", runtime, err)
 	}
 }
 
