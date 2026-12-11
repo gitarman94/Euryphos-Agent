@@ -145,3 +145,15 @@ The Agent follows the phased PQC work tracked in [Server issue #183](https://git
 Before implementation, verify the actual NATS broker binary/build Go version and TLS termination path. Test the negotiated hybrid group, PQ-required fail-closed behavior and downgrade rejection, broker restart/reconnect, certificate rotation and CRL enforcement, plus Linux/Windows performance and resource use. The broker's crypto/tls capabilities cannot be inferred solely from the Agent's Go version.
 
 PQC signatures are a separate follow-on: assess ML-DSA X.509 device/recovery certificates and update-signature formats, and resolve the NATS NKEY/JWT Ed25519 identity-signing dependency. Hybrid TLS does not make those identity signatures post-quantum. Do not change the Agent's key storage, certificate lifecycle, trust hierarchy or NATS authentication format until the interoperability and rollback proof is complete. This P0 work does not block independent Agent inventory and product features, but all new cryptographic interfaces must remain crypto-agile and must not introduce silent downgrade.
+
+
+## Mandatory PQC development gates — owner requirement / Server #183
+
+PQC is a mandatory development requirement now. The Agent's required sequence is tracked in [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183):
+
+1. Inventory the Agent TLS/NATS crypto path and verify the actual broker runtime and TLS termination.
+2. Make standards-based hybrid ML-KEM TLS 1.3 required and fail-closed on Agent-to-NATS WSS/TCP 443. Prove negotiated hybrid group, downgrade rejection, reconnect/restart, broker rotation, renewal/CRL behavior and Linux/Windows performance before expanding transport/NATS security.
+3. Implement/evaluate ML-DSA certificate and signature support for device/recovery identity and signed update artifacts. Resolve NATS NKEY/JWT Ed25519 compatibility through a supported design before expanding identity, PKI or recovery functionality.
+4. Complete end-to-end lifecycle, rollback, recovery, platform and applicable validation evidence before production.
+
+Do not add new classical-only dependencies, silently downgrade, or change existing live identity formats before interoperability and rollback are proven. Independent Agent product work can continue if it does not deepen classical-only dependencies.
