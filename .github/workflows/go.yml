@@ -37,6 +37,11 @@ jobs:
       - name: Check Linux installer syntax
         run: bash -n scripts/install.sh
         
+      - name: Check Agent installer qualification harness syntax
+        run: bash -n scripts/test-installer.sh
+      - name: Exercise first install, NATS failure and interrupted enrollment recovery
+        run: sudo bash scripts/test-installer.sh
+
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
       - name: Verify agent transport security contract
@@ -66,6 +71,11 @@ jobs:
           grep -Fq 'state = "indeterminate"' cmd/euryphos-agent/main.go
           grep -Fq 'TestRunClaimedJobDeadlinePersistsIndeterminateOutcome' cmd/euryphos-agent/cycle_test.go
           grep -Fq -- '--enroll-once --nats-bootstrap' scripts/install.sh
+          grep -Fq 'resumeNATSBootstrapCertificate' cmd/euryphos-agent/main.go
+          grep -Fq 'NATS WSS bootstrap enrollment is required' cmd/euryphos-agent/main.go
+          ! grep -Fq '"/api/v1/enrollment"' cmd/euryphos-agent/main.go
+          grep -Fq 'Existing device identity retained; NATS certificate recovery will validate the saved certificate' scripts/install.sh
+          grep -Fq 'pending NATS certificate issuance will be resumed' scripts/install.sh
           grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
           grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
           grep -Fq 'EURYPHOS_AGENT_NATS_URL' scripts/install.sh
@@ -125,6 +135,36 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: go build -trimpath ./cmd/euryphos-agent
+
+      - name: Assemble and verify Linux release package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          version="ci-${GITHUB_SHA:0:12}"
+          work="${RUNNER_TEMP}/euryphos-agent-package-smoke"
+          mkdir -p "${work}/package/bin" "${work}/package/deploy" "${work}/package/scripts" "${work}/unpacked"
+          go build -trimpath -ldflags "-s -w -X main.agentVersion=${version}" \
+            -o "${work}/package/bin/euryphos-agent" ./cmd/euryphos-agent
+          cp README.md LICENSE "${work}/package/"
+          cp deploy/euryphos-agent.service "${work}/package/deploy/"
+          cp scripts/install.sh "${work}/package/scripts/"
+          archive="${work}/euryphos-agent-${version}-linux-amd64.tar.gz"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -czf "$archive" -C "${work}/package" .
+          tar -xzf "$archive" -C "${work}/unpacked"
+          for required in \
+            bin/euryphos-agent \
+            deploy/euryphos-agent.service \
+            scripts/install.sh \
+            README.md LICENSE; do
+            test -s "${work}/unpacked/$required"
+          done
+          test -x "${work}/unpacked/bin/euryphos-agent"
+          "${work}/unpacked/bin/euryphos-agent" --help >/dev/null
+          bash -n "${work}/unpacked/scripts/install.sh"
+          grep -Fq 'ExecStart=/opt/euryphos-agent/current/bin/euryphos-agent' \
+            "${work}/unpacked/deploy/euryphos-agent.service"
+          echo "PASS: Linux release archive contains an executable Agent, systemd unit, installer, README and license"
 
 
   windows-process-tree:

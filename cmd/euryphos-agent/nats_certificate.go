@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -192,14 +191,7 @@ func (c *Client) resumeNATSBootstrapCertificate(configPath string) error {
 	}
 	bootstrapToken := c.cfg.bootstrapToken
 	c.cfg.bootstrapToken = ""
-	if bootstrapToken == "" {
-		bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
-	}
-	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	defer func() { bootstrapToken = "" }()
-	if err := validateAgentNATSBootstrapCredential(bootstrapToken); err != nil {
-		return errors.New("a valid temporary EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required to resume NATS certificate issuance")
-	}
 	if runtime.GOOS != "linux" {
 		return errors.New("NATS certificate recovery currently requires Linux protected endpoint identity storage")
 	}
@@ -208,6 +200,28 @@ func (c *Client) resumeNATSBootstrapCertificate(configPath string) error {
 	}
 	if err := saveConfig(configPath, c.cfg); err != nil {
 		return fmt.Errorf("persist endpoint identity paths before NATS certificate recovery: %w", err)
+	}
+
+	// Recovery is idempotent after certificate publication. Validate the
+	// existing key/certificate pair and return without requiring or reusing
+	// the shared bootstrap credential.
+	privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(c.cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
+	if err != nil || !hasKey {
+		return errors.New("saved endpoint private key is unavailable or invalid during NATS certificate recovery")
+	}
+	certificatePEM, hasCertificate, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+	if err != nil {
+		return fmt.Errorf("inspect saved endpoint certificate during NATS recovery: %w", err)
+	}
+	if hasCertificate {
+		if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, certificatePEM, time.Now().UTC()); err != nil {
+			return fmt.Errorf("saved endpoint certificate failed validation during NATS recovery: %w", err)
+		}
+		return nil
+	}
+
+	if err := validateAgentNATSBootstrapCredential(bootstrapToken); err != nil {
+		return errors.New("a valid temporary EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required to resume NATS certificate issuance")
 	}
 	return c.ensureNATSBootstrapDeviceCertificate(bootstrapToken)
 }
