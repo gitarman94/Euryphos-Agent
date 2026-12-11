@@ -51,7 +51,7 @@ func TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS(t *testing.T)
 	nativePort := reserveAgentNATSTestPort(t)
 	websocketPort := reserveAgentNATSTestPort(t)
 	nativeURL := fmt.Sprintf("nats://127.0.0.1:%d", nativePort)
-	websocketURL := fmt.Sprintf("wss://localhost:%d", websocketPort)
+	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
 	resultSubject := "euryphos.v1.devices." + deviceID + ".results"
 	serverConfig := fmt.Sprintf(`listen: "127.0.0.1:%d"
 websocket {
