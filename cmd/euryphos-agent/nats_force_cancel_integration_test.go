@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
 // TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS exercises the
@@ -123,12 +126,12 @@ authorization {
 	}
 	received := make(chan agentNATSJobForceCancelResultMessage, 1)
 	subscription, err := master.Subscribe(resultSubject, func(message *nats.Msg) {
-		result, decodeErr := decodeAgentNATSJobForceCancelResult(message.Data)
-		if decodeErr != nil {
+		var result agentNATSJobForceCancelResultMessage
+		if decodeErr := json.Unmarshal(message.Data, &result); decodeErr != nil {
 			select { case received <- agentNATSJobForceCancelResultMessage{}: default: }
 			return
 		}
-		ack, encodeErr := encodeAgentNATSJobForceCancelAck(agentNATSJobForceCancelAck{
+		ack, encodeErr := json.Marshal(agentNATSJobForceCancelAck{
 			ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobForceCancelAckType,
 			MessageID: result.MessageID, RequestID: result.RequestID, JobID: result.JobID,
 			ClaimID: result.ClaimID, DeviceID: result.DeviceID, Accepted: true,
