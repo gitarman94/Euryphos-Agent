@@ -1821,6 +1821,20 @@ func validateAgentNATSJobClaimResolutionAck(ack agentNATSJobClaimResolutionAck) 
 	return nil
 }
 
+func encodeAgentNATSJobClaimResolutionAck(ack agentNATSJobClaimResolutionAck) ([]byte, error) {
+	if err := validateAgentNATSJobClaimResolutionAck(ack); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(ack)
+	if err != nil {
+		return nil, fmt.Errorf("encode Agent NATS Job claim-resolution acknowledgement: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > agentNATSJobClaimResolutionMaxBytes {
+		return nil, errors.New("Agent NATS Job claim-resolution acknowledgement is empty or oversized")
+	}
+	return payload, nil
+}
+
 func decodeAgentNATSJobClaimResolutionAck(payload []byte) (agentNATSJobClaimResolutionAck, error) {
 	if len(payload) == 0 || len(payload) > agentNATSJobClaimResolutionMaxBytes {
 		return agentNATSJobClaimResolutionAck{}, errors.New("Agent NATS Job claim-resolution acknowledgement is empty or oversized")
