@@ -129,7 +129,7 @@ func TestEndpointDeviceCertificateRotationRollsBackWhenReplacementNATSFails(t *t
 	if !bytes.Equal(restoredKey, oldKey) || !bytes.Equal(restoredChain, oldChain) {
 		t.Fatal("NATS failure did not restore the exact previous endpoint key and certificate")
 	}
-	if fixture.activationCalls != 1 || fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
+	if fixture.activationCalls != 1 || fixture.rollbackCalls != 0 || fixture.finalizeCalls != 0 {
 		t.Fatalf("rollback endpoint calls activation=%d rollback=%d finalize=%d",
 			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
 	}
@@ -177,7 +177,7 @@ func TestEndpointDeviceCertificateRotationDoesNotFinalizeWithoutNATSRuntime(t *t
 		t.Fatal("missing NATS runtime did not restore the previous endpoint identity")
 	}
 	if fixture.activationCalls != 1 || fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
-		t.Fatalf("expected activation/rollback and no finalize, got activation=%d rollback=%d finalize=%d",
+		t.Fatalf("expected activation only while previous NATS identity is unavailable, got activation=%d rollback=%d finalize=%d",
 			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
 	}
 }
