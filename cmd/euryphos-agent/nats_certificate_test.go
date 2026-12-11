@@ -12,8 +12,19 @@ import (
 const testNATSDeviceID = "2d5a4f80-8d9e-4dc1-9b22-41b20e9a34c2"
 
 func TestDecodeNATSBootstrapCertificateResponse(t *testing.T) {
+	authority := newAgentServerCRLTestAuthority(t)
+	crlPEM := authority.makeCRL(t, 1, false)
+	_, crlMetadata, err := inspectEndpointDeviceServerCRL(crlPEM, authority.issuer, time.Now().UTC(), false)
+	if err != nil { t.Fatal(err) }
 	valid := natsBootstrapCertificateResponse{
 		ProtocolVersion: natsBootstrapProtocolVersion,
+		ServerCRLProtocolVersion: 1,
+		ServerCRLIssuerCertificatePEM: string(authority.issuerPEM),
+		ServerCRLPEM: string(crlPEM),
+		ServerCRLNumber: crlMetadata.Number.String(),
+		ServerCRLThisUpdate: crlMetadata.ThisUpdate,
+		ServerCRLNextUpdate: crlMetadata.NextUpdate,
+		ServerCRLRevokedCount: crlMetadata.RevokedCount,
 		Status: "issued",
 		DeviceID: testNATSDeviceID,
 		CertificateChain: "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n",
