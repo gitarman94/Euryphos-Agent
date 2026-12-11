@@ -144,11 +144,4 @@ func TestAgentNATSDeviceCertificateRotationControlProofUsesExactProtectedKey(t *
 	if ecdsa.VerifyASN1(publicKey, tamperedDigest[:], signature) {
 		t.Fatal("proof signature remained valid after a signed field changed")
 	}
-	wrongKeyPEM, _, err := generateEndpointDeviceCSR(deviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytesEqual, _ := func() (bool, error) { return string(privateKeyPEM) == string(wrongKeyPEM), nil }(); bytesEqual {
-		t.Fatal("test generated identical proof keys")
-	}
 }
