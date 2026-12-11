@@ -95,3 +95,13 @@ Check file paths against current main before relying on this map.
 4. Complete native Windows service/DPAPI and supported Linux-distribution host qualification before broad release claims; macOS remains deferred.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
+
+
+## Current NATS transport status — 2026-12-11
+
+- **Merged in both repositories:** Server #175 / Agent #72 moved Force Cancel, durable work receipts, Job progress/results, running-claim heartbeats, and old-claim/tombstone resolution to authenticated NATS.
+- **Merged in both repositories:** Server #177 / Agent #74 moved endpoint certificate-renewal staging to authenticated NATS. Keep the protected staged CSR/private key as the retry source; staging has no HTTPS fallback.
+- **Under review; activation only:** Server #178 / Agent #75 sign a domain-separated proof with the staged P-256 key and send it over the pre-existing authenticated NATS session. The Agent must wait for a correlated positive Server acknowledgement before installing the staged identity and validating the replacement NATS connection.
+- **Not migrated yet:** rollback and finalization still use the transitional device-mTLS HTTPS client. Keep rollback available for recovery when the candidate NATS identity cannot reconnect. Do not remove `AgentAPIURL`, the device-mTLS client, or Server routes until rollback/finalization and all remaining callers have safe NATS replacements.
+- **Separate owner-gated work:** signed Server CRL retrieval/refresh remains HTTPS pending migration. CRL freshness and already-established NATS session revocation policy are unresolved in Server #107; do not invent semantics.
+- **Release gate:** disposable full Debian 13/systemd host qualification remains outstanding; it is distinct from unit tests, CI and pinned-broker integration tests.

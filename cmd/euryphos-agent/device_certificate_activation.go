@@ -126,9 +126,18 @@ func (c *Client) requestEndpointDeviceCertificateRotation(
 	ctx context.Context, config Config, operation, rotationID, reason string,
 ) (endpointDeviceCertificateRotationAPIResponse, error) {
 	var result endpointDeviceCertificateRotationAPIResponse
-	if c == nil || ctx == nil || config.DeviceID == "" || config.AgentAPIURL == "" ||
+	if c == nil || ctx == nil || config.DeviceID == "" ||
 		!validEndpointCertificateRotationID(rotationID) {
 		return result, errors.New("endpoint certificate rotation request is incomplete")
+	}
+	if operation == "activation" {
+		return c.requestEndpointDeviceCertificateActivationNATS(ctx, config, rotationID)
+	}
+	if operation != "rollback" && operation != "finalize" {
+		return result, errors.New("unsupported endpoint certificate rotation operation")
+	}
+	if config.AgentAPIURL == "" {
+		return result, errors.New("endpoint certificate rollback/finalization requires its transitional device-mTLS API origin")
 	}
 	client, err := c.endpointDeviceRotationHTTPClient(config)
 	if err != nil {

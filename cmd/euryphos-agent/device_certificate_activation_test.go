@@ -71,9 +71,10 @@ func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *
 	if !strings.EqualFold(endpointCertificateFingerprint(activeLeaf), endpointCertificateFingerprint(candidateLeaf)) {
 		t.Fatal("installed endpoint certificate does not match the staged replacement")
 	}
-	if fixture.activationCalls != 1 || fixture.finalizeCalls != 1 || fixture.rollbackCalls != 0 {
-		t.Fatalf("rotation endpoint calls activation=%d finalize=%d rollback=%d",
-			fixture.activationCalls, fixture.finalizeCalls, fixture.rollbackCalls)
+	if fixture.activationNATSRequests != 1 || fixture.activationCalls != 0 ||
+		fixture.finalizeCalls != 1 || fixture.rollbackCalls != 0 {
+		t.Fatalf("rotation activation NATS=%d HTTPS activation=%d finalize HTTPS=%d rollback HTTPS=%d; activation must be NATS-only",
+			fixture.activationNATSRequests, fixture.activationCalls, fixture.finalizeCalls, fixture.rollbackCalls)
 	}
 	for _, header := range fixture.authHeaders {
 		if header != "" {
@@ -129,9 +130,10 @@ func TestEndpointDeviceCertificateRotationRollsBackWhenReplacementNATSFails(t *t
 	if !bytes.Equal(restoredKey, oldKey) || !bytes.Equal(restoredChain, oldChain) {
 		t.Fatal("NATS failure did not restore the exact previous endpoint key and certificate")
 	}
-	if fixture.activationCalls != 1 || fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
-		t.Fatalf("rollback endpoint calls activation=%d rollback=%d finalize=%d",
-			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
+	if fixture.activationNATSRequests != 1 || fixture.activationCalls != 0 ||
+		fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
+		t.Fatalf("rollback path activation NATS=%d HTTPS activation=%d rollback HTTPS=%d finalize HTTPS=%d",
+			fixture.activationNATSRequests, fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
 	}
 	if checks != 2 {
 		t.Fatalf("expected replacement and prior-identity NATS checks, got %d", checks)
@@ -176,8 +178,9 @@ func TestEndpointDeviceCertificateRotationDoesNotFinalizeWithoutNATSRuntime(t *t
 	if !bytes.Equal(restoredKey, oldKey) || !bytes.Equal(restoredChain, oldChain) {
 		t.Fatal("missing NATS runtime did not restore the previous endpoint identity")
 	}
-	if fixture.activationCalls != 1 || fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
-		t.Fatalf("expected activation/rollback and no finalize, got activation=%d rollback=%d finalize=%d",
-			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
+	if fixture.activationNATSRequests != 1 || fixture.activationCalls != 0 ||
+		fixture.rollbackCalls != 1 || fixture.finalizeCalls != 0 {
+		t.Fatalf("expected NATS activation/HTTPS rollback and no finalize, got activation NATS=%d HTTPS activation=%d rollback=%d finalize=%d",
+			fixture.activationNATSRequests, fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
 	}
 }
