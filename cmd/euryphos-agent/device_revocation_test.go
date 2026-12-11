@@ -23,6 +23,17 @@ import (
 	"time"
 )
 
+type endpointDeviceServerCRLResponse struct {
+	ProtocolVersion int `json:"protocol_version"`
+	Status string `json:"status"`
+	IssuerCertificatePEM string `json:"issuer_certificate_pem"`
+	CRLPEM string `json:"crl_pem"`
+	Number string `json:"number"`
+	ThisUpdate time.Time `json:"this_update"`
+	NextUpdate time.Time `json:"next_update"`
+	RevokedCount int `json:"revoked_count"`
+}
+
 type agentServerCRLTestAuthority struct {
 	rootPEM   []byte
 	issuerPEM []byte
