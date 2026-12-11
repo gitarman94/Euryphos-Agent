@@ -1855,37 +1855,31 @@ func validateAgentNATSJobClaimResolutionCorrelation(
 // be retired. The operation is read-only and has no HTTPS fallback.
 func (c *Client) resolveJobClaimNATS(
 	ctx context.Context, jobID, claimID string,
-) (agentNATSJobClaimResolutionAck, error) {
+) (string, error) {
 	if c == nil || ctx == nil {
-		return agentNATSJobClaimResolutionAck{}, errors.New("Agent NATS claim-resolution client and context are required")
+		return "", errors.New("Agent NATS claim-resolution client and context are required")
 	}
 	if !agentNATSResultUUIDPattern.MatchString(c.cfg.DeviceID) ||
 		!agentNATSResultUUIDPattern.MatchString(jobID) ||
 		!agentNATSResultUUIDPattern.MatchString(claimID) {
-		return agentNATSJobClaimResolutionAck{}, errors.New("Agent NATS claim resolution requires valid device, Job and claim identities")
+		return "", errors.New("Agent NATS claim resolution requires valid device, Job and claim identities")
 	}
 	if c.jobClaimResolutionNATSOverride != nil {
-		ack, err := c.jobClaimResolutionNATSOverride(ctx, c, jobID, claimID)
+		journalAction, err := c.jobClaimResolutionNATSOverride(ctx, c, jobID, claimID)
 		if err != nil {
-			return agentNATSJobClaimResolutionAck{}, err
+			return "", err
 		}
-		if err := validateAgentNATSJobClaimResolutionAck(ack); err != nil {
-			return agentNATSJobClaimResolutionAck{}, err
+		if journalAction != "retain" && journalAction != "retire" && journalAction != "retire_if_not_started" {
+			return "", errors.New("Agent NATS claim-resolution override returned an invalid journal action")
 		}
-		request := agentNATSJobClaimResolutionRequest{
-			MessageID: ack.MessageID, DeviceID: c.cfg.DeviceID, JobID: jobID, ClaimID: claimID,
-		}
-		if err := validateAgentNATSJobClaimResolutionCorrelation(ack, request); err != nil {
-			return agentNATSJobClaimResolutionAck{}, err
-		}
-		return ack, nil
+		return journalAction, nil
 	}
 	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
-		return agentNATSJobClaimResolutionAck{}, errors.New("Agent NATS claim-resolution transport is not ready")
+		return "", errors.New("Agent NATS claim-resolution transport is not ready")
 	}
 	messageID, err := newAgentNATSMessageID()
 	if err != nil {
-		return agentNATSJobClaimResolutionAck{}, err
+		return "", err
 	}
 	request := agentNATSJobClaimResolutionRequest{
 		ProtocolVersion: agentNATSWorkMessageVersion,
@@ -1898,28 +1892,28 @@ func (c *Client) resolveJobClaimNATS(
 	}
 	payload, err := encodeAgentNATSJobClaimResolutionRequest(request)
 	if err != nil {
-		return agentNATSJobClaimResolutionAck{}, err
+		return "", err
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, agentNATSJobClaimResolutionTimeout)
 	defer cancel()
 	subject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
 	response, err := c.natsRuntime.Request(requestCtx, subject, payload)
 	if err != nil {
-		return agentNATSJobClaimResolutionAck{}, fmt.Errorf("request NATS claim resolution for Job %s claim %s: %w", jobID, claimID, err)
+		return "", fmt.Errorf("request NATS claim resolution for Job %s claim %s: %w", jobID, claimID, err)
 	}
 	ack, err := decodeAgentNATSJobClaimResolutionAck(response)
 	if err != nil {
-		return agentNATSJobClaimResolutionAck{}, err
+		return "", err
 	}
 	if err := validateAgentNATSJobClaimResolutionCorrelation(ack, request); err != nil {
-		return agentNATSJobClaimResolutionAck{}, err
+		return "", err
 	}
 	if !ack.Accepted {
-		return agentNATSJobClaimResolutionAck{}, &HTTPStatusError{
+		return "", &HTTPStatusError{
 			StatusCode: ack.HTTPStatus,
 			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + jobID + "/claims/" + claimID,
 			Code: ack.Error,
 		}
 	}
-	return ack, nil
+	return ack.JournalAction, nil
 }
