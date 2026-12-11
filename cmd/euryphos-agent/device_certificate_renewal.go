@@ -12,7 +12,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -229,12 +228,9 @@ func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) erro
 	if runtime.GOOS != "linux" {
 		return nil
 	}
-	if c == nil || c.configPath == "" || c.cfg.AgentAPIURL == "" ||
+	if c == nil || ctx == nil || c.configPath == "" ||
 		c.cfg.DeviceID == "" || c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCertificateFile == "" {
-		return errors.New("Linux device renewal requires the dedicated mTLS API URL and protected active device identity")
-	}
-	if err := validateServerURL(c.cfg.AgentAPIURL, false); err != nil {
-		return fmt.Errorf("validate dedicated renewal mTLS API origin: %w", err)
+		return errors.New("Linux device renewal requires context, configuration and protected active device identity")
 	}
 	activeKeyPEM, hasKey, err := inspectProtectedIdentityFile(c.cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
 	if err != nil || !hasKey {
@@ -321,15 +317,13 @@ func (c *Client) stageEndpointDeviceCertificateRenewal(ctx context.Context) erro
 		}
 	}
 
-	var response endpointDeviceCertificateRenewalResponse
-	path := "/api/v1/devices/" + url.PathEscape(c.cfg.DeviceID) + "/identity/certificate/renewal"
-	if err := c.request(ctx, http.MethodPost, path,
-		map[string]string{"csr_pem": string(stagedCSRPEM)}, &response, c.cfg.DeviceToken); err != nil {
-		var statusError *HTTPStatusError
-		if errors.As(err, &statusError) && statusError.Code == "device_certificate_renewal_not_due" {
+	response, err := c.requestEndpointDeviceCertificateRenewalNATS(ctx, stagedCSRPEM)
+	if err != nil {
+		var stageError *agentNATSDeviceCertificateRenewalStageError
+		if errors.As(err, &stageError) && stageError.Code == "device_certificate_renewal_not_due" {
 			return nil
 		}
-		return fmt.Errorf("request staged endpoint device certificate renewal over mTLS: %w", err)
+		return fmt.Errorf("request staged endpoint device certificate renewal over authenticated NATS: %w", err)
 	}
 	if response.Status != "staged" || response.DeviceID != c.cfg.DeviceID ||
 		!validEndpointCertificateRotationID(response.RotationID) || response.CertificateChainPEM == "" {

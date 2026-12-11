@@ -148,6 +148,7 @@ type Client struct {
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
 	inventoryNATSOverride func(context.Context, *Client, PendingInventoryUpload) error
+	deviceCertificateRenewalNATSOverride func(context.Context, *Client, []byte) (endpointDeviceCertificateRenewalResponse, error)
 	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
 	deviceCertificateRotationNATSCheck   func(context.Context) error
 }
@@ -628,14 +629,19 @@ func (c *Client) cycle(ctx context.Context) error {
 			c.lastDeviceCertificateAttempt = time.Now()
 			if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
 				fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate:", err)
-			} else if hadCertificate && c.cfg.AgentAPIURL != "" {
+			} else if hadCertificate {
 				if err := c.stageEndpointDeviceCertificateRenewal(ctx); err != nil {
 					// The Server owns renewal eligibility. A staging outage must
 					// not interrupt normal Agent heartbeats or job delivery.
 					fmt.Fprintln(os.Stderr, "Euryphos staged endpoint certificate renewal deferred:", err)
 				}
-				if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
-					fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate cutover deferred:", err)
+				// Candidate activation, rollback and finalization remain on the
+				// transitional device-mTLS route until their NATS proof-of-possession
+				// protocol is implemented; staging itself never uses HTTPS.
+				if c.cfg.AgentAPIURL != "" {
+					if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
+						fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate cutover deferred:", err)
+					}
 				}
 			}
 		}
