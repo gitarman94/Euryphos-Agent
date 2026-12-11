@@ -181,32 +181,11 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "accepted", "acceptance_id": in["acceptance_id"], "accepted_at": in["accepted_at"],
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
-			var in map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode job result: %v", err)
-				http.Error(w, "invalid", http.StatusBadRequest)
-				return
-			}
-			if in["status"] == "started" {
-				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
-			}
-			events = append(events, "result:"+in["status"].(string))
-			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress":
-			var progress agentNATSJobProgressMessage
-			if err := json.NewDecoder(r.Body).Decode(&progress); err != nil {
-				t.Errorf("decode job progress: %v", err)
-				http.Error(w, "invalid progress", http.StatusBadRequest)
-				return
-			}
-			if progress.JobID != jobID || progress.ClaimID != claimID || progress.DeviceID != deviceID || progress.Sequence == 0 {
-				t.Errorf("invalid correlated job progress: %+v", progress)
-				http.Error(w, "invalid progress identity", http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":progress.Sequence})
+		case r.Method == http.MethodPost &&
+			(r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result" ||
+				r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress"):
+			t.Errorf("Agent Job progress/result unexpectedly used HTTPS: %s", r.URL.Path)
+			http.Error(w, "Job delivery must use NATS", http.StatusGone)
 		default:
 			http.NotFound(w, r)
 		}
@@ -230,6 +209,19 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
 			events = append(events, "result:started")
+			return nil
+		},
+		jobProgressNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob, progress PendingJobProgress) error {
+			if pending.ID != jobID || pending.ClaimID != claimID || progress.MessageID == "" || progress.Sequence == 0 {
+				t.Errorf("invalid NATS progress for accepted Job: pending=%+v progress=%+v", pending, progress)
+			}
+			return nil
+		},
+		jobResultNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			if pending.ID != jobID || pending.ClaimID != claimID || pending.Status != "failed" {
+				t.Errorf("invalid terminal NATS result for accepted Job: %+v", pending)
+			}
+			events = append(events, "result:"+pending.Status)
 			return nil
 		},
 	}
