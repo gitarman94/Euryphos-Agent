@@ -17,10 +17,10 @@ import (
 	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
-// TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS exercises the
-// reconnect path against a real pinned NATS Server. The Agent does not poll
-// the Server API: it reads the encrypted local tombstone, sends its correlated
-// outcome on the device results subject, and retires it only after the NATS ACK.
+// TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS exercises
+// Agent recovery and request/reply behavior against a real pinned NATS Server:
+// Force Cancel tombstone replay, work-receipt replay after a lost ACK, and
+// old-claim resolution retry after a lost response. No Agent HTTPS path is used.
 func TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS(t *testing.T) {
 	binary := os.Getenv("EURYPHOS_NATS_SERVER_BIN")
 	if binary == "" {
@@ -127,12 +127,43 @@ authorization {
 	}
 	received := make(chan agentNATSJobForceCancelResultMessage, 1)
 	workReceipts := make(chan agentNATSWorkReceipt, 2)
+	claimResolutions := make(chan agentNATSJobClaimResolutionRequest, 2)
 	var workReceiptCalls atomic.Int32
+	var claimResolutionCalls atomic.Int32
 	subscription, err := master.Subscribe(resultSubject, func(message *nats.Msg) {
 		var header struct {
 			Type string `json:"type"`
 		}
 		if decodeErr := json.Unmarshal(message.Data, &header); decodeErr != nil {
+			return
+		}
+		if header.Type == agentNATSJobClaimResolutionRequestType {
+			request, decodeErr := decodeAgentNATSJobClaimResolutionRequest(message.Data)
+			if decodeErr != nil {
+				return
+			}
+			claimResolutionCalls.Add(1)
+			claimResolutions <- request
+			// Model an ambiguous request/reply failure: the first request is
+			// received but its reply is lost. The Agent retries the read-only
+			// resolution with a fresh request ID and the exact same claim identity.
+			if claimResolutionCalls.Load() == 1 {
+				return
+			}
+			ack, encodeErr := encodeAgentNATSJobClaimResolutionAck(agentNATSJobClaimResolutionAck{
+				ProtocolVersion: agentNATSWorkMessageVersion,
+				Type: agentNATSJobClaimResolutionAckType,
+				MessageID: request.MessageID,
+				DeviceID: request.DeviceID,
+				JobID: request.JobID,
+				ClaimID: request.ClaimID,
+				Accepted: true,
+				HTTPStatus: 200,
+				JournalAction: "retire",
+			})
+			if encodeErr == nil {
+				_ = message.Respond(ack)
+			}
 			return
 		}
 		if header.Type == agentNATSWorkReceiptType {
@@ -205,6 +236,44 @@ authorization {
 	}
 	client := &Client{cfg: Config{DeviceID: deviceID}, journal: journal}
 	client.natsRuntime = &agentNATSRuntime{client: client, connected: true, conn: agentConnection}
+
+	const (
+		resolutionJobID = "88888888-8888-4888-8888-888888888888"
+		resolutionClaimID = "99999999-9999-4999-8999-999999999999"
+	)
+	firstResolutionContext, cancelFirstResolution := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	_, firstResolutionErr := client.resolveJobClaimNATS(firstResolutionContext, resolutionJobID, resolutionClaimID)
+	cancelFirstResolution()
+	if firstResolutionErr == nil {
+		t.Fatal("claim resolution unexpectedly succeeded after the Master deliberately lost its first reply")
+	}
+	select {
+	case request := <-claimResolutions:
+		if request.DeviceID != deviceID || request.JobID != resolutionJobID || request.ClaimID != resolutionClaimID ||
+			request.MessageID == "" {
+			t.Fatalf("first NATS claim-resolution request has incorrect identity: %+v", request)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Master did not receive first NATS claim-resolution request")
+	}
+	secondResolutionContext, cancelSecondResolution := context.WithTimeout(context.Background(), 2*time.Second)
+	journalAction, resolutionErr := client.resolveJobClaimNATS(secondResolutionContext, resolutionJobID, resolutionClaimID)
+	cancelSecondResolution()
+	if resolutionErr != nil || journalAction != "retire" {
+		t.Fatalf("claim-resolution retry returned action=%q err=%v; want Server-authorized retire", journalAction, resolutionErr)
+	}
+	select {
+	case request := <-claimResolutions:
+		if request.DeviceID != deviceID || request.JobID != resolutionJobID || request.ClaimID != resolutionClaimID ||
+			request.MessageID == "" {
+			t.Fatalf("retried NATS claim-resolution request has incorrect identity: %+v", request)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Master did not receive retried NATS claim-resolution request")
+	}
+	if got := claimResolutionCalls.Load(); got != 2 {
+		t.Fatalf("NATS claim-resolution calls=%d; want two attempts after the lost reply", got)
+	}
 
 	reconcileContext, cancelReconcile := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelReconcile()
