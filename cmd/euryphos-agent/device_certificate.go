@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,74 +8,37 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 )
 
 const maxEndpointDeviceCertificateBytes = 1 << 20
 
-// ensureEndpointDeviceCertificate ensures the Agent has a valid Server-issued device certificate.
+// ensureEndpointDeviceCertificate validates the device certificate provisioned
+// by the restricted NATS bootstrap flow. Routine Agent operation never obtains
+// or replaces a device certificate over HTTPS.
 func (c *Client) ensureEndpointDeviceCertificate(ctx context.Context) error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
-	if c == nil || c.configPath == "" || c.cfg.DeviceID == "" || c.cfg.DeviceToken == "" ||
-		c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCSRFile == "" || c.cfg.DeviceCertificateFile == "" {
-		return errors.New("protected endpoint key, CSR, certificate path and enrolled credentials are required")
+	if c == nil || ctx == nil || c.configPath == "" || c.cfg.DeviceID == "" ||
+		c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCertificateFile == "" {
+		return errors.New("protected endpoint key, certificate path and device identity are required")
 	}
 	privateKeyPEM, hasKey, err := inspectProtectedIdentityFile(c.cfg.DevicePrivateKeyFile, maxDevicePrivateKeyBytes)
 	if err != nil || !hasKey {
 		return errors.New("protected endpoint private key is unavailable or invalid")
 	}
-	if chainPEM, exists, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes); err != nil {
+	chainPEM, hasCertificate, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
+	if err != nil {
 		return fmt.Errorf("inspect stored endpoint certificate: %w", err)
-	} else if exists {
-		// After certificate rotation the enrollment CSR remains a historical
-		// artifact and is no longer required to match the active key. The
-		// installed certificate is the authoritative key binding.
-		if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
-			return fmt.Errorf("stored endpoint certificate failed validation; refusing silent replacement: %w", err)
-		}
-		return nil
 	}
-	csrPEM, hasCSR, err := inspectProtectedIdentityFile(c.cfg.DeviceCSRFile, maxDeviceCSRBytes)
-	if err != nil || !hasCSR {
-		return errors.New("protected endpoint CSR is unavailable or invalid")
+	if !hasCertificate {
+		return errors.New("NATS-issued endpoint certificate is unavailable; rerun the restricted NATS enrollment recovery flow")
 	}
-	if err := validateEndpointDeviceCSR(c.cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
-		return fmt.Errorf("validate local endpoint identity before certificate request: %w", err)
-	}
-
-	var out struct {
-		Status            string `json:"status"`
-		DeviceID          string `json:"device_id"`
-		CertificateChain  string `json:"certificate_chain_pem"`
-		FingerprintSHA256 string `json:"fingerprint_sha256"`
-		SerialNumber      string `json:"serial_number"`
-	}
-	requestBody := map[string]string{"csr_pem": string(csrPEM)}
-	path := "/api/v1/devices/" + url.PathEscape(c.cfg.DeviceID) + "/identity/certificate"
-	if err := c.request(ctx, "POST", path, requestBody, &out, c.cfg.DeviceToken); err != nil {
-		return fmt.Errorf("request endpoint device certificate: %w", err)
-	}
-	if out.Status != "issued" || out.DeviceID != c.cfg.DeviceID || out.CertificateChain == "" {
-		return errors.New("server returned an incomplete or mismatched endpoint certificate response")
-	}
-	chainPEM := []byte(out.CertificateChain)
 	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
-		return fmt.Errorf("server-issued endpoint certificate does not match the local device identity: %w", err)
+		return fmt.Errorf("stored endpoint certificate failed validation; refusing replacement: %w", err)
 	}
-	if err := writeProtectedIdentityFileExclusive(c.cfg.DeviceCertificateFile, chainPEM, maxEndpointDeviceCertificateBytes); err != nil {
-		return fmt.Errorf("store endpoint certificate without replacement: %w", err)
-	}
-	if err := syncIdentityDirectory(filepath.Dir(c.cfg.DeviceCertificateFile)); err != nil {
-		_ = os.Remove(c.cfg.DeviceCertificateFile)
-		return err
-	}
-	fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate issued and stored")
 	return nil
 }
 
