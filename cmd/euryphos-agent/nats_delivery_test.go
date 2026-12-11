@@ -176,84 +176,79 @@ func TestAgentNATSJobResultEnvelopeAndAckAreStrictlyCorrelated(t *testing.T) {
 	}
 }
 
-func TestAgentNATSResultMessageIDPersistsBeforeHTTPSFallbackAndSurvivesRetry(t *testing.T) {
-	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-result-fallback.db"), bytes.Repeat([]byte{0x71}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
+func TestAgentNATSResultMessageIDPersistsBeforeNATSRetryAndSurvivesRestart(t *testing.T) {
+	journalPath := filepath.Join(t.TempDir(), "agent-result-nats-retry.db")
+	journalKey := bytes.Repeat([]byte{0x71}, 32)
+	journal, err := agentstate.Open(journalPath, journalKey)
+	if err != nil { t.Fatal(err) }
 	pending := &PendingJob{
 		ID: "22222222-2222-4222-8222-222222222222",
 		ClaimID: "44444444-4444-4444-8444-444444444444",
-		Action: "inventory.refresh",
-		Phase: "reporting",
-		Status: "succeeded",
-		Result: map[string]any{"message": "done"},
+		Action: "inventory.refresh", Phase: "reporting", Status: "succeeded",
+		Result: map[string]any{"message":"done"},
 	}
-	deviceID := "33333333-3333-4333-8333-333333333333"
-	requests := 0
 	var firstMessageID string
-	httpServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+pending.ID+"/result" {
-			t.Errorf("unexpected HTTPS fallback request: %s %s", r.Method, r.URL.Path)
-		}
-		if r.Header.Get("Authorization") != "Bearer device-token" {
-			t.Errorf("HTTPS fallback omitted device bearer authorization")
-		}
-		var persisted PendingJob
-		found, err := journal.GetJSON("pending_job", &persisted)
-		if err != nil || !found || persisted.NATSResultMessageID == "" {
-			t.Errorf("stable NATS result message ID was not persisted before HTTP fallback: found=%t pending=%+v err=%v", found, persisted, err)
-		}
-		if requests == 1 {
-			firstMessageID = persisted.NATSResultMessageID
-		} else if persisted.NATSResultMessageID != firstMessageID {
-			t.Errorf("result message ID changed across retries: first=%q current=%q", firstMessageID, persisted.NATSResultMessageID)
-		}
-		var body struct {
-			ClaimID string `json:"claim_id"`
-			Status string `json:"status"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode HTTP fallback body: %v", err)
-		}
-		if body.ClaimID != pending.ClaimID || body.Status != pending.Status {
-			t.Errorf("HTTP fallback body = %+v", body)
-		}
-		if requests == 1 {
-			http.Error(w, `{"error":"temporary_failure"}`, http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"recorded"}`))
+	requests, httpRequests := 0, 0
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpRequests++
+		http.Error(w, "Agent Job result must not use HTTPS", http.StatusForbidden)
 	}))
 	defer httpServer.Close()
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID, DeviceToken: "device-token", PendingJob: pending},
-		http: httpServer.Client(),
-		journal: journal,
+		cfg: Config{ServerURL:httpServer.URL,DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:pending},
+		http: httpServer.Client(), journal: journal,
+		jobResultNATSOverride: func(_ context.Context, c *Client, got *PendingJob) error {
+			requests++
+			if got.NATSResultMessageID == "" { t.Fatal("stable NATS result message ID was not assigned") }
+			var saved PendingJob
+			found, err := c.journal.GetJSON("pending_job", &saved)
+			if err != nil || !found || saved.NATSResultMessageID != got.NATSResultMessageID {
+				t.Fatalf("result ID was not persisted before NATS publish: found=%t saved=%+v err=%v",found,saved,err)
+			}
+			if requests == 1 {
+				firstMessageID = got.NATSResultMessageID
+				return errors.New("simulated lost NATS acknowledgement")
+			}
+			if got.NATSResultMessageID != firstMessageID {
+				t.Fatalf("result message ID changed across retry: first=%q current=%q",firstMessageID,got.NATSResultMessageID)
+			}
+			return nil
+		},
 	}
-	if err := client.persistConfig(); err != nil {
-		t.Fatal(err)
+	if err := client.persistConfig(); err != nil { t.Fatal(err) }
+	if err := client.reportPendingJob(context.Background()); err == nil || !strings.Contains(err.Error(),"remains journaled for NATS retry") {
+		t.Fatalf("first NATS result attempt = %v; want retained retry error",err)
 	}
-	if err := client.reportPendingJob(context.Background()); err == nil {
-		t.Fatal("first HTTPS fallback failure was ignored")
+	if client.cfg.PendingJob == nil || client.cfg.PendingJob.NATSResultMessageID == "" {
+		t.Fatal("failed NATS result attempt cleared the pending Job")
 	}
-	var afterFirst PendingJob
-	found, err := journal.GetJSON("pending_job", &afterFirst)
-	if err != nil || !found || afterFirst.NATSResultMessageID == "" {
-		t.Fatalf("pending result was not retained after fallback failure: found=%t pending=%+v err=%v", found, afterFirst, err)
+	if err := journal.Close(); err != nil { t.Fatal(err) }
+
+	// Reopen the encrypted journal to prove the same result identity survives process restart.
+	journal, err = agentstate.Open(journalPath,journalKey)
+	if err != nil { t.Fatal(err) }
+	defer journal.Close()
+	var recovered PendingJob
+	found, err := journal.GetJSON("pending_job",&recovered)
+	if err != nil || !found || recovered.NATSResultMessageID != firstMessageID {
+		t.Fatalf("stable result ID did not survive restart: found=%t recovered=%+v err=%v",found,recovered,err)
 	}
-	if err := client.reportPendingJob(context.Background()); err != nil {
-		t.Fatalf("HTTPS fallback retry failed: %v", err)
+	client = &Client{
+		cfg: Config{ServerURL:httpServer.URL,DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:&recovered},
+		http: httpServer.Client(), journal: journal,
+		jobResultNATSOverride: func(_ context.Context, _ *Client, got *PendingJob) error {
+			requests++
+			if got.NATSResultMessageID != firstMessageID { t.Fatalf("restart changed NATS result ID: %q",got.NATSResultMessageID) }
+			return nil
+		},
 	}
-	if requests != 2 || firstMessageID == "" {
-		t.Fatalf("HTTP fallback requests=%d first message ID=%q", requests, firstMessageID)
+	if err := client.reportPendingJob(context.Background()); err != nil { t.Fatalf("NATS result retry after restart: %v",err) }
+	if requests != 2 || httpRequests != 0 || firstMessageID == "" {
+		t.Fatalf("NATS attempts=%d HTTPS requests=%d stable ID=%q",requests,httpRequests,firstMessageID)
 	}
 	var cleared PendingJob
-	if found, err := journal.GetJSON("pending_job", &cleared); err != nil || found {
-		t.Fatalf("pending result journal was not cleared after successful fallback: found=%t err=%v", found, err)
+	if found, err := journal.GetJSON("pending_job",&cleared); err != nil || found {
+		t.Fatalf("acknowledged result journal was not cleared: found=%t err=%v",found,err)
 	}
 }
 
@@ -602,303 +597,178 @@ func TestAgentPendingJobProgressQueuePersistsInEncryptedJournal(t *testing.T) {
 }
 
 
-func TestAgentJobProgressHTTPFallbackRetainsAndReplaysUnacknowledgedEvent(t *testing.T) {
+func TestAgentJobProgressNATSRetryRetainsAndReplaysUnacknowledgedEvent(t *testing.T) {
 	const deviceID = "33333333-3333-4333-8333-333333333333"
 	pending := &PendingJob{
-		ID: "22222222-2222-4222-8222-222222222222",
-		ClaimID: "44444444-4444-4444-8444-444444444444",
-		Phase: "executing",
+		ID:"22222222-2222-4222-8222-222222222222",
+		ClaimID:"44444444-4444-4444-8444-444444444444",
+		Phase:"executing",
 	}
-	reject := true
-	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if r.Method != http.MethodPost ||
-			r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+pending.ID+"/progress" ||
-			r.Header.Get("Authorization") != "Bearer device-token" {
-			http.Error(w, "unexpected progress request", http.StatusBadRequest)
-			return
-		}
-		var message agentNATSJobProgressMessage
-		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
-			http.Error(w, "invalid progress body", http.StatusBadRequest)
-			return
-		}
-		if message.JobID != pending.ID || message.ClaimID != pending.ClaimID ||
-			message.DeviceID != deviceID || message.Sequence != 1 {
-			http.Error(w, "progress identity mismatch", http.StatusBadRequest)
-			return
-		}
-		if reject {
-			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":message.Sequence})
+	journalPath:=filepath.Join(t.TempDir(),"progress-nats-retry.db")
+	journalKey:=bytes.Repeat([]byte{0x45},32)
+	journal,err:=agentstate.Open(journalPath,journalKey)
+	if err!=nil{t.Fatal(err)}
+	reject:=true
+	requests,httpRequests:=0,0
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		httpRequests++
+		http.Error(w,"Agent progress must not use HTTPS",http.StatusForbidden)
 	}))
 	defer server.Close()
-	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "progress-fallback.db"), bytes.Repeat([]byte{0x45}, 32))
-	if err != nil {
-		t.Fatal(err)
+	makeClient:=func(j *agentstate.Journal,p *PendingJob)*Client{
+		return &Client{
+			cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:p},
+			http:server.Client(),journal:j,
+			jobProgressNATSOverride:func(_ context.Context,_ *Client,got *PendingJob,event PendingJobProgress)error{
+				requests++
+				if got!=p || event.MessageID=="" || event.Sequence!=1 {t.Fatalf("invalid retry event: %+v",event)}
+				if reject {return errors.New("simulated lost NATS progress acknowledgement")}
+				return nil
+			},
+		}
 	}
+	client:=makeClient(journal,pending)
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+	defer cancel()
+	if err:=client.reportJobProgress(ctx,pending,"preparing","The Agent accepted the job and is preparing execution.");err==nil||
+		!strings.Contains(err.Error(),"remains journaled for NATS retry"){
+		t.Fatalf("unavailable NATS acknowledgement = %v; want durable retry error",err)
+	}
+	if len(pending.PendingProgress)!=1||pending.ProgressSequence!=1{t.Fatalf("progress event not retained: %+v",pending)}
+	var saved PendingJob
+	found,err:=journal.GetJSON("pending_job",&saved)
+	if err!=nil||!found||len(saved.PendingProgress)!=1||saved.PendingProgress[0].MessageID!=pending.PendingProgress[0].MessageID{
+		t.Fatalf("encrypted progress queue not durable: found=%t saved=%+v err=%v",found,saved,err)
+	}
+	firstID:=saved.PendingProgress[0].MessageID
+	if err:=journal.Close();err!=nil{t.Fatal(err)}
+	journal,err=agentstate.Open(journalPath,journalKey)
+	if err!=nil{t.Fatal(err)}
 	defer journal.Close()
-	client := &Client{
-		cfg: Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:pending},
-		http: server.Client(),
-		journal: journal,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.reportJobProgress(ctx, pending, "preparing", "The Agent accepted the job and is preparing execution."); err == nil {
-		t.Fatal("unavailable HTTPS fallback unexpectedly acknowledged progress")
-	}
-	if len(pending.PendingProgress) != 1 || pending.ProgressSequence != 1 {
-		t.Fatalf("progress event was not retained after failed fallback: %+v", pending)
-	}
 	var recovered PendingJob
-	found, err := journal.GetJSON("pending_job", &recovered)
-	if err != nil || !found || len(recovered.PendingProgress) != 1 ||
-		recovered.PendingProgress[0].MessageID != pending.PendingProgress[0].MessageID {
-		t.Fatalf("encrypted progress queue was not durable: found=%t recovered=%+v err=%v", found, recovered, err)
+	found,err=journal.GetJSON("pending_job",&recovered)
+	if err!=nil||!found||len(recovered.PendingProgress)!=1||recovered.PendingProgress[0].MessageID!=firstID{
+		t.Fatalf("pending progress did not survive restart: found=%t recovered=%+v err=%v",found,recovered,err)
 	}
-	reject = false
-	if err := client.flushPendingJobProgress(ctx, pending); err != nil {
-		t.Fatalf("replay pending progress through HTTPS fallback: %v", err)
-	}
-	if len(pending.PendingProgress) != 0 || requests != 2 {
-		t.Fatalf("progress queue was not retired after acknowledgement: queue=%+v requests=%d", pending.PendingProgress, requests)
-	}
-	recovered = PendingJob{}
-	if found, err := journal.GetJSON("pending_job", &recovered); err != nil || !found || len(recovered.PendingProgress) != 0 {
-		t.Fatalf("acknowledged progress was not retired from journal: found=%t recovered=%+v err=%v", found, recovered, err)
-	}
-}
-
-
-func TestAgentRestartReplaysProgressBeforeTerminalResultAndRetiresJournal(t *testing.T) {
-	const deviceID = "33333333-3333-4333-8333-333333333333"
-	const jobID = "22222222-2222-4222-8222-222222222222"
-	const claimID = "44444444-4444-4444-8444-444444444444"
-	const progressMessageID = "11111111-1111-4111-8111-111111111111"
-	const resultMessageID = "55555555-5555-4555-8555-555555555555"
-	journalPath := filepath.Join(t.TempDir(), "agent-restart-recovery.db")
-	journalKey := bytes.Repeat([]byte{0x39}, 32)
-	journal, err := agentstate.Open(journalPath, journalKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending := &PendingJob{
-		ID: jobID,
-		ClaimID: claimID,
-		Action: "inventory.refresh",
-		Attempt: 1,
-		Phase: "reporting",
-		Status: "succeeded",
-		Result: map[string]any{"message":"Inventory refreshed"},
-		NATSResultMessageID: resultMessageID,
-		ProgressSequence: 1,
-		PendingProgress: []PendingJobProgress{
-			{MessageID:progressMessageID,Sequence:1,Stage:"reporting",Message:"Execution returned an outcome; preparing the result report."},
-		},
-	}
-	if err := journal.PutJSON("pending_job", pending); err != nil {
-		journal.Close()
-		t.Fatal(err)
-	}
-	if err := journal.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	var requestOrder []string
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch r.URL.Path {
-		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress":
-			if r.Method != http.MethodPost {
-				t.Errorf("progress method=%s, want POST", r.Method)
-			}
-			var progress agentNATSJobProgressMessage
-			if err := json.NewDecoder(r.Body).Decode(&progress); err != nil {
-				t.Errorf("decode replayed progress: %v", err)
-				http.Error(w, "invalid progress", http.StatusBadRequest)
-				return
-			}
-			if progress.MessageID != progressMessageID || progress.JobID != jobID ||
-				progress.ClaimID != claimID || progress.DeviceID != deviceID || progress.Sequence != 1 {
-				t.Errorf("replayed progress identity changed: %+v", progress)
-			}
-			requestOrder = append(requestOrder, "progress")
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":progress.Sequence})
-		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
-			if r.Method != http.MethodPost {
-				t.Errorf("result method=%s, want POST", r.Method)
-			}
-			var result map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
-				t.Errorf("decode replayed terminal result: %v", err)
-				http.Error(w, "invalid result", http.StatusBadRequest)
-				return
-			}
-			if result["claim_id"] != claimID || result["status"] != "succeeded" {
-				t.Errorf("terminal result identity/outcome changed: %#v", result)
-			}
-			requestOrder = append(requestOrder, "result")
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"already_recorded"}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer httpServer.Close()
-
-	// Reopen the encrypted journal to simulate an Agent process restart.
-	restartedJournal, err := agentstate.Open(journalPath, journalKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restartedJournal.Close()
-	var recovered PendingJob
-	found, err := restartedJournal.GetJSON("pending_job", &recovered)
-	if err != nil || !found {
-		t.Fatalf("recover pending job after restart: found=%t err=%v", found, err)
-	}
-	client := &Client{
-		cfg: Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
-		http: httpServer.Client(),
-		journal: restartedJournal,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.resumePendingJob(ctx); err != nil {
-		t.Fatalf("resume pending job after restart: %v", err)
-	}
-	if len(requestOrder) != 2 || requestOrder[0] != "progress" || requestOrder[1] != "result" {
-		t.Fatalf("recovery request order=%v; want [progress result]", requestOrder)
-	}
-	if client.cfg.PendingJob != nil {
-		t.Fatalf("pending job remained after acknowledged recovery: %+v", client.cfg.PendingJob)
+	reject=false
+	client=makeClient(journal,&recovered)
+	if err:=client.flushPendingJobProgress(ctx,&recovered);err!=nil{t.Fatalf("replay progress over NATS: %v",err)}
+	if len(recovered.PendingProgress)!=0||requests!=2||httpRequests!=0{
+		t.Fatalf("progress queue=%+v NATS attempts=%d HTTPS requests=%d",recovered.PendingProgress,requests,httpRequests)
 	}
 	var cleared PendingJob
-	found, err = restartedJournal.GetJSON("pending_job", &cleared)
-	if err != nil || found {
-		t.Fatalf("encrypted pending-job journal remained after recovery: found=%t err=%v", found, err)
+	if found,err:=journal.GetJSON("pending_job",&cleared);err!=nil||!found||len(cleared.PendingProgress)!=0{
+		t.Fatalf("acknowledged progress not retired from journal: found=%t recovered=%+v err=%v",found,cleared,err)
 	}
 }
 
-
-func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplay(t *testing.T) {
-	const deviceID = "33333333-3333-4333-8333-333333333333"
-	const jobID = "22222222-2222-4222-8222-222222222222"
-	const claimID = "44444444-4444-4444-8444-444444444444"
-	const progressMessageID = "11111111-1111-4111-8111-111111111111"
-	journalPath := filepath.Join(t.TempDir(), "agent-execution-restart.db")
-	journalKey := bytes.Repeat([]byte{0x4a}, 32)
-	journal, err := agentstate.Open(journalPath, journalKey)
-	if err != nil {
-		t.Fatal(err)
+func TestAgentRestartReplaysProgressBeforeTerminalResultOverNATS(t *testing.T) {
+	const deviceID="33333333-3333-4333-8333-333333333333"
+	const jobID="22222222-2222-4222-8222-222222222222"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const progressMessageID="11111111-1111-4111-8111-111111111111"
+	const resultMessageID="55555555-5555-4555-8555-555555555555"
+	journalPath:=filepath.Join(t.TempDir(),"agent-restart-recovery.db")
+	journalKey:=bytes.Repeat([]byte{0x39},32)
+	journal,err:=agentstate.Open(journalPath,journalKey)
+	if err!=nil{t.Fatal(err)}
+	pending:=&PendingJob{
+		ID:jobID,ClaimID:claimID,Action:"inventory.refresh",Attempt:1,
+		Phase:"reporting",Status:"succeeded",Result:map[string]any{"message":"Inventory refreshed"},
+		NATSResultMessageID:resultMessageID,ProgressSequence:1,
+		PendingProgress:[]PendingJobProgress{{MessageID:progressMessageID,Sequence:1,Stage:"reporting",Message:"Execution returned an outcome; preparing the result report."}},
 	}
-	pending := &PendingJob{
-		ID: jobID,
-		ClaimID: claimID,
-		Action: "inventory.refresh",
-		Attempt: 1,
-		Phase: "executing",
-		HeartbeatSequence: 4,
-		ProgressSequence: 1,
-		PendingProgress: []PendingJobProgress{
-			{MessageID:progressMessageID,Sequence:1,Stage:"executing",Message:"The requested action is executing."},
-		},
-	}
-	if err := journal.PutJSON("pending_job", pending); err != nil {
-		journal.Close()
-		t.Fatal(err)
-	}
-	if err := journal.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	var order []string
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch r.URL.Path {
-		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress":
-			var progress agentNATSJobProgressMessage
-			if err := json.NewDecoder(r.Body).Decode(&progress); err != nil {
-				t.Errorf("decode interrupted progress: %v", err)
-				http.Error(w, "invalid progress", http.StatusBadRequest)
-				return
-			}
-			if progress.MessageID!=progressMessageID||progress.ClaimID!=claimID||progress.Sequence!=1 {
-				t.Errorf("interrupted progress identity changed: %+v",progress)
-			}
-			order=append(order,"progress")
-			w.Header().Set("Content-Type","application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":progress.Sequence})
-		case "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result":
-			var result struct{
-				ClaimID string `json:"claim_id"`
-				Status string `json:"status"`
-				Error string `json:"error"`
-				Result map[string]any `json:"result"`
-			}
-			if err:=json.NewDecoder(r.Body).Decode(&result);err!=nil{
-				t.Errorf("decode interrupted terminal result: %v",err)
-				http.Error(w,"invalid result",http.StatusBadRequest)
-				return
-			}
-			if result.ClaimID!=claimID||result.Status!="indeterminate"||result.Error!="agent_interrupted_outcome_unknown"||
-				!strings.Contains(fmt.Sprint(result.Result["message"]),"indeterminate")||
-				!strings.Contains(fmt.Sprint(result.Result["message"]),"not automatically repeated"){
-				t.Errorf("restart did not report uncertain, non-replayed outcome: %+v",result)
-			}
-			order=append(order,"result")
-			w.Header().Set("Content-Type","application/json")
-			_,_=w.Write([]byte(`{"status":"recorded"}`))
-		default:
-			// Any polling or action-specific call would be a replay and is a test failure.
-			t.Errorf("unexpected request during interrupted execution recovery: %s %s",r.Method,r.URL.Path)
-			http.NotFound(w,r)
-		}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	if err:=journal.Close();err!=nil{t.Fatal(err)}
+	httpRequests:=0
+	httpServer:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		httpRequests++;http.Error(w,"Agent Job delivery must not use HTTPS",http.StatusForbidden)
 	}))
 	defer httpServer.Close()
-
+	var order []string
 	restartedJournal,err:=agentstate.Open(journalPath,journalKey)
 	if err!=nil{t.Fatal(err)}
 	defer restartedJournal.Close()
 	var recovered PendingJob
 	found,err:=restartedJournal.GetJSON("pending_job",&recovered)
-	if err!=nil||!found{t.Fatalf("recover executing job: found=%t err=%v",found,err)}
-	if recovered.Phase!="executing"||recovered.HeartbeatSequence!=4||recovered.ProgressSequence!=1{
-		t.Fatalf("recovered execution journal lost state: %+v",recovered)
-	}
+	if err!=nil||!found{t.Fatalf("recover pending Job: found=%t err=%v",found,err)}
 	client:=&Client{
 		cfg:Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
-		http:httpServer.Client(),
-		journal:restartedJournal,
+		http:httpServer.Client(),journal:restartedJournal,
+		jobProgressNATSOverride:func(_ context.Context,_ *Client,got *PendingJob,event PendingJobProgress)error{
+			if got.ID!=jobID||event.MessageID!=progressMessageID||event.Sequence!=1{t.Fatalf("replayed progress changed: %+v",event)}
+			order=append(order,"progress");return nil
+		},
+		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
+			if got.NATSResultMessageID!=resultMessageID||got.ID!=jobID||got.ClaimID!=claimID||got.Status!="succeeded"{
+				t.Fatalf("replayed terminal result changed: %+v",got)
+			}
+			order=append(order,"result");return nil
+		},
 	}
-	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
-	defer cancel()
-	if err:=client.resumePendingJob(ctx);err!=nil{
-		t.Fatalf("reconcile interrupted execution after restart: %v",err)
-	}
-	if len(order)!=2||order[0]!="progress"||order[1]!="result"{
-		t.Fatalf("interrupted execution recovery order=%v; want [progress result]",order)
-	}
-	if client.cfg.PendingJob!=nil{
-		t.Fatalf("completed uncertain-outcome report left a pending job: %+v",client.cfg.PendingJob)
-	}
-	var remaining PendingJob
-	if found,err:=restartedJournal.GetJSON("pending_job",&remaining);err!=nil||found{
-		t.Fatalf("interrupted executing journal not retired after acknowledged result: found=%t err=%v",found,err)
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	if err:=client.resumePendingJob(ctx);err!=nil{t.Fatalf("resume pending Job after restart: %v",err)}
+	if len(order)!=2||order[0]!="progress"||order[1]!="result"{t.Fatalf("NATS recovery order=%v; want [progress result]",order)}
+	if httpRequests!=0||client.cfg.PendingJob!=nil{t.Fatalf("HTTPS requests=%d pending=%+v",httpRequests,client.cfg.PendingJob)}
+	var cleared PendingJob
+	if found,err:=restartedJournal.GetJSON("pending_job",&cleared);err!=nil||found{
+		t.Fatalf("encrypted pending Job journal remained after NATS ACKs: found=%t err=%v",found,err)
 	}
 }
 
+func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplayOverNATS(t *testing.T) {
+	const deviceID="33333333-3333-4333-8333-333333333333"
+	const jobID="22222222-2222-4222-8222-222222222222"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const progressMessageID="11111111-1111-4111-8111-111111111111"
+	journalPath:=filepath.Join(t.TempDir(),"agent-execution-restart.db")
+	journalKey:=bytes.Repeat([]byte{0x4a},32)
+	journal,err:=agentstate.Open(journalPath,journalKey)
+	if err!=nil{t.Fatal(err)}
+	pending:=&PendingJob{
+		ID:jobID,ClaimID:claimID,Action:"inventory.refresh",Attempt:1,
+		Phase:"executing",HeartbeatSequence:4,ProgressSequence:1,
+		PendingProgress:[]PendingJobProgress{{MessageID:progressMessageID,Sequence:1,Stage:"executing",Message:"The requested action is executing."}},
+	}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	if err:=journal.Close();err!=nil{t.Fatal(err)}
+	httpRequests:=0
+	httpServer:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		httpRequests++;http.Error(w,"Agent Job recovery must not use HTTPS",http.StatusForbidden)
+	}))
+	defer httpServer.Close()
+	journal,err=agentstate.Open(journalPath,journalKey)
+	if err!=nil{t.Fatal(err)}
+	defer journal.Close()
+	var recovered PendingJob
+	found,err:=journal.GetJSON("pending_job",&recovered)
+	if err!=nil||!found||recovered.Phase!="executing"||recovered.HeartbeatSequence!=4||recovered.ProgressSequence!=1{
+		t.Fatalf("recovered execution journal changed: found=%t pending=%+v err=%v",found,recovered,err)
+	}
+	var order []string
+	client:=&Client{
+		cfg:Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
+		http:httpServer.Client(),journal:journal,
+		jobProgressNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob,event PendingJobProgress)error{
+			if event.MessageID!=progressMessageID||event.ClaimID!="" && event.ClaimID!=claimID{t.Fatalf("interrupted progress changed: %+v",event)}
+			order=append(order,"progress");return nil
+		},
+		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
+			if got.Status!="indeterminate"||got.Error!="agent_interrupted_outcome_unknown"||
+				!strings.Contains(fmt.Sprint(got.Result["message"]),"indeterminate")||
+				!strings.Contains(fmt.Sprint(got.Result["message"]),"not automatically repeated"){
+				t.Fatalf("restart result does not preserve the unknown non-replayed outcome: %+v",got)
+			}
+			order=append(order,"result");return nil
+		},
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	if err:=client.resumePendingJob(ctx);err!=nil{t.Fatalf("reconcile interrupted execution over NATS: %v",err)}
+	if len(order)!=2||order[0]!="progress"||order[1]!="result"{t.Fatalf("recovery order=%v; want [progress result]",order)}
+	if httpRequests!=0||client.cfg.PendingJob!=nil{t.Fatalf("HTTPS requests=%d pending=%+v",httpRequests,client.cfg.PendingJob)}
+	var remaining PendingJob
+	if found,err:=journal.GetJSON("pending_job",&remaining);err!=nil||found{t.Fatalf("interrupted execution journal not cleared after NATS ACK: found=%t err=%v",found,err)}
+}
 
 func TestAgentForceCancelEnvelopeStrictIdentityAndOutcome(t *testing.T) {
 	control:=agentNATSJobForceCancelMessage{
@@ -1025,149 +895,89 @@ func TestAgentForceCancelTargetsOnlyMatchingActiveClaim(t *testing.T) {
 
 
 func TestAgentForceCancelDuringStartingPhasePreventsExecutionAndWaitsForNATSOutcomeAck(t *testing.T) {
-	const deviceID = "55555555-5555-4555-8555-555555555555"
-	const jobID = "33333333-3333-4333-8333-333333333333"
-	const claimID = "44444444-4444-4444-8444-444444444444"
-	const requestID = "22222222-2222-4222-8222-222222222222"
-	const messageID = "11111111-1111-4111-8111-111111111111"
-	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "force-cancel-starting.db"), bytes.Repeat([]byte{0x19}, 32))
-	if err != nil {
-		t.Fatal(err)
+	const deviceID="55555555-5555-4555-8555-555555555555"
+	const jobID="33333333-3333-4333-8333-333333333333"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const requestID="22222222-2222-4222-8222-222222222222"
+	const messageID="11111111-1111-4111-8111-111111111111"
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-starting.db"),bytes.Repeat([]byte{0x19},32))
+	if err!=nil{t.Fatal(err)};defer journal.Close()
+	pending:=&PendingJob{ID:jobID,ClaimID:claimID,Action:"patch.install",Attempt:1,Phase:"starting"}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:messageID,RequestID:requestID,JobID:jobID,ClaimID:claimID,DeviceID:deviceID,
+		Reason:"Prevent pending instruction",RequestedAt:time.Now().UTC(),
 	}
-	defer journal.Close()
-	pending := &PendingJob{ID: jobID, ClaimID: claimID, Action: "patch.install", Attempt: 1, Phase: "starting"}
-	if err := journal.PutJSON("pending_job", pending); err != nil {
-		t.Fatal(err)
+	if _,err:=journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID,control);err!=nil{t.Fatal(err)}
+	httpRequests:=0
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		httpRequests++;http.Error(w,"Agent Job result must not use HTTPS",http.StatusForbidden)
+	}));defer server.Close()
+	var jobResultStatus,jobResultError string
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},
+		http:server.Client(),journal:journal,
+		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
+			jobResultStatus,jobResultError=got.Status,got.Error
+			if got.ClaimID!=claimID{t.Fatalf("wrong claim in terminal NATS result: %+v",got)}
+			return nil
+		},
 	}
-	control := agentNATSJobForceCancelMessage{
-		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobForceCancelType,
-		MessageID: messageID, RequestID: requestID, JobID: jobID, ClaimID: claimID,
-		DeviceID: deviceID, Reason: "Prevent pending instruction", RequestedAt: time.Now().UTC(),
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	if err:=client.processForceCancel(ctx,control);err==nil||!strings.Contains(err.Error(),"NATS session is unavailable"){
+		t.Fatalf("starting-phase Force Cancel=%v; want retained NATS outcome retry",err)
 	}
-	if _, err := journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID, control); err != nil {
-		t.Fatal(err)
-	}
-	var jobResult struct {
-		ClaimID string `json:"claim_id"`
-		Status string `json:"status"`
-		Error string `json:"error"`
-	}
-	jobResultRequests, forceCancelHTTPSRequests := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer force-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result" {
-			jobResultRequests++
-			if err := json.NewDecoder(r.Body).Decode(&jobResult); err != nil {
-				http.Error(w, "invalid job result", http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "force-cancel") {
-			forceCancelHTTPSRequests++
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	client := &Client{cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "force-token", PendingJob: pending}, http: server.Client(), journal: journal}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.processForceCancel(ctx, control); err == nil || !strings.Contains(err.Error(), "NATS session is unavailable") {
-		t.Fatalf("starting-phase Force Cancel = %v; want NATS retry requirement", err)
-	}
-	if jobResult.Status != "cancelled" || jobResult.ClaimID != claimID || jobResult.Error != "force_cancelled" {
-		t.Fatalf("starting-phase job outcome = %+v", jobResult)
-	}
-	if jobResultRequests != 1 || forceCancelHTTPSRequests != 0 {
-		t.Fatalf("job-result HTTPS requests=%d Force Cancel HTTPS requests=%d; want one ordinary job result and no Force Cancel request", jobResultRequests, forceCancelHTTPSRequests)
-	}
-	if client.cfg.PendingJob != nil {
-		t.Fatalf("starting-phase job journal remained after terminal result acknowledgement: %+v", client.cfg.PendingJob)
-	}
+	if jobResultStatus!="cancelled"||jobResultError!="force_cancelled"{t.Fatalf("starting-phase NATS result=%q/%q",jobResultStatus,jobResultError)}
+	if httpRequests!=0{t.Fatalf("ordinary job result used HTTPS %d times",httpRequests)}
+	if client.cfg.PendingJob!=nil{t.Fatalf("acknowledged terminal Job journal remained: %+v",client.cfg.PendingJob)}
 	var tombstone agentNATSJobForceCancelMessage
-	found, err := journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID, &tombstone)
-	if err != nil || !found || tombstone != control {
-		t.Fatalf("Force Cancel tombstone was not retained pending NATS acknowledgement: found=%t value=%+v err=%v", found, tombstone, err)
-	}
+	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID,&tombstone)
+	if err!=nil||!found||tombstone!=control{t.Fatalf("Force Cancel tombstone not retained pending NATS outcome ACK: found=%t value=%+v err=%v",found,tombstone,err)}
 }
 
 func TestAgentRestartDuringExecutionCannotClaimForceCancelStoppedWithoutProcessProof(t *testing.T) {
-	const deviceID = "55555555-5555-4555-8555-555555555555"
-	const jobID = "33333333-3333-4333-8333-333333333333"
-	const claimID = "44444444-4444-4444-8444-444444444444"
-	const requestID = "22222222-2222-4222-8222-222222222222"
-	const messageID = "11111111-1111-4111-8111-111111111111"
-	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "force-cancel-executing-restart.db"), bytes.Repeat([]byte{0x27}, 32))
-	if err != nil {
-		t.Fatal(err)
+	const deviceID="55555555-5555-4555-8555-555555555555"
+	const jobID="33333333-3333-4333-8333-333333333333"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const requestID="22222222-2222-4222-8222-222222222222"
+	const messageID="11111111-1111-4111-8111-111111111111"
+	journal,err:=agentstate.Open(filepath.Join(t.TempDir(),"force-cancel-executing-restart.db"),bytes.Repeat([]byte{0x27},32))
+	if err!=nil{t.Fatal(err)};defer journal.Close()
+	pending:=&PendingJob{ID:jobID,ClaimID:claimID,Action:"patch.install",Attempt:1,Phase:"executing"}
+	if err:=journal.PutJSON("pending_job",pending);err!=nil{t.Fatal(err)}
+	control:=agentNATSJobForceCancelMessage{
+		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelType,
+		MessageID:messageID,RequestID:requestID,JobID:jobID,ClaimID:claimID,DeviceID:deviceID,
+		Reason:"Terminate interrupted execution",RequestedAt:time.Now().UTC(),
 	}
-	defer journal.Close()
-	pending := &PendingJob{ID: jobID, ClaimID: claimID, Action: "patch.install", Attempt: 1, Phase: "executing"}
-	if err := journal.PutJSON("pending_job", pending); err != nil {
-		t.Fatal(err)
+	if _,err:=journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID,control);err!=nil{t.Fatal(err)}
+	httpRequests:=0
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		httpRequests++;http.Error(w,"Agent Job result must not use HTTPS",http.StatusForbidden)
+	}));defer server.Close()
+	var jobStatus,jobError string
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},
+		http:server.Client(),journal:journal,
+		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
+			jobStatus,jobError=got.Status,got.Error
+			if got.ClaimID!=claimID{t.Fatalf("wrong claim in interrupted NATS result: %+v",got)}
+			return nil
+		},
 	}
-	control := agentNATSJobForceCancelMessage{
-		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobForceCancelType,
-		MessageID: messageID, RequestID: requestID, JobID: jobID, ClaimID: claimID,
-		DeviceID: deviceID, Reason: "Terminate interrupted execution", RequestedAt: time.Now().UTC(),
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+	if err:=client.processForceCancel(ctx,control);err==nil||!strings.Contains(err.Error(),"NATS session is unavailable"){
+		t.Fatalf("reconcile Force Cancel after execution restart=%v; want retained NATS outcome retry",err)
 	}
-	if _, err := journal.PutJSONIfAbsent(agentNATSForceCancelKeyPrefix+requestID, control); err != nil {
-		t.Fatal(err)
+	if jobStatus!="indeterminate"||jobError!="force_cancel_process_state_unknown"{
+		t.Fatalf("restart result=%q/%q; want indeterminate/force_cancel_process_state_unknown",jobStatus,jobError)
 	}
-	var jobStatus, jobError string
-	jobResultRequests, forceCancelHTTPSRequests := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer force-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result" {
-			jobResultRequests++
-			var result struct {
-				ClaimID string `json:"claim_id"`
-				Status string `json:"status"`
-				Error string `json:"error"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
-				http.Error(w, "invalid job result", http.StatusBadRequest)
-				return
-			}
-			jobStatus, jobError = result.Status, result.Error
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "force-cancel") {
-			forceCancelHTTPSRequests++
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	client := &Client{cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "force-token", PendingJob: pending}, http: server.Client(), journal: journal}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.processForceCancel(ctx, control); err == nil || !strings.Contains(err.Error(), "NATS session is unavailable") {
-		t.Fatalf("reconcile Force Cancel after execution restart = %v; want NATS retry requirement", err)
-	}
-	if jobStatus != "indeterminate" || jobError != "force_cancel_process_state_unknown" {
-		t.Fatalf("restart terminal job result = %q/%q; want indeterminate/force_cancel_process_state_unknown", jobStatus, jobError)
-	}
-	if jobResultRequests != 1 || forceCancelHTTPSRequests != 0 {
-		t.Fatalf("job-result HTTPS requests=%d Force Cancel HTTPS requests=%d; want one ordinary job result and no Force Cancel request", jobResultRequests, forceCancelHTTPSRequests)
-	}
-	if client.cfg.PendingJob != nil {
-		t.Fatalf("uncertain execution journal not retired after terminal result acknowledgement: %+v", client.cfg.PendingJob)
-	}
+	if httpRequests!=0{t.Fatalf("ordinary job result used HTTPS %d times",httpRequests)}
+	if client.cfg.PendingJob!=nil{t.Fatalf("acknowledged terminal Job journal remained: %+v",client.cfg.PendingJob)}
 	var recovered agentNATSJobForceCancelMessage
-	found, err := journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID, &recovered)
-	if err != nil || !found || recovered != control {
-		t.Fatalf("Force Cancel tombstone not retained after NATS outcome unavailable: found=%t err=%v", found, err)
-	}
+	found,err:=journal.GetJSON(agentNATSForceCancelKeyPrefix+requestID,&recovered)
+	if err!=nil||!found||recovered!=control{t.Fatalf("Force Cancel tombstone not retained pending NATS result ACK: found=%t err=%v",found,err)}
 }
 
 func TestAgentNATSDeviceHeartbeatEnvelopeAndAcknowledgementAreStrict(t *testing.T) {
