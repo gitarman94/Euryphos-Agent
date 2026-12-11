@@ -180,12 +180,7 @@ func (c *Client) ensureNATSBootstrapDeviceCertificate(bootstrapToken string) err
 	if chainPEM, exists, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes); err != nil {
 		return fmt.Errorf("inspect stored endpoint certificate: %w", err)
 	} else if exists {
-		crlPath, err := endpointDeviceServerCRLPath(c.configPath)
-	if err != nil { return fmt.Errorf("resolve protected Server CRL path: %w", err) }
-	if err := installNATSBootstrapServerCRL(crlPath, result); err != nil {
-		return fmt.Errorf("persist verified Server CRL from NATS certificate bootstrap: %w", err)
-	}
-	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
+		if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
 			return fmt.Errorf("stored endpoint certificate failed validation; refusing silent replacement: %w", err)
 		}
 		return nil
