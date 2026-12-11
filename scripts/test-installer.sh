@@ -134,6 +134,10 @@ if [[ "${FAKE_AGENT_MODE:-success}" == "fail" ]]; then
   echo "simulated NATS bootstrap outage" >&2
   exit 96
 fi
+if [[ "${FAKE_AGENT_MODE:-success}" == "reject-credential" ]]; then
+  echo "simulated Server rejection of the NATS bootstrap credential" >&2
+  exit 99
+fi
 
 config_dir="$(dirname "$config")"
 device_id="3d2f1e5a-4b6c-4d8e-9f10-112233445566"
@@ -231,7 +235,18 @@ fi
 grep -Fq 'nats-bootstrap=yes token-present=1' "$root/agent-invocations.log" || fail "failure case did not attempt NATS bootstrap"
 pass "NATS bootstrap failure is fail-closed; Agent service is not enabled or started"
 
-# Case 3: recover after device allocation/key+CSR persistence but before cert issuance.
+# Case 3: a Server-rejected bootstrap credential must not leave a runnable Agent.
+root="$(make_case rejected-credential)"
+if run_install "$root" reject-credential "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1; then
+  fail "rejected NATS bootstrap credential unexpectedly produced a successful install"
+fi
+[[ ! -f "$root/state/active" && ! -f "$root/state/enabled" ]] || fail "Agent service was enabled/started after bootstrap credential rejection"
+[[ ! -e "$root/opt/euryphos-agent/current" ]] || fail "rejected bootstrap credential left a live current-version link"
+grep -Fq 'nats-bootstrap=yes token-present=1' "$root/agent-invocations.log" || fail "rejection case did not use explicit NATS bootstrap"
+grep -Fq 'simulated Server rejection of the NATS bootstrap credential' "$root/output.log" || fail "rejection case did not preserve the Server rejection diagnostic"
+pass "Server-rejected NATS bootstrap credentials fail closed before Agent service activation"
+
+# Case 4: recover after device allocation/key+CSR persistence but before cert issuance.
 root="$(make_case cert-missing-interruption)"
 if run_install "$root" partial "$BOOTSTRAP_SECRET" >"$root/first.log" 2>&1; then
   fail "simulated pre-certificate interruption unexpectedly succeeded"

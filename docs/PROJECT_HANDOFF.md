@@ -75,7 +75,7 @@ Agent issues #47 (staged certificate renewal) and #48 (indeterminate interrupted
 - macOS is deferred. Existing cross-builds are build checks, not proof of runtime support.
 - Linux installer/service/key permissions and actual Windows service/DPAPI lifecycle require host tests. Linux local state uses owner-only directories/files; Windows uses service-identity DPAPI.
 - The Linux installer now selects NATS bootstrap and requires explicit broker trust settings; Server #22 still tracks required broker activation. Public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
-- Current CI evidence includes Go tests/vet/builds, native Windows process-tree tests, FOSS SBOM/license/vulnerability checks, pinned-NATS integration and the new isolated installer failure/retry/interruption harness. CI does not replace disposable full Debian 13 VM/bare-metal or real Windows qualification; Proxmox LXC results remain a separate compatibility class.
+- Current CI evidence includes Go tests/vet/builds, native Windows process-tree tests, FOSS SBOM/license/vulnerability checks, pinned-NATS integration and the new isolated installer failure/retry/interruption/credential-rejection harness. CI does not replace disposable full Debian 13 VM/bare-metal or real Windows qualification; Proxmox LXC results remain a separate compatibility class.
 
 ## Source map
 

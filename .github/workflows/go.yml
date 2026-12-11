@@ -39,7 +39,7 @@ jobs:
         
       - name: Check Agent installer qualification harness syntax
         run: bash -n scripts/test-installer.sh
-      - name: Exercise first install, NATS failure and interrupted enrollment recovery
+      - name: Exercise first install, NATS failure, credential rejection and interrupted enrollment recovery
         run: sudo bash scripts/test-installer.sh
 
       - name: Check supply-chain script syntax
