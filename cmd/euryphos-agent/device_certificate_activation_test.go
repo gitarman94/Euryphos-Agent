@@ -75,10 +75,8 @@ func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *
 		t.Fatalf("rotation endpoint calls activation=%d finalize=%d rollback=%d",
 			fixture.activationCalls, fixture.finalizeCalls, fixture.rollbackCalls)
 	}
-	for _, header := range fixture.authHeaders {
-		if header != "" {
-			t.Fatalf("certificate rotation request included bearer authorization: %q", header)
-		}
+	if fixture.client.cfg.AgentAPIURL != "" || fixture.client.agentHTTP != nil {
+		t.Fatal("certificate rotation unexpectedly configured an Agent HTTPS endpoint or client")
 	}
 	for _, path := range func() []string {
 		key, csr, chain, metadata, err := endpointDeviceCertificateRenewalPaths(fixture.client.configPath)
