@@ -1606,3 +1606,65 @@ func TestAgentNATSJobClaimEmptyAndExpiredResponsesClearRequestID(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentNATSJobClaimResolutionUsesStrictCorrelatedEnvelope(t *testing.T) {
+	request := agentNATSJobClaimResolutionRequest{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobClaimResolutionRequestType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		DeviceID: "22222222-2222-4222-8222-222222222222",
+		JobID: "33333333-3333-4333-8333-333333333333",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		RequestedAt: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
+	}
+	payload, err := encodeAgentNATSJobClaimResolutionRequest(request)
+	if err != nil {
+		t.Fatalf("encode claim-resolution request: %v", err)
+	}
+	decoded, err := decodeAgentNATSJobClaimResolutionRequest(payload)
+	if err != nil || decoded != request {
+		t.Fatalf("decode claim-resolution request = %+v, err=%v; want %+v", decoded, err, request)
+	}
+	unknown := bytes.TrimSuffix(payload, []byte("}"))
+	unknown = append(unknown, []byte(`,"unexpected":true}`)...)
+	if _, err := decodeAgentNATSJobClaimResolutionRequest(unknown); err == nil {
+		t.Fatal("claim-resolution request accepted an unknown field")
+	}
+	if _, err := decodeAgentNATSJobClaimResolutionRequest(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("claim-resolution request accepted trailing JSON")
+	}
+
+	ack := agentNATSJobClaimResolutionAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSJobClaimResolutionAckType,
+		MessageID: request.MessageID,
+		DeviceID: request.DeviceID,
+		JobID: request.JobID,
+		ClaimID: request.ClaimID,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		JournalAction: "retire_if_not_started",
+	}
+	ackPayload, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedAck, err := decodeAgentNATSJobClaimResolutionAck(ackPayload)
+	if err != nil {
+		t.Fatalf("decode valid claim-resolution acknowledgement: %v", err)
+	}
+	if err := validateAgentNATSJobClaimResolutionCorrelation(decodedAck, request); err != nil {
+		t.Fatalf("valid claim-resolution correlation rejected: %v", err)
+	}
+	decodedAck.ClaimID = "55555555-5555-4555-8555-555555555555"
+	if err := validateAgentNATSJobClaimResolutionCorrelation(decodedAck, request); err == nil {
+		t.Fatal("claim-resolution acknowledgement with mismatched claim identity was accepted")
+	}
+	ack.JournalAction = "retire"
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusConflict
+	ack.Error = "claim_conflict"
+	if err := validateAgentNATSJobClaimResolutionAck(ack); err == nil {
+		t.Fatal("negative claim-resolution acknowledgement accepted a retirement action")
+	}
+}
