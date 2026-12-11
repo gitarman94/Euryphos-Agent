@@ -105,3 +105,16 @@ Safe Mode may report device/recovery identity, health and certificate/client dia
 Implementation must define a separate protected recovery credential, provisioning/rotation/revocation and non-TPM fallback across supported Windows/Linux platforms; dedicated recovery transport/subjects and authorization; persistent fail-closed Agent state machine; integration with staged certificate lifecycle and signed CRL distribution; Server dashboard/API visibility and remediation targeting; and adversarial/restart/replay/race/long-offline tests. Do not turn recovery into arbitrary remote execution. Full OS/root compromise is outside the guarantee of Agent-local enforcement.
 
 Do not implement a blanket 24-hour Agent-side CRL cutoff that strands offline devices. CRL freshness and established-session policy remain separate #107 decisions; stale/unknown status must not be mislabeled as confirmed revocation. Mechanism-level choices (recovery credential, fixed action allowlist, behavior when Server-side revocation data is stale, and emergency trust-anchor recovery) remain open and must be resolved before implementing the protocol.
+
+## Agent security requirements: PKI, PQC and protective states
+
+The Agent must implement the cross-repository [Security, PKI and post-quantum cryptography blueprint](https://github.com/gitarman94/Euryphos#security-pki-and-post-quantum-cryptography-blueprint) as a mandatory design constraint. It must not claim FIPS validation or government authorization based only on using an approved algorithm.
+
+- Preserve Agent-generated unique device private keys and per-device certificates. Keep the exceptional recovery credential and trust hierarchy independent of the normal device certificate and issuing intermediate.
+- Prefer non-exportable hardware-backed key storage where available and qualified; provide a documented least-privilege software-protected fallback. Assume a live OS/root compromise may invoke keys even if they are non-exportable.
+- Support versioned, policy-controlled cryptographic profiles and crypto-agile protocol/certificate handling. PQC requirements must distinguish ML-KEM key establishment from ML-DSA/SLH-DSA signatures. Do not add proprietary crypto or silently downgrade when the Server requires PQ/hybrid mode.
+- Validate TLS/NATS, certificate-chain, update-signature, recovery-authentication and platform-library support separately. Protect signed updates and recovery artifacts against replay, substitution and rollback.
+- Persist Certificate Recovery Safe Mode and Device Protective Mode independently across service restarts/upgrades/reboots as specified by the approved policy. Safe Mode permits only fixed-purpose, Server-authorized recovery operations; Protective Mode enforces the configured containment profile. Both require authenticated release, bounded behavior, audit and tested rollback/recovery.
+- Treat TPM, Secure Boot, OS firewall, user-session lock and BIOS/UEFI controls as platform-specific capabilities. Report support and enforcement evidence accurately; never imply that Agent-local controls defeat a fully privileged OS attacker.
+- Provide tests for crypto negotiation, downgrade rejection, key protection, certificate expiry/revocation, recovery hierarchy failure, replay/rollback, offline recovery, Protective Mode persistence and platform-specific failure handling.
+
