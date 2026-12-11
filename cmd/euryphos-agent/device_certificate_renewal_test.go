@@ -3,14 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +20,6 @@ import (
 
 type endpointRenewalTestFixture struct {
 	client                 *Client
-	server                 *httptest.Server
 	deviceID               string
 	activeKey              []byte
 	activeChain            []byte
@@ -29,11 +27,8 @@ type endpointRenewalTestFixture struct {
 	response               endpointDeviceCertificateRenewalResponse
 	status                 int
 	errorCode              string
-	requests               int
 	stageRequests          int
 	requestCSRs            []string
-	authHeaders            []string
-	clientCertFingerprints []string
 	activationCalls        int
 	finalizeCalls          int
 	rollbackCalls          int
@@ -55,7 +50,6 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		ServerURL: "https://unused-server.invalid",
 		DeviceID: deviceID,
 		DeviceToken: "device-token",
-		AgentAPIURL: "https://unused-agent-api.invalid",
 	}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
 		t.Fatal(err)
@@ -121,25 +115,8 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		},
 		status: http.StatusCreated,
 	}
-	fixture.server = httptest.NewUnstartedServer(http.HandlerFunc(fixture.serveHTTP))
-	fixture.server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
-	fixture.server.StartTLS()
-	cfg.AgentAPIURL = fixture.server.URL
-	baseClient := fixture.server.Client()
-	baseTransport, ok := baseClient.Transport.(*http.Transport)
-	if !ok || baseTransport.TLSClientConfig == nil {
-		t.Fatal("test server did not provide a TLS HTTP transport")
-	}
-	mtlsTransport := baseTransport.Clone()
-	mtlsTransport.TLSClientConfig = baseTransport.TLSClientConfig.Clone()
-	activeClientCertificate, err := tls.X509KeyPair(activeChain, activeKey)
-	if err != nil {
-		t.Fatalf("load active device mTLS identity: %v", err)
-	}
-	mtlsTransport.TLSClientConfig.Certificates = []tls.Certificate{activeClientCertificate}
 	fixture.client = &Client{
 		cfg: cfg,
-		agentHTTP: &http.Client{Transport: mtlsTransport, Timeout: 10 * time.Second},
 		serverCRLRefreshOverride: func(context.Context) error { return nil },
 		configPath: configPath,
 	}
@@ -159,84 +136,50 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		response.Idempotent = fixture.stageRequests > 1
 		return response, nil
 	}
-	fixture.client.deviceCertificateRotationHTTPClient = func(rotationConfig Config) (*http.Client, error) {
-		keyPEM, err := os.ReadFile(rotationConfig.DevicePrivateKeyFile)
-		if err != nil { return nil, err }
-		chainPEM, err := os.ReadFile(rotationConfig.DeviceCertificateFile)
-		if err != nil { return nil, err }
-		pair, err := tls.X509KeyPair(chainPEM, keyPEM)
-		if err != nil { return nil, err }
-		base := fixture.server.Client()
-		baseTransport, ok := base.Transport.(*http.Transport)
-		if !ok || baseTransport.TLSClientConfig == nil {
-			return nil, errors.New("test TLS transport is unavailable")
+	fixture.client.deviceCertificateRotationNATSOverride = func(
+		_ context.Context, _ *Client, operation, rotationID, reason string, proofKey []byte,
+	) (endpointDeviceCertificateRotationAPIResponse, error) {
+		if rotationID != fixture.response.RotationID {
+			return endpointDeviceCertificateRotationAPIResponse{}, errors.New("rotation ID does not match staged response")
 		}
-		transport := baseTransport.Clone()
-		transport.TLSClientConfig = baseTransport.TLSClientConfig.Clone()
-		transport.TLSClientConfig.Certificates = []tls.Certificate{pair}
-		transport.TLSClientConfig.GetClientCertificate = nil
-		return &http.Client{Transport: transport, Timeout: 10 * time.Second}, nil
+		var expectedKey, expectedChain []byte
+		switch operation {
+		case "activation":
+			expectedKey, expectedChain = fixture.stagedKey, []byte(fixture.response.CertificateChainPEM)
+		case "finalize":
+			expectedKey, expectedChain = fixture.stagedKey, []byte(fixture.response.CertificateChainPEM)
+		case "rollback":
+			expectedKey, expectedChain = fixture.activeKey, fixture.activeChain
+		default:
+			return endpointDeviceCertificateRotationAPIResponse{}, errors.New("unexpected NATS certificate rotation operation")
+		}
+		if !bytes.Equal(proofKey, expectedKey) {
+			return endpointDeviceCertificateRotationAPIResponse{}, errors.New("NATS certificate rotation used the wrong proof key")
+		}
+		if err := validateEndpointDeviceCertificate(fixture.deviceID, proofKey, expectedChain, time.Now().UTC()); err != nil {
+			return endpointDeviceCertificateRotationAPIResponse{}, fmt.Errorf("validate NATS proof key: %w", err)
+		}
+		switch operation {
+		case "activation":
+			fixture.activationCalls++
+			return endpointDeviceCertificateRotationAPIResponse{
+				Status: "activated", DeviceID: fixture.deviceID, RotationID: rotationID,
+				FingerprintSHA256: fixture.response.FingerprintSHA256,
+				RollbackDeadline: time.Now().UTC().Add(30*time.Minute).Format(time.RFC3339Nano),
+			}, nil
+		case "rollback":
+			fixture.rollbackCalls++
+			return endpointDeviceCertificateRotationAPIResponse{
+				Status: "rolled_back", DeviceID: fixture.deviceID, RotationID: rotationID,
+			}, nil
+		default:
+			fixture.finalizeCalls++
+			return endpointDeviceCertificateRotationAPIResponse{
+				Status: "finalized", DeviceID: fixture.deviceID, RotationID: rotationID,
+			}, nil
+		}
 	}
-	t.Cleanup(fixture.server.Close)
 	return fixture
-}
-
-func (f *endpointRenewalTestFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	f.requests++
-	prefix := "/api/v1/devices/" + f.deviceID + "/identity/certificate/"
-	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, prefix) {
-		http.Error(w, "unexpected request", http.StatusNotFound)
-		return
-	}
-	f.authHeaders = append(f.authHeaders, r.Header.Get("Authorization"))
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
-		http.Error(w, "device mTLS certificate required", http.StatusUnauthorized)
-		return
-	}
-	presented := endpointCertificateFingerprint(r.TLS.PeerCertificates[0])
-	f.clientCertFingerprints = append(f.clientCertFingerprints, presented)
-	var body struct {
-		RotationID string `json:"rotation_id"`
-		Reason string `json:"reason"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RotationID != f.response.RotationID {
-		http.Error(w, "invalid rotation request", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	switch strings.TrimPrefix(r.URL.Path, prefix) {
-	case "activation":
-		f.activationCalls++
-		if !strings.EqualFold(presented, f.response.FingerprintSHA256) {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error":"replacement_certificate_proof_of_possession_required"})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":"activated","device_id":f.deviceID,"rotation_id":body.RotationID,
-			"fingerprint_sha256":f.response.FingerprintSHA256,
-			"rollback_deadline":time.Now().UTC().Add(30*time.Minute).Format(time.RFC3339Nano),
-		})
-	case "finalize":
-		f.finalizeCalls++
-		if !strings.EqualFold(presented, f.response.FingerprintSHA256) {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error":"replacement_certificate_required"})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"status":"finalized","device_id":f.deviceID,"rotation_id":body.RotationID})
-	case "rollback":
-		f.rollbackCalls++
-		activeLeaf, err := parseEndpointDeviceCertificateLeaf(f.activeChain)
-		if err != nil || !strings.EqualFold(presented, endpointCertificateFingerprint(activeLeaf)) {
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error":"previous_certificate_proof_of_possession_required"})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"status":"rolled_back","device_id":f.deviceID,"rotation_id":body.RotationID})
-	default:
-		http.Error(w, "unexpected rotation endpoint", http.StatusNotFound)
-	}
 }
 
 func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture) {
@@ -244,9 +187,8 @@ func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture
 	if fixture.stageRequests == 0 {
 		t.Fatal("renewal stage was not sent over the NATS request path")
 	}
-	if len(fixture.authHeaders) != 0 || len(fixture.clientCertFingerprints) != 0 {
-		t.Fatalf("renewal stage unexpectedly used HTTPS/mTLS: authorization=%#v client certificates=%#v",
-			fixture.authHeaders, fixture.clientCertFingerprints)
+	if fixture.client.cfg.AgentAPIURL != "" || fixture.client.agentHTTP != nil {
+		t.Fatal("certificate renewal fixture unexpectedly configured an Agent HTTPS transport")
 	}
 }
 
