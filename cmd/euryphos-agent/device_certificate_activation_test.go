@@ -160,7 +160,7 @@ func TestEndpointDeviceCertificateRotationDoesNotFinalizeWithoutNATSRuntime(t *t
 		t.Fatal("test must exercise the missing-NATS-runtime production path")
 	}
 	err = fixture.client.reconcileEndpointDeviceCertificateRotation(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "previous NATS identity is not connected") {
+	if err == nil || !strings.Contains(err.Error(), "rollback failed: previous identity is not connected for NATS certificate rollback") {
 		t.Fatalf("missing NATS runtime did not prevent finalization and report rollback: %v", err)
 	}
 	restoredKey, err := os.ReadFile(fixture.client.cfg.DevicePrivateKeyFile)
@@ -177,5 +177,12 @@ func TestEndpointDeviceCertificateRotationDoesNotFinalizeWithoutNATSRuntime(t *t
 	if fixture.activationCalls != 1 || fixture.rollbackCalls != 0 || fixture.finalizeCalls != 0 {
 		t.Fatalf("expected activation only while previous NATS identity is unavailable, got activation=%d rollback=%d finalize=%d",
 			fixture.activationCalls, fixture.rollbackCalls, fixture.finalizeCalls)
+	}
+	_, _, _, metadataPath, err := endpointDeviceCertificateRenewalPaths(fixture.client.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(metadataPath); err != nil {
+		t.Fatalf("rotation journal must remain for a later NATS rollback retry: %v", err)
 	}
 }
