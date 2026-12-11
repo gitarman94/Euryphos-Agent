@@ -721,35 +721,33 @@ func (c *Client) cancelActiveJobForControl(control agentNATSJobForceCancelMessag
 }
 
 // reportForceCancelOutcome reports the Agent outcome of a Force Cancel request.
-func (c *Client) reportForceCancelOutcome(ctx context.Context,control agentNATSJobForceCancelMessage,outcome,detail string)error{
-	if c==nil||ctx==nil{return errors.New("Agent Force cancel client and context are required")}
-	result:=agentNATSJobForceCancelResultMessage{
-		ProtocolVersion:agentNATSWorkMessageVersion,Type:agentNATSJobForceCancelResultType,
-		MessageID:control.MessageID,RequestID:control.RequestID,JobID:control.JobID,
-		ClaimID:control.ClaimID,DeviceID:c.cfg.DeviceID,Outcome:outcome,Detail:detail,ReportedAt:time.Now().UTC(),
+func (c *Client) reportForceCancelOutcome(ctx context.Context, control agentNATSJobForceCancelMessage, outcome, detail string) error {
+	if c == nil || ctx == nil {
+		return errors.New("Agent Force cancel client and context are required")
 	}
-	if err:=validateAgentNATSJobForceCancelResult(result);err!=nil{return err}
-	var deliveryErr error
-	if c.natsRuntime!=nil&&c.natsRuntime.Ready(){
-		natsCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
-		deliveryErr=c.sendJobForceCancelResultNATS(natsCtx,result)
-		cancel()
+	if c.journal == nil {
+		return errors.New("Force cancel outcome requires the encrypted Agent journal")
 	}
-	if deliveryErr!=nil||c.natsRuntime==nil||!c.natsRuntime.Ready(){
-		httpCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
-		var ack struct{Status string `json:"status"`}
-		path:="/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+control.JobID+"/force-cancel-result"
-		deliveryErr=c.request(httpCtx,"POST",path,result,&ack,c.cfg.DeviceToken)
-		cancel()
-		if deliveryErr==nil&&ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
-			deliveryErr=errors.New("HTTPS Force cancel acknowledgement has an unsupported status")
-		}
+	result := agentNATSJobForceCancelResultMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSJobForceCancelResultType,
+		MessageID: control.MessageID, RequestID: control.RequestID, JobID: control.JobID,
+		ClaimID: control.ClaimID, DeviceID: c.cfg.DeviceID, Outcome: outcome, Detail: detail,
+		ReportedAt: time.Now().UTC(),
 	}
-	if deliveryErr!=nil{return fmt.Errorf("report Force cancel outcome %s: %w",control.RequestID,deliveryErr)}
-	if c.journal!=nil{
-		if err:=c.journal.Delete(agentNATSForceCancelKeyPrefix+control.RequestID);err!=nil{
-			return fmt.Errorf("retire acknowledged Force cancel tombstone: %w",err)
-		}
+	if err := validateAgentNATSJobForceCancelResult(result); err != nil {
+		return err
+	}
+	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return errors.New("Agent NATS session is unavailable; Force cancel outcome remains journaled for NATS retry")
+	}
+	natsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	deliveryErr := c.sendJobForceCancelResultNATS(natsCtx, result)
+	cancel()
+	if deliveryErr != nil {
+		return fmt.Errorf("report Force cancel outcome %s over NATS; retain journal for retry: %w", control.RequestID, deliveryErr)
+	}
+	if err := c.journal.Delete(agentNATSForceCancelKeyPrefix + control.RequestID); err != nil {
+		return fmt.Errorf("retire NATS-acknowledged Force cancel tombstone: %w", err)
 	}
 	return nil
 }
@@ -827,13 +825,41 @@ func (c *Client) completeForceCancelTombstones(ctx context.Context,pending *Pend
 }
 
 // reconcileForceCancellations reconciles stored Force Cancel requests with active jobs.
-func (c *Client) reconcileForceCancellations(ctx context.Context)error{
-	if c==nil||ctx==nil{return errors.New("Force cancel reconciliation requires Agent and context")}
-	var queue struct{Items []agentNATSJobForceCancelMessage `json:"items"`}
-	path:="/api/v1/devices/"+c.cfg.DeviceID+"/force-cancellations"
-	if err:=c.request(ctx,"GET",path,nil,&queue,c.cfg.DeviceToken);err!=nil{return err}
-	for _,control:=range queue.Items{
-		if err:=c.processForceCancel(ctx,control);err!=nil{return fmt.Errorf("reconcile Force cancel %s: %w",control.RequestID,err)}
+func (c *Client) reconcileForceCancellations(ctx context.Context) error {
+	if c == nil || ctx == nil {
+		return errors.New("Force cancel reconciliation requires Agent and context")
+	}
+	if c.journal == nil {
+		return errors.New("Force cancel reconciliation requires the encrypted Agent journal")
+	}
+	keys, err := c.journal.KeysWithPrefix(agentNATSForceCancelKeyPrefix)
+	if err != nil {
+		return fmt.Errorf("list encrypted NATS Force cancel tombstones: %w", err)
+	}
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var control agentNATSJobForceCancelMessage
+		found, err := c.journal.GetJSON(key, &control)
+		if err != nil {
+			return fmt.Errorf("read encrypted NATS Force cancel tombstone %q: %w", key, err)
+		}
+		if !found {
+			continue
+		}
+		if key != agentNATSForceCancelKeyPrefix+control.RequestID {
+			return fmt.Errorf("encrypted NATS Force cancel tombstone %q has an invalid request identity", key)
+		}
+		if err := validateAgentNATSJobForceCancelMessage(control); err != nil {
+			return fmt.Errorf("encrypted NATS Force cancel tombstone %q is invalid: %w", key, err)
+		}
+		if control.DeviceID != c.cfg.DeviceID {
+			return fmt.Errorf("encrypted NATS Force cancel tombstone %q belongs to another device", key)
+		}
+		if err := c.processForceCancel(ctx, control); err != nil {
+			return fmt.Errorf("reconcile NATS Force cancel %s: %w", control.RequestID, err)
+		}
 	}
 	return nil
 }
