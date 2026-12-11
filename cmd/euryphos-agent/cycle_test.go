@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,9 +14,21 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos-agent/internal/agentstate"
 )
 
 func acceptTestDeviceHeartbeat(context.Context, map[string]any) error { return nil }
+
+func openCycleTestJournal(t *testing.T) *agentstate.Journal {
+	t.Helper()
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "cycle-agent-state.db"), bytes.Repeat([]byte{0x5a}, 32))
+	if err != nil {
+		t.Fatalf("open cycle test encrypted Agent journal: %v", err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	return journal
+}
 
 func TestNormalizeJobTimeoutSeconds(t *testing.T) {
 	cases := []struct {
@@ -154,6 +167,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	cfg.ServerURL = server.URL
 	client := &Client{
 		cfg: cfg, http: server.Client(), configPath: configPath,
+		journal: openCycleTestJournal(t),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
 			statuses = append(statuses, "started")
@@ -225,6 +239,7 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	cfg.ServerURL = server.URL
 	client := &Client{
 		cfg: cfg, http: server.Client(), configPath: configPath,
+		journal: openCycleTestJournal(t),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 	}
 
@@ -413,7 +428,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg.ServerURL = server.URL
-	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client := &Client{cfg: cfg, http: server.Client(), configPath: configPath, journal: openCycleTestJournal(t), deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 
 	if err := client.cycle(context.Background()); err == nil {
 		t.Fatal("first result submission should fail while the server is unavailable")
@@ -438,7 +453,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 		t.Fatalf("restart did not preserve the complete indeterminate result journal: %#v", restartedConfig.PendingJob)
 	}
 	restartedConfig.ServerURL = server.URL
-	client = &Client{cfg: restartedConfig, http: server.Client(), configPath: configPath, deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
+	client = &Client{cfg: restartedConfig, http: server.Client(), configPath: configPath, journal: openCycleTestJournal(t), deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat}
 	if err := client.cycle(context.Background()); err != nil {
 		t.Fatalf("retry persisted indeterminate result after simulated Agent restart: %v", err)
 	}
