@@ -13,15 +13,19 @@ import (
 
 func TestDeviceMTLSRequestUsesDedicatedListenerWithoutBearer(t *testing.T) {
 	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
+	fixture.client.serverCRLRefreshOverride = func(context.Context) error {
+		fixture.state.crlRefreshes++
+		return nil
+	}
 	deviceID := fixture.client.cfg.DeviceID
 	if err := fixture.client.request(context.Background(), http.MethodPost,
 		"/api/v1/devices/"+deviceID+"/heartbeat",
 		map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken); err != nil {
 		t.Fatalf("device mTLS request failed: %v", err)
 	}
-	if fixture.state.crlRequests != 1 || fixture.state.heartbeatRequests != 1 {
-		t.Fatalf("unexpected requests: CRL=%d heartbeat=%d",
-			fixture.state.crlRequests, fixture.state.heartbeatRequests)
+	if fixture.state.crlRefreshes != 1 || fixture.state.crlRequests != 0 || fixture.state.heartbeatRequests != 1 {
+		t.Fatalf("unexpected requests: NATS CRL refreshes=%d HTTPS CRL requests=%d heartbeat=%d",
+			fixture.state.crlRefreshes, fixture.state.crlRequests, fixture.state.heartbeatRequests)
 	}
 	if fixture.state.bearerRequests != 0 {
 		t.Fatalf("device mTLS request sent %d bearer tokens", fixture.state.bearerRequests)
