@@ -282,6 +282,56 @@ func TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC(t *testing.T) {
 	}
 }
 
+func TestAgentNATSTLSRejectsClassicalOnlyBroker(t *testing.T) {
+	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
+	config := validAgentNATSConfig(t, fixture.rootPEM)
+	clientTLS, err := newAgentNATSTLSConfig(config)
+	if err != nil {
+		t.Fatalf("construct Agent NATS TLS config: %v", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	// Deliberately offer only the classical X25519 group. The Agent is
+	// restricted to SecP384r1MLKEM1024 and must not negotiate this peer.
+	serverTLS := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+		Certificates:     []tls.Certificate{fixture.tlsPair},
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			accepted <- acceptErr
+			return
+		}
+		defer connection.Close()
+		_ = connection.SetDeadline(time.Now().Add(3 * time.Second))
+		accepted <- tls.Server(connection, serverTLS).Handshake()
+	}()
+
+	raw, err := net.DialTimeout("tcp", listener.Addr().String(), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+	client := tls.Client(raw, clientTLS)
+	clientErr := client.Handshake()
+	_ = client.Close()
+	if clientErr == nil {
+		t.Fatal("Agent accepted a classical-only broker; PQC-required TLS must fail closed")
+	}
+	if serverErr := <-accepted; serverErr == nil {
+		t.Fatal("classical-only broker unexpectedly completed a TLS handshake")
+	}
+}
+
 func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 	first, err := newAgentNATSInboxPrefix()
 	if err != nil {
