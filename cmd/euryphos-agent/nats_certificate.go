@@ -23,6 +23,13 @@ type natsBootstrapCertificateRequest struct {
 
 type natsBootstrapCertificateResponse struct {
 	ProtocolVersion  int    `json:"protocol_version"`
+	ServerCRLProtocolVersion int `json:"server_crl_protocol_version,omitempty"`
+	ServerCRLIssuerCertificatePEM string `json:"server_crl_issuer_certificate_pem,omitempty"`
+	ServerCRLPEM string `json:"server_crl_pem,omitempty"`
+	ServerCRLNumber string `json:"server_crl_number,omitempty"`
+	ServerCRLThisUpdate time.Time `json:"server_crl_this_update,omitempty"`
+	ServerCRLNextUpdate time.Time `json:"server_crl_next_update,omitempty"`
+	ServerCRLRevokedCount int `json:"server_crl_revoked_count,omitempty"`
 	Status           string `json:"status,omitempty"`
 	DeviceID         string `json:"device_id,omitempty"`
 	CertificateChain string `json:"certificate_chain_pem,omitempty"`
@@ -39,7 +46,7 @@ func decodeNATSBootstrapCertificateResponse(
 	payload []byte,
 	deviceID string,
 ) (natsBootstrapCertificateResponse, error) {
-	if len(payload) == 0 || len(payload) > maxAgentNATSBootstrapPayload {
+	if len(payload) == 0 || len(payload) > 2<<20 {
 		return natsBootstrapCertificateResponse{}, errors.New("NATS certificate response is empty or oversized")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
@@ -64,6 +71,23 @@ func decodeNATSBootstrapCertificateResponse(
 	if result.Status != "issued" || result.DeviceID != deviceID ||
 		result.CertificateChain == "" || result.FingerprintSHA256 == "" || result.SerialNumber == "" {
 		return natsBootstrapCertificateResponse{}, errors.New("Server returned an incomplete or mismatched NATS device certificate response")
+	}
+	if result.ServerCRLProtocolVersion != 1 || result.ServerCRLIssuerCertificatePEM == "" ||
+		result.ServerCRLPEM == "" || result.ServerCRLNumber == "" ||
+		result.ServerCRLThisUpdate.IsZero() || result.ServerCRLNextUpdate.IsZero() ||
+		!result.ServerCRLNextUpdate.After(result.ServerCRLThisUpdate) || result.ServerCRLRevokedCount < 0 {
+		return natsBootstrapCertificateResponse{}, errors.New("Server returned incomplete signed CRL bootstrap material")
+	}
+	issuer, err := parseEndpointDeviceServerCRLIssuer([]byte(result.ServerCRLIssuerCertificatePEM))
+	if err != nil {
+		return natsBootstrapCertificateResponse{}, fmt.Errorf("validate NATS bootstrap Server CRL issuer: %w", err)
+	}
+	_, metadata, err := inspectEndpointDeviceServerCRL([]byte(result.ServerCRLPEM), issuer, time.Now().UTC(), false)
+	if err != nil || metadata.Number.String() != result.ServerCRLNumber ||
+		!metadata.ThisUpdate.Equal(result.ServerCRLThisUpdate) ||
+		!metadata.NextUpdate.Equal(result.ServerCRLNextUpdate) ||
+		metadata.RevokedCount != result.ServerCRLRevokedCount {
+		return natsBootstrapCertificateResponse{}, errors.New("NATS bootstrap Server CRL signature or metadata is invalid")
 	}
 	issuedAt, err := time.Parse(time.RFC3339Nano, result.IssuedAt)
 	if err != nil {
@@ -167,6 +191,13 @@ func (c *Client) ensureNATSBootstrapDeviceCertificate(bootstrapToken string) err
 	)
 	if err != nil {
 		return fmt.Errorf("request endpoint certificate over authenticated NATS bootstrap: %w", err)
+	}
+	crlPath, err := endpointDeviceServerCRLPath(c.configPath)
+	if err != nil {
+		return fmt.Errorf("resolve protected Server CRL path: %w", err)
+	}
+	if err := installNATSBootstrapServerCRL(crlPath, result); err != nil {
+		return fmt.Errorf("persist verified Server CRL from NATS certificate bootstrap: %w", err)
 	}
 	chainPEM := []byte(result.CertificateChain)
 	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {

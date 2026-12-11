@@ -202,9 +202,6 @@ func (c *Client) installEndpointDeviceReplacementIdentity(stagedKey, stagedChain
 	if c.agentHTTP != nil {
 		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
 	}
-	if c.agentCRLHTTP != nil {
-		if transport, ok := c.agentCRLHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
-	}
 	return nil
 }
 
@@ -295,9 +292,6 @@ func (c *Client) restoreEndpointDevicePreviousIdentity(metadata endpointDeviceCe
 	}
 	if c.agentHTTP != nil {
 		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
-	}
-	if c.agentCRLHTTP != nil {
-		if transport, ok := c.agentCRLHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
 	}
 	return nil
 }

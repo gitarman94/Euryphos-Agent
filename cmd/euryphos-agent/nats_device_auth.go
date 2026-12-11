@@ -58,9 +58,6 @@ func (c *Client) verifyNATSDeviceAuthorization(ctx context.Context) error {
 	if c == nil {
 		return errors.New("Agent configuration is unavailable")
 	}
-	if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
-		return fmt.Errorf("refresh signed Server CRL before NATS authorization check: %w", err)
-	}
 	config, err := agentNATSDeviceConfigFromEnvironment(c.cfg, c.configPath)
 	if err != nil {
 		return err
