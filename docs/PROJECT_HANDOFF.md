@@ -95,3 +95,13 @@ Check file paths against current main before relying on this map.
 4. Complete native Windows service/DPAPI and supported Linux-distribution host qualification before broad release claims; macOS remains deferred.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
+
+## Owner-approved Certificate Recovery Safe Mode requirement
+
+The Agent must not be permanently orphaned when its device certificate expires or is confirmed revoked. It enters persistent Safe Mode, loses normal management authority and retains only an independently authenticated, narrowly scoped recovery channel. The failed/revoked certificate cannot be the sole credential for recovery.
+
+Safe Mode may report device/recovery identity, health and certificate/client diagnostics; receive and install replacement certificate material; prove possession of the replacement key; and execute only explicitly authorized fixed-purpose recovery operations. It must not process normal Policies, Instructions/Jobs, arbitrary scripts/shell commands or ordinary device NATS subjects, and must not access other devices. The Server authorizes and audits each bounded recovery operation. The Agent cannot self-promote. A revoked certificate is never reinstated; normal mode resumes only after Server validation and a new normal authenticated session.
+
+Implementation must define a separate protected recovery credential, provisioning/rotation/revocation and non-TPM fallback across supported Windows/Linux platforms; dedicated recovery transport/subjects and authorization; persistent fail-closed Agent state machine; integration with staged certificate lifecycle and signed CRL distribution; Server dashboard/API visibility and remediation targeting; and adversarial/restart/replay/race/long-offline tests. Do not turn recovery into arbitrary remote execution. Full OS/root compromise is outside the guarantee of Agent-local enforcement.
+
+Do not implement a blanket 24-hour Agent-side CRL cutoff that strands offline devices. CRL freshness and established-session policy remain separate #107 decisions; stale/unknown status must not be mislabeled as confirmed revocation. Mechanism-level choices (recovery credential, fixed action allowlist, behavior when Server-side revocation data is stale, and emergency trust-anchor recovery) remain open and must be resolved before implementing the protocol.
