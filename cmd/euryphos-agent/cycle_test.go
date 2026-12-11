@@ -1,7 +1,6 @@
 package main
 
 import (
-
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,10 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-
 )
-
 func acceptTestDeviceHeartbeat(context.Context, map[string]any) error { return nil }
 
 func TestNormalizeJobTimeoutSeconds(t *testing.T) {
