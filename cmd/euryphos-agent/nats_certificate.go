@@ -192,6 +192,13 @@ func (c *Client) ensureNATSBootstrapDeviceCertificate(bootstrapToken string) err
 	if err != nil {
 		return fmt.Errorf("request endpoint certificate over authenticated NATS bootstrap: %w", err)
 	}
+	crlPath, err := endpointDeviceServerCRLPath(c.configPath)
+	if err != nil {
+		return fmt.Errorf("resolve protected Server CRL path: %w", err)
+	}
+	if err := installNATSBootstrapServerCRL(crlPath, result); err != nil {
+		return fmt.Errorf("persist verified Server CRL from NATS certificate bootstrap: %w", err)
+	}
 	chainPEM := []byte(result.CertificateChain)
 	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
 		return fmt.Errorf("NATS-issued endpoint certificate does not match the local device identity: %w", err)
