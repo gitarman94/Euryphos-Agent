@@ -602,7 +602,9 @@ func (c *Client) cycle(ctx context.Context) error {
 			}
 		}
 	}
-	if runtime.GOOS == "linux" && c.cfg.AgentAPIURL != "" {
+	// Rotation control uses the authenticated NATS session. It must not
+	// depend on the legacy Agent HTTPS API URL setting.
+	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" {
 		if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate rotation:", err)
 		}
@@ -634,13 +636,10 @@ func (c *Client) cycle(ctx context.Context) error {
 					// not interrupt normal Agent heartbeats or job delivery.
 					fmt.Fprintln(os.Stderr, "Euryphos staged endpoint certificate renewal deferred:", err)
 				}
-				// Candidate activation, rollback and finalization remain on the
-				// transitional device-mTLS route until their NATS proof-of-possession
-				// protocol is implemented; staging itself never uses HTTPS.
-				if c.cfg.AgentAPIURL != "" {
-					if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
-						fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate cutover deferred:", err)
-					}
+				// Staging, activation, rollback and finalization all use
+				// authenticated NATS. No Agent HTTPS URL is required.
+				if err := c.reconcileEndpointDeviceCertificateRotation(ctx); err != nil {
+					fmt.Fprintln(os.Stderr, "Euryphos endpoint certificate cutover deferred:", err)
 				}
 			}
 		}
