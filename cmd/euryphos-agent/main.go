@@ -1278,10 +1278,10 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 					heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, heartbeatSequence)
 				}
 				if heartbeatErr != nil {
-					// HTTPS remains the recovery path when NATS is disabled,
-					// disconnected, or does not return a valid correlated ACK.
-					_ = c.submitJobResult(jobCtx, pending.ID, pending.ClaimID, "started",
-						map[string]any{"message": "Execution heartbeat"}, "")
+					// Keep the execution claim and retry its lease heartbeat over
+					// NATS on the next interval. Never turn a transport failure into
+					// an HTTPS result submission.
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS job heartbeat:", heartbeatErr)
 				}
 				jobCancel()
 			}
