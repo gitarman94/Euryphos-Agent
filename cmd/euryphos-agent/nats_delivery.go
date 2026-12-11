@@ -886,7 +886,9 @@ func (c *Client) sendJobForceCancelResultNATS(ctx context.Context,result agentNA
 		ack.ClaimID!=result.ClaimID||ack.DeviceID!=result.DeviceID{
 		return errors.New("Force cancel acknowledgement correlation does not match the request")
 	}
-	if !ack.Accepted{return &HTTPStatusError{StatusCode:ack.HTTPStatus,Path:"/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+result.JobID+"/force-cancel-result"}}
+	if !ack.Accepted {
+		return fmt.Errorf("NATS Server rejected Force cancel outcome with status %d", ack.HTTPStatus)
+	}
 	if ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
 		return errors.New("Force cancel acknowledgement has unsupported status")
 	}
