@@ -7,6 +7,17 @@
 
 This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository source of truth for scope, decisions, dependencies and active work. Keep implementation history in GitHub.
 
+## NEXT DEVELOPMENT PRIORITY — PQC FOUNDATION (P0.0; START HERE)
+
+**The next development increment must begin with mandatory PQC Gate 0, then proceed directly to Gate 1. Do not select a lower-priority feature first.**
+
+1. Read Server issue [#183](https://github.com/gitarman94/Euryphos/issues/183) and the canonical [Server Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md).
+2. Complete Gate 0 across Server and Agent: inventory Agent TLS/NATS crypto consumers, endpoints and termination points; record exact NATS Server binary/version/build toolchain and nats.go version; map certificate/signature formats, key storage, trust anchors, CRL and update signing; define the PQC-required profile and downgrade-negative tests.
+3. Then implement the Gate 1 disposable pinned-NATS proof: hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS/TCP 443, observable negotiated group, explicit PQC-required fail-closed behavior, downgrade rejection, reconnect/restart/rotation/renewal/CRL regressions and Linux/Windows performance evidence.
+4. Keep Agent changes paired with Server changes where required. Update #183 and both handoffs with evidence, blockers and the exact next step. Do not change live certificate/key storage, trust hierarchy or NATS identity formats before interoperability and rollback are proven.
+
+Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic Agent work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future task.
+
 ## Product intent and boundaries
 
 The Agent is a separate Go service on managed Windows and Linux endpoints. It runs as root on Linux and SYSTEM on Windows, without user prompts, and collects broad system facts, receives authorized work, evaluates server-authored policies and performs controlled OS/system actions.
