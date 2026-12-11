@@ -1591,6 +1591,45 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	return nil
 }
 
+// natsInboxSnapshot captures encrypted inbox keys before an authoritative
+// Job claim/Policy sync cycle. Work notifications are retired only by their
+// correlated Server receipt ACK; Policy wake entries retain the original
+// cycle-based cleanup behavior.
+func (c *Client) natsInboxSnapshot() ([]string, error) {
+	if c == nil || c.journal == nil {
+		return nil, nil
+	}
+	return c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
+}
+
+// clearNATSPolicyWakeInboxSnapshot clears only Policy wake entries that were
+// included in a completed authoritative sync cycle. Unacknowledged work
+// notifications are deliberately retained until their NATS receipt ACK.
+func (c *Client) clearNATSPolicyWakeInboxSnapshot(keys []string) error {
+	if c == nil || c.journal == nil {
+		return nil
+	}
+	for _, key := range keys {
+		if !strings.HasPrefix(key, agentNATSInboxKeyPrefix) {
+			return errors.New("refuse to inspect an encrypted journal key outside the NATS inbox namespace")
+		}
+		var envelope struct {
+			Type string `json:"type"`
+		}
+		found, err := c.journal.GetJSON(key, &envelope)
+		if err != nil {
+			return fmt.Errorf("inspect encrypted NATS inbox entry %q: %w", key, err)
+		}
+		if !found || envelope.Type != agentNATSPolicySyncWakeType {
+			continue
+		}
+		if err := c.journal.Delete(key); err != nil {
+			return fmt.Errorf("clear processed NATS Policy wake notification: %w", err)
+		}
+	}
+	return nil
+}
+
 // sleepAgentContextOrNATSWork waits for cancellation, a work notification, or the next poll.
 func sleepAgentContextOrNATSWork(ctxDone <-chan struct{}, wake <-chan struct{}, delay time.Duration) bool {
 	if ctxDone == nil {
