@@ -32,10 +32,8 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 		case "/api/v1/devices/" + deviceID + "/heartbeat":
 			w.WriteHeader(http.StatusNoContent)
 		case "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/claims/" + claimID:
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"job_id": jobID, "device_id": deviceID, "claim_id": claimID,
-				"journal_action": journalAction,
-			})
+			t.Error("claim tombstone resolution unexpectedly used HTTPS")
+			http.Error(w, "HTTPS claim resolution is disabled", http.StatusGone)
 		case "/api/v1/devices/" + deviceID + "/jobs/next":
 			t.Error("Job claim acquisition unexpectedly used HTTPS")
 			http.Error(w, "HTTPS claim is disabled", http.StatusGone)
@@ -54,6 +52,9 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirement(t *test
 		},
 		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
+		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) {
+			return journalAction, nil
+		},
 		jobClaimNATSOverride: func(context.Context, *Client) (*PendingJob, error) {
 			claimCalls++
 			return nil, nil
@@ -102,6 +103,7 @@ func TestServerAuthorizedPendingJobRetirementPersistsTombstone(t *testing.T) {
 	client := &Client{
 		cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token", PendingJob: pending},
 		http: server.Client(), journal: journal,
+		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) { return "retire", nil },
 	}
 	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
 	if err != nil || !retired {
