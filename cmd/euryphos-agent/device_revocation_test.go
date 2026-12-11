@@ -197,6 +197,32 @@ func (a *agentServerCRLTestAuthority) makeCRL(t *testing.T, number int64, revoke
 	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
 }
 
+func (a *agentServerCRLTestAuthority) makeFutureCRL(t *testing.T, number int64) []byte {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	template := &x509.RevocationList{
+		Number: big.NewInt(number),
+		ThisUpdate: now.Add(10 * time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, template, a.issuer, a.issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
+}
+
+func tamperAgentServerCRLSignature(t *testing.T, crlPEM []byte) []byte {
+	t.Helper()
+	block, rest := pem.Decode(crlPEM)
+	if block == nil || block.Type != "X509 CRL" || len(block.Bytes) == 0 || len(rest) != 0 {
+		t.Fatal("test CRL PEM is not a single X509 CRL block")
+	}
+	der := append([]byte(nil), block.Bytes...)
+	der[len(der)-1] ^= 0x01
+	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
+}
+
 func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool) *agentServerCRLTestFixture {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -327,6 +353,34 @@ func TestAgentNATSTLSRejectsCRLRevokedBroker(t *testing.T) {
 	}
 	if err := tlsConfig.VerifyConnection(state); err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("NATS broker TLS accepted a certificate revoked by the protected CRL: %v", err)
+	}
+
+	futureCRL := fixture.state.authority.makeFutureCRL(t, 3)
+	invalidSignatureCRL := tamperAgentServerCRLSignature(
+		t, fixture.state.authority.makeCRL(t, 4, false),
+	)
+	negativeCases := []struct {
+		name string
+		crl []byte
+		missing bool
+	}{
+		{name: "missing", missing: true},
+		{name: "future dated", crl: futureCRL},
+		{name: "invalid signature", crl: invalidSignatureCRL},
+	}
+	for _, tc := range negativeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.missing {
+				if err := os.Remove(fixture.crlPath); err != nil {
+					t.Fatalf("remove protected CRL for missing-file regression: %v", err)
+				}
+			} else if err := atomicReplaceEndpointDeviceServerCRL(fixture.crlPath, tc.crl); err != nil {
+				t.Fatalf("publish %s test CRL: %v", tc.name, err)
+			}
+			if err := tlsConfig.VerifyConnection(state); err == nil {
+				t.Fatalf("Agent NATS TLS accepted %s CRL material", tc.name)
+			}
+		})
 	}
 }
 
