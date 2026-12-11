@@ -109,6 +109,7 @@ type PrivacyConfig struct {
 }
 type Client struct {
 	jobStateMu                  sync.Mutex
+	natsWorkReceiptMu           sync.Mutex
 	activeJobMu                 sync.Mutex
 	activeJobID                 string
 	activeJobClaim               string
