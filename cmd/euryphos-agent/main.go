@@ -1234,8 +1234,6 @@ func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJo
 }
 
 func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
-
-func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
@@ -1431,8 +1429,6 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 	}
 	return nil
 }
-
-func (c *Client) isClaimConflict(err error) bool {
 
 func (c *Client) isClaimConflict(err error) bool {
 	var statusErr *HTTPStatusError
