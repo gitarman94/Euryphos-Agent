@@ -1557,35 +1557,88 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if _, err := c.journal.PutJSONIfAbsent(key, work); err != nil {
 		return fmt.Errorf("persist encrypted NATS inbox message %s: %w", work.MessageID, err)
 	}
-	receipt, err := encodeAgentNATSWorkReceipt(work, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	// A notification is not retired from the encrypted inbox merely because
-	// the broker accepted the receipt publish. The Server must commit the SQL
-	// outbox acknowledgement and return a correlated request/reply response.
+	// The regular Agent cycle sends the receipt and retires this entry only
+	// after a correlated Server ACK. This keeps callback processing short and
+	// lets the same durable entry retry even when the Server committed the
+	// outbox receipt but its reply was lost.
 	c.signalNATSWorkAvailable()
-	receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
-	request := nats.NewMsg(receiptSubject)
-	request.Data = receipt
-	requestCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	response, requestErr := connection.RequestMsgWithContext(requestCtx, request)
-	cancel()
-	if requestErr != nil {
-		return fmt.Errorf("request Server acknowledgement for NATS work receipt %s; encrypted inbox entry retained: %w", work.MessageID, requestErr)
+	return nil
+}
+
+// retryPendingNATSWorkReceipts replays durable work receipts until the Server
+// confirms the corresponding SQL outbox acknowledgement. It also handles the
+// lost-reply case where the Server has already marked its outbox row
+// acknowledged and therefore will not publish the work notification again.
+func (c *Client) retryPendingNATSWorkReceipts(ctx context.Context) error {
+	if c == nil || c.journal == nil || ctx == nil {
+		return nil
 	}
-	if response == nil {
-		return errors.New("Server returned an empty NATS work receipt acknowledgement; encrypted inbox entry retained")
-	}
-	ack, err := decodeAgentNATSWorkReceiptAck(response.Data)
+	keys, err := c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
 	if err != nil {
-		return fmt.Errorf("validate Server NATS work receipt acknowledgement %s; encrypted inbox entry retained: %w", work.MessageID, err)
+		return fmt.Errorf("list encrypted NATS inbox before work receipt retry: %w", err)
 	}
-	if ack.MessageID != work.MessageID || ack.JobID != work.JobID || ack.DeviceID != work.DeviceID {
-		return errors.New("Server NATS work receipt acknowledgement does not match the encrypted inbox entry")
+	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return nil
 	}
-	if err := c.journal.Delete(key); err != nil {
-		return fmt.Errorf("retire acknowledged encrypted NATS inbox message %s: %w", work.MessageID, err)
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(key, agentNATSInboxKeyPrefix) {
+			return fmt.Errorf("refuse to process encrypted inbox key outside NATS namespace: %q", key)
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		found, err := c.journal.GetJSON(key, &header)
+		if err != nil {
+			return fmt.Errorf("inspect encrypted NATS inbox entry %q: %w", key, err)
+		}
+		if !found || header.Type != agentNATSWorkAvailableType {
+			continue
+		}
+		var work agentNATSWorkAvailableMessage
+		found, err = c.journal.GetJSON(key, &work)
+		if err != nil {
+			return fmt.Errorf("read encrypted NATS work notification %q: %w", key, err)
+		}
+		if !found {
+			continue
+		}
+		if key != agentNATSInboxKeyPrefix+work.MessageID ||
+			work.ProtocolVersion != agentNATSWorkMessageVersion ||
+			work.Type != agentNATSWorkAvailableType ||
+			!agentNATSResultUUIDPattern.MatchString(work.MessageID) ||
+			!agentNATSResultUUIDPattern.MatchString(work.JobID) ||
+			work.DeviceID != c.cfg.DeviceID ||
+			!agentNATSResultUUIDPattern.MatchString(work.DeviceID) ||
+			work.CreatedAt.IsZero() {
+			return fmt.Errorf("encrypted NATS work notification %q has invalid version or device/message identity", key)
+		}
+		receipt, err := encodeAgentNATSWorkReceipt(work, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("encode encrypted NATS work receipt %q: %w", key, err)
+		}
+		receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		response, requestErr := c.natsRuntime.Request(requestCtx, receiptSubject, receipt)
+		cancel()
+		if requestErr != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry deferred:", work.MessageID, requestErr)
+			continue
+		}
+		if response == nil {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry returned an empty ACK:", work.MessageID)
+			continue
+		}
+		ack, err := decodeAgentNATSWorkReceiptAck(response)
+		if err != nil || ack.MessageID != work.MessageID || ack.JobID != work.JobID || ack.DeviceID != work.DeviceID {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry received an invalid or uncorrelated ACK:", work.MessageID, err)
+			continue
+		}
+		if err := c.journal.Delete(key); err != nil {
+			return fmt.Errorf("retire acknowledged encrypted NATS work notification %s: %w", work.MessageID, err)
+		}
 	}
 	return nil
 }
