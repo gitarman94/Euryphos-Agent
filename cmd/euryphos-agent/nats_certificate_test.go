@@ -84,7 +84,6 @@ func TestNATSBootstrapCertificateRequestIsBoundToDeviceAndToken(t *testing.T) {
 	}
 }
 
-
 // TestResumeNATSBootstrapCertificateAcceptsSavedIdentityWithoutBootstrapCredential
 // verifies that recovery after certificate publication is local and idempotent.
 func TestResumeNATSBootstrapCertificateAcceptsSavedIdentityWithoutBootstrapCredential(t *testing.T) {
