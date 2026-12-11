@@ -91,6 +91,28 @@ func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *
 	}
 }
 
+func TestAgentCycleReconcilesCertificateRotationWithoutAgentAPIURL(t *testing.T) {
+	fixture := newEndpointRenewalTestFixture(t, false)
+	fixture.client.deviceCertificateRotationNATSCheck = func(context.Context) error { return nil }
+	fixture.client.deviceHeartbeatNATSOverride = func(context.Context, map[string]any) error { return nil }
+	fixture.client.jobClaimNATSOverride = func(context.Context, *Client) (*PendingJob, error) { return nil, nil }
+	fixture.client.nextInventoryAt = time.Now().Add(time.Hour)
+
+	if fixture.client.cfg.AgentAPIURL != "" {
+		t.Fatal("test fixture unexpectedly configured the legacy Agent HTTPS API URL")
+	}
+	if err := fixture.client.cycle(context.Background()); err != nil {
+		t.Fatalf("Agent cycle should complete NATS certificate renewal and normal NATS work without AgentAPIURL: %v", err)
+	}
+	if fixture.stageRequests != 1 || fixture.activationCalls != 1 || fixture.finalizeCalls != 1 || fixture.rollbackCalls != 0 {
+		t.Fatalf("cycle did not complete the NATS certificate lifecycle: stages=%d activation=%d finalize=%d rollback=%d",
+			fixture.stageRequests, fixture.activationCalls, fixture.finalizeCalls, fixture.rollbackCalls)
+	}
+	if fixture.client.agentHTTP != nil {
+		t.Fatal("NATS certificate lifecycle initialized a legacy Agent HTTPS client")
+	}
+}
+
 func TestEndpointDeviceCertificateRotationRollsBackWhenReplacementNATSFails(t *testing.T) {
 	fixture := newEndpointRenewalTestFixture(t, false)
 	oldKey, err := os.ReadFile(fixture.client.cfg.DevicePrivateKeyFile)
