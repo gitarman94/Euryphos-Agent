@@ -1896,7 +1896,7 @@ func (c *Client) resolveJobClaimNATS(
 		return journalAction, nil
 	}
 	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
-		return "", errors.New("Agent NATS claim-resolution transport is not ready")
+		return "", errors.New("Agent NATS claim-resolution transport is not ready; local claim journal remains retained for NATS retry")
 	}
 	messageID, err := newAgentNATSMessageID()
 	if err != nil {
