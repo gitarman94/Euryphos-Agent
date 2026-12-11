@@ -290,7 +290,10 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 
 func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T) {
 	pending := &PendingJob{ID:"job-a", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"reporting"}
-	client := &Client{cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending}}
+	client := &Client{
+		cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
+		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) { return "retire", nil },
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet { http.Error(w, "unexpected", http.StatusMethodNotAllowed); return }
 		w.Header().Set("Content-Type", "application/json")
@@ -306,7 +309,10 @@ func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T)
 
 func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
 	pending := &PendingJob{ID:"job-b", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"executing"}
-	client := &Client{cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending}}
+	client := &Client{
+		cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
+		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) { return "retain", nil },
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"journal_action":"retain"}`))
@@ -345,7 +351,10 @@ func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
 	for _,phase:=range []string{"received","starting","executing","reporting"} {
 		t.Run(phase,func(t *testing.T){
 			pending:=&PendingJob{ID:"job-lease",ClaimID:"12345678-1234-4234-8234-123456789abc",Phase:phase}
-			client:=&Client{cfg:Config{ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending}}
+			client:=&Client{
+				cfg:Config{ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
+				jobClaimResolutionNATSOverride:func(context.Context,*Client,string,string)(string,error){return "retire_if_not_started",nil},
+			}
 			server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 				w.Header().Set("Content-Type","application/json")
 				_,_=w.Write([]byte(`{"journal_action":"retire_if_not_started"}`))
