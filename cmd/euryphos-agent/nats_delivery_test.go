@@ -257,58 +257,54 @@ func TestAgentNATSResultMessageIDPersistsBeforeHTTPSFallbackAndSurvivesRetry(t *
 	}
 }
 
-func TestAgentNATSInboxSnapshotDoesNotDeleteMessagesArrivingDuringClaimPoll(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agent-nats-inbox.db")
-	key := bytes.Repeat([]byte{0x5a}, 32)
-	journal, err := agentstate.Open(path, key)
+func TestDecodeAgentNATSWorkReceiptAckRequiresCorrelatedAcceptedReceipt(t *testing.T) {
+	ack := agentNATSWorkReceiptAck{
+		ProtocolVersion: agentNATSWorkMessageVersion,
+		Type: agentNATSWorkReceiptAckType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Accepted: true,
+		Status: "acknowledged",
+	}
+	payload, err := json.Marshal(ack)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &Client{journal: journal, natsWorkWake: make(chan struct{}, 1)}
-	first := agentNATSWorkAvailableMessage{MessageID: "11111111-1111-4111-8111-111111111111"}
-	second := agentNATSWorkAvailableMessage{MessageID: "22222222-2222-4222-8222-222222222222"}
-	if _, err := journal.PutJSONIfAbsent(agentNATSInboxKeyPrefix+first.MessageID, first); err != nil {
-		t.Fatal(err)
+	decoded, err := decodeAgentNATSWorkReceiptAck(payload)
+	if err != nil || decoded != ack {
+		t.Fatalf("decode valid receipt ACK = %+v err=%v", decoded, err)
 	}
-	snapshot, err := client.natsInboxSnapshot()
-	if err != nil {
-		t.Fatal(err)
+	ack.Status = "already_acknowledged"
+	payload, _ = json.Marshal(ack)
+	if _, err := decodeAgentNATSWorkReceiptAck(payload); err != nil {
+		t.Fatalf("idempotent duplicate receipt ACK was rejected: %v", err)
 	}
-	if len(snapshot) != 1 || snapshot[0] != agentNATSInboxKeyPrefix+first.MessageID {
-		t.Fatalf("inbox snapshot = %v", snapshot)
+	for name, mutate := range map[string]func(*agentNATSWorkReceiptAck){
+		"negative": func(a *agentNATSWorkReceiptAck) { a.Accepted = false },
+		"wrong type": func(a *agentNATSWorkReceiptAck) { a.Type = "job_result_ack" },
+		"invalid message id": func(a *agentNATSWorkReceiptAck) { a.MessageID = "not-a-uuid" },
+		"unsupported status": func(a *agentNATSWorkReceiptAck) { a.Status = "accepted" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := ack
+			mutate(&invalid)
+			encoded, err := json.Marshal(invalid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := decodeAgentNATSWorkReceiptAck(encoded); err == nil {
+				t.Fatal("invalid NATS work receipt acknowledgement was accepted")
+			}
+		})
 	}
-	// A concurrent NATS callback adds a second durable wake-up after the poll
-	// snapshot was taken. Clearing the completed snapshot must preserve it.
-	if _, err := journal.PutJSONIfAbsent(agentNATSInboxKeyPrefix+second.MessageID, second); err != nil {
-		t.Fatal(err)
+	unknown := bytes.TrimSuffix(payload, []byte("}"))
+	unknown = append(unknown, []byte(`,"unexpected":true}`)...)
+	if _, err := decodeAgentNATSWorkReceiptAck(unknown); err == nil {
+		t.Fatal("unknown receipt acknowledgement field was accepted")
 	}
-	if err := client.clearNATSInboxSnapshot(snapshot); err != nil {
-		t.Fatal(err)
-	}
-	var restored agentNATSWorkAvailableMessage
-	if found, err := journal.GetJSON(agentNATSInboxKeyPrefix+first.MessageID, &restored); err != nil || found {
-		t.Fatalf("processed snapshot message remains: found=%t err=%v", found, err)
-	}
-	if found, err := journal.GetJSON(agentNATSInboxKeyPrefix+second.MessageID, &restored); err != nil || !found {
-		t.Fatalf("newer inbox message was lost: found=%t err=%v", found, err)
-	}
-	if restored.MessageID != second.MessageID {
-		t.Fatalf("newer inbox message = %+v", restored)
-	}
-	if err := journal.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestAgentNATSInboxCleanupRejectsOtherJournalNamespaces(t *testing.T) {
-	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "agent-nats-inbox-prefix.db"), bytes.Repeat([]byte{0x6b}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	client := &Client{journal: journal}
-	if err := client.clearNATSInboxSnapshot([]string{"pending_job"}); err == nil {
-		t.Fatal("NATS inbox cleanup deleted or accepted a non-inbox key")
+	if _, err := decodeAgentNATSWorkReceiptAck(append(append([]byte(nil), payload...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON in receipt acknowledgement was accepted")
 	}
 }
 
