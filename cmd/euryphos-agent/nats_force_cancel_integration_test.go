@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,7 +126,39 @@ authorization {
 		t.Fatal(err)
 	}
 	received := make(chan agentNATSJobForceCancelResultMessage, 1)
+	workReceipts := make(chan agentNATSWorkReceipt, 2)
+	var workReceiptCalls atomic.Int32
 	subscription, err := master.Subscribe(resultSubject, func(message *nats.Msg) {
+		var header struct {
+			Type string `json:"type"`
+		}
+		if decodeErr := json.Unmarshal(message.Data, &header); decodeErr != nil {
+			return
+		}
+		if header.Type == agentNATSWorkReceiptType {
+			var receipt agentNATSWorkReceipt
+			if decodeErr := json.Unmarshal(message.Data, &receipt); decodeErr != nil {
+				return
+			}
+			workReceiptCalls.Add(1)
+			workReceipts <- receipt
+			// Model the ambiguous commit/reply window: the Master commits the
+			// receipt but its first reply is lost. The Agent must retry the same
+			// encrypted inbox entry and accept an idempotent positive ACK.
+			if workReceiptCalls.Load() == 1 {
+				return
+			}
+			ack, encodeErr := json.Marshal(agentNATSWorkReceiptAck{
+				ProtocolVersion: agentNATSWorkMessageVersion,
+				Type: agentNATSWorkReceiptAckType,
+				MessageID: receipt.MessageID, JobID: receipt.JobID,
+				DeviceID: receipt.DeviceID, Accepted: true, Status: "already_acknowledged",
+			})
+			if encodeErr == nil {
+				_ = message.Respond(ack)
+			}
+			return
+		}
 		var result agentNATSJobForceCancelResultMessage
 		if decodeErr := json.Unmarshal(message.Data, &result); decodeErr != nil {
 			select { case received <- agentNATSJobForceCancelResultMessage{}: default: }
@@ -191,5 +224,57 @@ authorization {
 	found, err := journal.GetJSON(agentNATSForceCancelKeyPrefix+control.RequestID, &recovered)
 	if err != nil || found {
 		t.Fatalf("NATS-acknowledged Force Cancel tombstone was not retired: found=%t err=%v", found, err)
+	}
+
+	// A lost reply after a committed work receipt must not strand the
+	// encrypted work inbox. The Agent retries it on a later NATS cycle and
+	// retires the entry only after the idempotent Server ACK arrives.
+	work := agentNATSWorkAvailableMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSWorkAvailableType,
+		MessageID: "66666666-6666-4666-8666-666666666666",
+		JobID: "77777777-7777-4777-8777-777777777777",
+		DeviceID: deviceID, CreatedAt: time.Now().UTC(),
+	}
+	workKey := agentNATSInboxKeyPrefix + work.MessageID
+	if _, err := journal.PutJSONIfAbsent(workKey, work); err != nil {
+		t.Fatal(err)
+	}
+	firstReceiptContext, cancelFirstReceipt := context.WithTimeout(context.Background(), 7*time.Second)
+	if err := client.retryPendingNATSWorkReceipts(firstReceiptContext); err != nil {
+		cancelFirstReceipt()
+		t.Fatalf("retry work receipt after intentionally lost ACK: %v", err)
+	}
+	cancelFirstReceipt()
+	select {
+	case receipt := <-workReceipts:
+		if receipt.MessageID != work.MessageID || receipt.JobID != work.JobID || receipt.DeviceID != work.DeviceID {
+			t.Fatalf("first work receipt identity mismatch: %+v", receipt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Master did not receive the first work receipt attempt")
+	}
+	var retainedWork agentNATSWorkAvailableMessage
+	found, err = journal.GetJSON(workKey, &retainedWork)
+	if err != nil || !found || retainedWork != work {
+		t.Fatalf("Agent did not retain work inbox after lost ACK: found=%t value=%+v err=%v", found, retainedWork, err)
+	}
+
+	secondReceiptContext, cancelSecondReceipt := context.WithTimeout(context.Background(), 2*time.Second)
+	if err := client.retryPendingNATSWorkReceipts(secondReceiptContext); err != nil {
+		cancelSecondReceipt()
+		t.Fatalf("retry committed work receipt and accept duplicate ACK: %v", err)
+	}
+	cancelSecondReceipt()
+	select {
+	case receipt := <-workReceipts:
+		if receipt.MessageID != work.MessageID || receipt.JobID != work.JobID || receipt.DeviceID != deviceID {
+			t.Fatalf("retried work receipt identity mismatch: %+v", receipt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Master did not receive the retried work receipt")
+	}
+	found, err = journal.GetJSON(workKey, &retainedWork)
+	if err != nil || found {
+		t.Fatalf("Agent did not retire work inbox after correlated duplicate ACK: found=%t err=%v", found, err)
 	}
 }
