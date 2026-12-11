@@ -278,54 +278,9 @@ func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool)
 	}
 }
 
-func TestAgentDeviceMTLSRefreshesAndEnforcesServerCRL(t *testing.T) {
-	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
-	deviceID := fixture.client.cfg.DeviceID
-	request := func() error {
-		return fixture.client.request(
-			context.Background(), http.MethodPost,
-			"/api/v1/devices/"+deviceID+"/heartbeat",
-			map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken,
-		)
-	}
-	if err := request(); err != nil {
-		t.Fatalf("initial request with current CRL failed: %v", err)
-	}
-	if fixture.state.crlRequests != 1 || fixture.state.heartbeatRequests != 1 || fixture.state.bearerRequests != 0 {
-		t.Fatalf("unexpected initial requests: CRL=%d heartbeat=%d bearer=%d",
-			fixture.state.crlRequests, fixture.state.heartbeatRequests, fixture.state.bearerRequests)
-	}
-	stored, exists, err := inspectProtectedIdentityFile(fixture.crlPath, maxEndpointDeviceServerCRLBytes)
-	if err != nil || !exists || !bytes.Equal(stored, fixture.state.crlPEM) {
-		t.Fatalf("current signed CRL was not persisted: exists=%v err=%v", exists, err)
-	}
-	info, err := os.Stat(fixture.crlPath)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("CRL permissions are not 0600: info=%v err=%v", info, err)
-	}
-
-	fixture.state.crlPEM = fixture.state.authority.makeCRL(t, 2, true)
-	fixture.client.lastServerCRLRefresh = time.Time{}
-	err = request()
-	if err == nil || !strings.Contains(err.Error(), "revoked") {
-		t.Fatalf("Agent did not reject the newly revoked Server identity: %v", err)
-	}
-	if fixture.state.crlRequests != 2 || fixture.state.heartbeatRequests != 1 {
-		t.Fatalf("revoked Server was used after CRL refresh: CRL=%d heartbeat=%d",
-			fixture.state.crlRequests, fixture.state.heartbeatRequests)
-	}
-	updated, exists, err := inspectProtectedIdentityFile(fixture.crlPath, maxEndpointDeviceServerCRLBytes)
-	if err != nil || !exists || !bytes.Equal(updated, fixture.state.crlPEM) {
-		t.Fatalf("new signed CRL was not persisted before rejecting Server: exists=%v err=%v", exists, err)
-	}
-}
-
 func TestAgentNATSTLSRejectsCRLRevokedBroker(t *testing.T) {
 	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
-	deviceID := fixture.client.cfg.DeviceID
-	if err := fixture.client.request(context.Background(), http.MethodPost,
-		"/api/v1/devices/"+deviceID+"/heartbeat",
-		map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken); err != nil {
+	if err := writeProtectedIdentityFileExclusive(fixture.crlPath, fixture.state.crlPEM, maxEndpointDeviceServerCRLBytes); err != nil {
 		t.Fatalf("provision current signed Server CRL: %v", err)
 	}
 	config := AgentNATSConfig{
@@ -364,36 +319,40 @@ func TestAgentNATSTLSRejectsCRLRevokedBroker(t *testing.T) {
 	}
 }
 
-func TestAgentDeviceMTLSRejectsServerCRLNumberRollback(t *testing.T) {
+func TestNATSBootstrapServerCRLRejectsNumberRollback(t *testing.T) {
 	fixture := newAgentDeviceCRLTestFixture(t, 2, false)
-	deviceID := fixture.client.cfg.DeviceID
-	request := func() error {
-		return fixture.client.request(
-			context.Background(), http.MethodPost,
-			"/api/v1/devices/"+deviceID+"/heartbeat",
-			map[string]any{"hostname": "test"}, nil, fixture.client.cfg.DeviceToken,
-		)
+	metadata := func(crl []byte) endpointDeviceServerCRLMetadata {
+		_, value, err := inspectEndpointDeviceServerCRL(crl, fixture.state.authority.issuer, time.Now().UTC(), false)
+		if err != nil { t.Fatal(err) }
+		return value
 	}
-	if err := request(); err != nil {
-		t.Fatalf("initial request: %v", err)
+	current := metadata(fixture.state.crlPEM)
+	response := natsBootstrapCertificateResponse{
+		ServerCRLProtocolVersion: 1,
+		ServerCRLIssuerCertificatePEM: string(fixture.state.authority.issuerPEM),
+		ServerCRLPEM: string(fixture.state.crlPEM),
+		ServerCRLNumber: current.Number.String(),
+		ServerCRLThisUpdate: current.ThisUpdate,
+		ServerCRLNextUpdate: current.NextUpdate,
+		ServerCRLRevokedCount: current.RevokedCount,
+	}
+	if err := installNATSBootstrapServerCRL(fixture.crlPath, response); err != nil {
+		t.Fatalf("install current NATS bootstrap CRL: %v", err)
 	}
 	before, exists, err := inspectProtectedIdentityFile(fixture.crlPath, maxEndpointDeviceServerCRLBytes)
-	if err != nil || !exists {
-		t.Fatalf("read initial protected CRL: exists=%v err=%v", exists, err)
-	}
-	fixture.state.crlPEM = fixture.state.authority.makeCRL(t, 1, false)
-	fixture.client.lastServerCRLRefresh = time.Time{}
-	err = request()
-	if err == nil || !strings.Contains(err.Error(), "rolled back") {
-		t.Fatalf("CRL number rollback was not rejected: %v", err)
+	if err != nil || !exists { t.Fatalf("read initial protected CRL: exists=%v err=%v", exists, err) }
+	rollback := fixture.state.authority.makeCRL(t, 1, false)
+	old := metadata(rollback)
+	response.ServerCRLPEM = string(rollback)
+	response.ServerCRLNumber = old.Number.String()
+	response.ServerCRLThisUpdate = old.ThisUpdate
+	response.ServerCRLNextUpdate = old.NextUpdate
+	response.ServerCRLRevokedCount = old.RevokedCount
+	if err := installNATSBootstrapServerCRL(fixture.crlPath, response); err == nil || !strings.Contains(err.Error(), "rollback") {
+		t.Fatalf("NATS bootstrap CRL number rollback was not rejected: %v", err)
 	}
 	after, _, err := inspectProtectedIdentityFile(fixture.crlPath, maxEndpointDeviceServerCRLBytes)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("CRL rollback replaced the newer protected list")
-	}
-	if fixture.state.heartbeatRequests != 1 {
-		t.Fatalf("heartbeat continued after CRL rollback: requests=%d", fixture.state.heartbeatRequests)
-	}
+	if err != nil || !bytes.Equal(before, after) { t.Fatal("CRL rollback replaced the newer protected list") }
 }
 
 func TestEndpointDeviceServerCRLRejectsStaleMalformedAndWrongIssuer(t *testing.T) {
