@@ -136,7 +136,7 @@ func TestAgentNATSDeviceCertificateRotationControlProofUsesExactProtectedKey(t *
 		t.Fatal("Agent proof signature does not verify against the protected P-256 key")
 	}
 	tampered := signed
-	tampered.Reason = "tampered after signing"
+	tampered.RequestedAt = tampered.RequestedAt.Add(time.Second)
 	if err := validateAgentNATSDeviceCertificateRotationControlRequest(tampered); err != nil {
 		t.Fatal(err)
 	}
