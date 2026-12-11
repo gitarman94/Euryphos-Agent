@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -471,9 +470,6 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 		if refreshErr != nil {
 			return fmt.Errorf("refresh signed Server CRL before replacement proof-of-possession: %w", refreshErr)
 		}
-		stagedConfig := c.cfg
-		stagedConfig.DevicePrivateKeyFile = keyPath
-		stagedConfig.DeviceCertificateFile = chainPath
 		response, err := c.requestEndpointDeviceCertificateRotationNATS(ctx, "activation", metadata.RotationID, "", stagedKey)
 		if err != nil {
 			return fmt.Errorf("prove staged endpoint private-key possession to the Server: %w", err)
