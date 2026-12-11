@@ -30,6 +30,7 @@ type endpointRenewalTestFixture struct {
 	status                 int
 	errorCode              string
 	requests               int
+	stageRequests          int
 	requestCSRs            []string
 	authHeaders            []string
 	clientCertFingerprints []string
@@ -142,6 +143,22 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		serverCRLRefreshOverride: func(context.Context) error { return nil },
 		configPath: configPath,
 	}
+	fixture.client.deviceCertificateRenewalNATSOverride = func(_ context.Context, _ *Client, csrPEM []byte) (endpointDeviceCertificateRenewalResponse, error) {
+		fixture.stageRequests++
+		fixture.requestCSRs = append(fixture.requestCSRs, string(csrPEM))
+		if err := validateEndpointDeviceCSR(fixture.deviceID, fixture.stagedKey, csrPEM); err != nil {
+			return endpointDeviceCertificateRenewalResponse{}, err
+		}
+		if fixture.errorCode != "" {
+			return endpointDeviceCertificateRenewalResponse{}, &agentNATSDeviceCertificateRenewalStageError{
+				StatusCode: fixture.status,
+				Code: fixture.errorCode,
+			}
+		}
+		response := fixture.response
+		response.Idempotent = fixture.stageRequests > 1
+		return response, nil
+	}
 	fixture.client.deviceCertificateRotationHTTPClient = func(rotationConfig Config) (*http.Client, error) {
 		keyPEM, err := os.ReadFile(rotationConfig.DevicePrivateKeyFile)
 		if err != nil { return nil, err }
@@ -178,32 +195,6 @@ func (f *endpointRenewalTestFixture) serveHTTP(w http.ResponseWriter, r *http.Re
 	}
 	presented := endpointCertificateFingerprint(r.TLS.PeerCertificates[0])
 	f.clientCertFingerprints = append(f.clientCertFingerprints, presented)
-	if r.URL.Path == prefix+"renewal" {
-		var body struct { CSRPEM string `json:"csr_pem"` }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid renewal request", http.StatusBadRequest)
-			return
-		}
-		f.requestCSRs = append(f.requestCSRs, body.CSRPEM)
-		if err := validateEndpointDeviceCSR(f.deviceID, f.stagedKey, []byte(body.CSRPEM)); err != nil {
-			http.Error(w, "CSR does not match staged replacement key", http.StatusBadRequest)
-			return
-		}
-		if f.errorCode != "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(f.status)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": f.errorCode})
-			return
-		}
-		response := f.response
-		response.Idempotent = f.requests > 1
-		status := f.status
-		if f.requests > 1 && status == http.StatusCreated { status = http.StatusOK }
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(response)
-		return
-	}
 	var body struct {
 		RotationID string `json:"rotation_id"`
 		Reason string `json:"reason"`
@@ -248,32 +239,29 @@ func (f *endpointRenewalTestFixture) serveHTTP(w http.ResponseWriter, r *http.Re
 	}
 }
 
-func assertEndpointRenewalMTLS(t *testing.T, fixture *endpointRenewalTestFixture) {
+func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture) {
 	t.Helper()
-	activeLeaf, err := parseEndpointDeviceCertificateLeaf(fixture.activeChain)
-	if err != nil {
-		t.Fatal(err)
+	if fixture.stageRequests == 0 {
+		t.Fatal("renewal stage was not sent over the NATS request path")
 	}
-	if len(fixture.authHeaders) == 0 || fixture.authHeaders[0] != "" {
-		t.Fatalf("renewal request included a bearer Authorization header: %#v", fixture.authHeaders)
-	}
-	if len(fixture.clientCertFingerprints) == 0 ||
-		fixture.clientCertFingerprints[0] != endpointCertificateFingerprint(activeLeaf) {
-		t.Fatalf("renewal did not present the active device client certificate: %#v", fixture.clientCertFingerprints)
+	if len(fixture.authHeaders) != 0 || len(fixture.clientCertFingerprints) != 0 {
+		t.Fatalf("renewal stage unexpectedly used HTTPS/mTLS: authorization=%#v client certificates=%#v",
+			fixture.authHeaders, fixture.clientCertFingerprints)
 	}
 }
 
 func TestStageEndpointDeviceCertificateRenewalUsesMTLSAndServerEligibility(t *testing.T) {
 	fixture := newEndpointRenewalTestFixture(t, false)
+	fixture.client.cfg.AgentAPIURL = ""
 	fixture.status = http.StatusConflict
 	fixture.errorCode = "device_certificate_renewal_not_due"
 	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err != nil {
 		t.Fatalf("not-due response must be a Server-policy no-op: %v", err)
 	}
-	if fixture.requests != 1 || len(fixture.requestCSRs) != 1 || fixture.requestCSRs[0] == "" {
+	if fixture.stageRequests != 1 || len(fixture.requestCSRs) != 1 || fixture.requestCSRs[0] == "" {
 		t.Fatalf("expected one renewal request with a CSR: requests=%d", fixture.requests)
 	}
-	assertEndpointRenewalMTLS(t, fixture)
+	assertEndpointRenewalNATS(t, fixture)
 	_, _, chainPath, metadataPath, err := endpointDeviceCertificateRenewalPaths(fixture.client.configPath)
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +280,7 @@ func TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently(t 
 	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err != nil {
 		t.Fatalf("stage certificate renewal: %v", err)
 	}
-	assertEndpointRenewalMTLS(t, fixture)
+	assertEndpointRenewalNATS(t, fixture)
 	keyPath, csrPath, chainPath, metadataPath, err := endpointDeviceCertificateRenewalPaths(fixture.client.configPath)
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +326,7 @@ func TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently(t 
 	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err != nil {
 		t.Fatalf("recover partial staged renewal: %v", err)
 	}
-	if fixture.requests != 2 || len(fixture.requestCSRs) != 2 || fixture.requestCSRs[0] != fixture.requestCSRs[1] {
+	if fixture.stageRequests != 2 || len(fixture.requestCSRs) != 2 || fixture.requestCSRs[0] != fixture.requestCSRs[1] {
 		t.Fatalf("retry did not reuse the identical staged CSR: requests=%d", fixture.requests)
 	}
 	chainAfter, _ := os.ReadFile(chainPath)
@@ -411,7 +399,7 @@ func TestStageEndpointDeviceCertificateRenewalRefusesExpiredActiveIdentity(t *te
 	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err == nil {
 		t.Fatal("expired active certificate must not start authenticated renewal")
 	}
-	if fixture.requests != 0 {
+	if fixture.stageRequests != 0 {
 		t.Fatalf("expired active certificate made %d renewal requests; want zero", fixture.requests)
 	}
 }
