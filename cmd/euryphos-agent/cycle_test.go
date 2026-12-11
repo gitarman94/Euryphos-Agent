@@ -156,9 +156,6 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 			statuses = append(statuses, fmt.Sprint(in["status"]))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
 			http.NotFound(w, r)
 		}
@@ -228,9 +225,6 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
 			http.NotFound(w, r)
 		}
@@ -419,9 +413,6 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"already_recorded"}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
 			http.NotFound(w, r)
 		}
@@ -673,9 +664,6 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 			reportedStatus = in.Status
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"recorded"}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/force-cancellations"):
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "count": 0})
 		default:
 			http.NotFound(w, r)
 		}
@@ -692,6 +680,7 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		},
 		http: server.Client(),
 		configPath: configPath,
+		journal: openCycleTestJournal(t),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
 		jobClaimNATSOverride: func(_ context.Context, _ *Client) (*PendingJob, error) {
