@@ -247,12 +247,14 @@ authorization {
 	if firstResolutionErr == nil {
 		t.Fatal("claim resolution unexpectedly succeeded after the Master deliberately lost its first reply")
 	}
+	var firstResolutionMessageID string
 	select {
 	case request := <-claimResolutions:
 		if request.DeviceID != deviceID || request.JobID != resolutionJobID || request.ClaimID != resolutionClaimID ||
 			request.MessageID == "" {
 			t.Fatalf("first NATS claim-resolution request has incorrect identity: %+v", request)
 		}
+		firstResolutionMessageID = request.MessageID
 	case <-time.After(time.Second):
 		t.Fatal("Master did not receive first NATS claim-resolution request")
 	}
@@ -265,8 +267,8 @@ authorization {
 	select {
 	case request := <-claimResolutions:
 		if request.DeviceID != deviceID || request.JobID != resolutionJobID || request.ClaimID != resolutionClaimID ||
-			request.MessageID == "" {
-			t.Fatalf("retried NATS claim-resolution request has incorrect identity: %+v", request)
+			request.MessageID == "" || request.MessageID == firstResolutionMessageID {
+			t.Fatalf("retried NATS claim-resolution request did not preserve identity with a fresh message ID: %+v first=%q", request, firstResolutionMessageID)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Master did not receive retried NATS claim-resolution request")
