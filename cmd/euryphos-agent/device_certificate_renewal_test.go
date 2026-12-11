@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
+	"crypto/ecdsa"
 	"crypto/sha256"
+	"encoding/base64"
+	"errors"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -35,6 +37,7 @@ type endpointRenewalTestFixture struct {
 	authHeaders            []string
 	clientCertFingerprints []string
 	activationCalls        int
+	activationNATSRequests int
 	finalizeCalls          int
 	rollbackCalls          int
 }
@@ -50,7 +53,7 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(dir, "agent.json")
-	deviceID := "device_renew_123"
+	deviceID := "22222222-2222-4222-8222-222222222222"
 	cfg := Config{
 		ServerURL: "https://unused-server.invalid",
 		DeviceID: deviceID,
@@ -158,6 +161,33 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 		response := fixture.response
 		response.Idempotent = fixture.stageRequests > 1
 		return response, nil
+	}
+	fixture.client.deviceCertificateActivationNATSOverride = func(
+		_ context.Context, _ *Client, request agentNATSDeviceCertificateActivationRequest,
+	) (endpointDeviceCertificateRotationAPIResponse, error) {
+		fixture.activationNATSRequests++
+		if request.DeviceID != fixture.deviceID || request.RotationID != fixture.response.RotationID {
+			return endpointDeviceCertificateRotationAPIResponse{}, errors.New("activation NATS request identity mismatch")
+		}
+		privateKey, err := parseEndpointPrivateKey(fixture.stagedKey)
+		if err != nil {
+			return endpointDeviceCertificateRotationAPIResponse{}, err
+		}
+		signature, err := base64.StdEncoding.DecodeString(request.ProofSignature)
+		if err != nil {
+			return endpointDeviceCertificateRotationAPIResponse{}, err
+		}
+		digest := sha256.Sum256(agentNATSDeviceCertificateActivationProofMessage(request))
+		if !ecdsa.VerifyASN1(&privateKey.PublicKey, digest[:], signature) {
+			return endpointDeviceCertificateRotationAPIResponse{}, errors.New("activation proof was not signed by the staged private key")
+		}
+		return endpointDeviceCertificateRotationAPIResponse{
+			Status: "activated",
+			DeviceID: fixture.deviceID,
+			RotationID: fixture.response.RotationID,
+			FingerprintSHA256: fixture.response.FingerprintSHA256,
+			RollbackDeadline: time.Now().UTC().Add(30*time.Minute).Format(time.RFC3339Nano),
+		}, nil
 	}
 	fixture.client.deviceCertificateRotationHTTPClient = func(rotationConfig Config) (*http.Client, error) {
 		keyPEM, err := os.ReadFile(rotationConfig.DevicePrivateKeyFile)
