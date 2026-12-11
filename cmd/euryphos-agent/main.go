@@ -149,8 +149,8 @@ type Client struct {
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
 	inventoryNATSOverride func(context.Context, *Client, PendingInventoryUpload) error
 	deviceCertificateRenewalNATSOverride func(context.Context, *Client, []byte) (endpointDeviceCertificateRenewalResponse, error)
-	deviceCertificateRotationHTTPClient func(Config) (*http.Client, error)
-	deviceCertificateRotationNATSCheck   func(context.Context) error
+	deviceCertificateRotationNATSOverride func(context.Context, *Client, string, string, string, []byte) (endpointDeviceCertificateRotationAPIResponse, error)
+	deviceCertificateRotationNATSCheck    func(context.Context) error
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
