@@ -525,7 +525,7 @@ func requestAgentNATSBootstrap(
 	if !agentNATSInboxSuffix.MatchString(suffix) {
 		return nil, errors.New("Agent NATS enrollment reply subject is malformed")
 	}
-	if len(message.Data) == 0 || len(message.Data) > maxAgentNATSBootstrapPayload {
+	if len(message.Data) == 0 || len(message.Data) > 2<<20 {
 		return nil, errors.New("Agent NATS enrollment response is empty or oversized")
 	}
 	return append([]byte(nil), message.Data...), nil
