@@ -608,6 +608,9 @@ func (c *Client) cycle(ctx context.Context) error {
 	if err := c.reconcileForceCancellations(ctx); err != nil {
 		return fmt.Errorf("reconcile Force cancel requests before ordinary work: %w", err)
 	}
+	if err := c.retryPendingNATSWorkReceipts(ctx); err != nil {
+		return fmt.Errorf("retry durable NATS work receipts before ordinary work: %w", err)
+	}
 	if runtime.GOOS == "linux" && c.cfg.DeviceCertificateFile != "" &&
 		(c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute) {
 		_, hadCertificate, inspectErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
