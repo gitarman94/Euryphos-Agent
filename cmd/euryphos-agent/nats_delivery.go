@@ -1862,6 +1862,13 @@ func validateAgentNATSJobClaimResolutionCorrelation(
 		ack.JobID != request.JobID || ack.ClaimID != request.ClaimID {
 		return errors.New("Agent NATS Job claim-resolution acknowledgement correlation does not match the request")
 	}
+	if !ack.Accepted {
+		return &HTTPStatusError{
+			StatusCode: ack.HTTPStatus,
+			Path: "/api/v1/devices/" + request.DeviceID + "/jobs/" + request.JobID + "/claims/" + request.ClaimID,
+			Code: ack.Error,
+		}
+	}
 	return nil
 }
 
@@ -1921,13 +1928,6 @@ func (c *Client) resolveJobClaimNATS(
 	}
 	if err := validateAgentNATSJobClaimResolutionCorrelation(ack, request); err != nil {
 		return "", err
-	}
-	if !ack.Accepted {
-		return "", &HTTPStatusError{
-			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + jobID + "/claims/" + claimID,
-			Code: ack.Error,
-		}
 	}
 	return ack.JournalAction, nil
 }
