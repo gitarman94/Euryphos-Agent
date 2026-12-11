@@ -117,7 +117,6 @@ type Client struct {
 	cfg                         Config
 	http                        *http.Client
 	agentHTTP                   *http.Client
-	agentCRLHTTP                *http.Client
 	// serverCRLRefreshOverride is an in-package test seam for legacy mTLS
 	// fixtures. Production clients leave it nil and enforce the signed CRL.
 	serverCRLRefreshOverride    func(context.Context) error
