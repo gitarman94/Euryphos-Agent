@@ -750,7 +750,7 @@ func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplayOverNATS(t
 		cfg:Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
 		http:httpServer.Client(),journal:journal,
 		jobProgressNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob,event PendingJobProgress)error{
-			if event.MessageID!=progressMessageID||event.ClaimID!="" && event.ClaimID!=claimID{t.Fatalf("interrupted progress changed: %+v",event)}
+			if event.MessageID!=progressMessageID||event.Sequence!=1{t.Fatalf("interrupted progress changed: %+v",event)}
 			order=append(order,"progress");return nil
 		},
 		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
