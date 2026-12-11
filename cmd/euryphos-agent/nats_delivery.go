@@ -1586,6 +1586,8 @@ func (c *Client) retryPendingNATSWorkReceipts(ctx context.Context) error {
 	if c == nil || c.journal == nil || ctx == nil {
 		return nil
 	}
+	c.natsWorkReceiptMu.Lock()
+	defer c.natsWorkReceiptMu.Unlock()
 	keys, err := c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
 	if err != nil {
 		return fmt.Errorf("list encrypted NATS inbox before work receipt retry: %w", err)
