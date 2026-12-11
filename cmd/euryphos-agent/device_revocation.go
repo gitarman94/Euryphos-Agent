@@ -5,14 +5,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
-	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"path/filepath"
@@ -221,128 +217,3 @@ func atomicReplaceEndpointDeviceServerCRL(path string, data []byte) error {
 	return syncIdentityDirectory(dir)
 }
 
-// refreshServerCertificateRevocationList refreshes the Server CRL over authenticated device mTLS.
-func (c *Client) refreshServerCertificateRevocationList(ctx context.Context) error {
-	if runtime.GOOS != "linux" {
-		return errors.New("device mTLS CRL enforcement is available only for the Linux file-backed identity")
-	}
-	if c == nil || ctx == nil || c.configPath == "" || c.cfg.AgentAPIURL == "" ||
-		c.cfg.DeviceID == "" || c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCertificateFile == "" {
-		return errors.New("device mTLS CRL refresh requires the Agent configuration and active device identity")
-	}
-	c.serverCRLMu.Lock()
-	defer c.serverCRLMu.Unlock()
-	now := time.Now().UTC()
-	crlPath, err := endpointDeviceServerCRLPath(c.configPath)
-	if err != nil {
-		return err
-	}
-	if !c.lastServerCRLRefresh.IsZero() && now.Sub(c.lastServerCRLRefresh) < endpointDeviceServerCRLRefreshInterval {
-		// The persisted CRL is still used at every TLS handshake; this short
-		// poll interval only bounds how long it takes to learn of a newer list.
-		if _, exists, inspectErr := inspectProtectedIdentityFile(crlPath, maxEndpointDeviceServerCRLBytes); inspectErr != nil {
-			return inspectErr
-		} else if exists {
-			return nil
-		}
-	}
-
-	if c.agentCRLHTTP == nil {
-		// This isolated refresh transport uses normal TLS PKIX validation and
-		// the active device certificate. The downloaded CRL is accepted only
-		// after its signature and direct-issuer binding are verified below.
-		refreshClient, err := newDeviceMTLSHTTPClient(c.cfg)
-		if err != nil {
-			return fmt.Errorf("initialize device-mTLS CRL refresh transport: %w", err)
-		}
-		if transport, ok := refreshClient.Transport.(*http.Transport); ok {
-			transport.DisableKeepAlives = true
-		}
-		c.agentCRLHTTP = refreshClient
-	}
-	requestPath := "/api/v1/devices/" + url.PathEscape(c.cfg.DeviceID) + "/identity/revocation-list"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.cfg.AgentAPIURL, "/")+requestPath, nil)
-	if err != nil {
-		return fmt.Errorf("create Server CRL request: %w", err)
-	}
-	response, err := c.agentCRLHTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("download signed Server CRL over device mTLS: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("Server CRL endpoint returned HTTP %d", response.StatusCode)
-	}
-	if response.TLS == nil || len(response.TLS.PeerCertificates) < 2 ||
-		len(response.TLS.VerifiedChains) == 0 || len(response.TLS.VerifiedChains[0]) < 2 {
-		return errors.New("Server CRL download did not include a standard verified TLS issuer chain")
-	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, (maxEndpointDeviceServerCRLBytes*2)+(128<<10)))
-	decoder.DisallowUnknownFields()
-	var payload endpointDeviceServerCRLResponse
-	if err := decoder.Decode(&payload); err != nil {
-		return fmt.Errorf("decode signed Server CRL response: %w", err)
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return errors.New("Server CRL response contains trailing JSON")
-	}
-	if payload.ProtocolVersion != endpointDeviceServerCRLProtocolVersion || payload.Status != "current" ||
-		payload.Number == "" || payload.IssuerCertificatePEM == "" || payload.CRLPEM == "" {
-		return errors.New("Server CRL response is incomplete or uses an unsupported protocol")
-	}
-	issuer, err := parseEndpointDeviceServerCRLIssuer([]byte(payload.IssuerCertificatePEM))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(issuer.Raw, response.TLS.PeerCertificates[1].Raw) ||
-		!bytes.Equal(issuer.Raw, response.TLS.VerifiedChains[0][1].Raw) {
-		return errors.New("Server supplied a CRL issuer that differs from the verified TLS direct issuer")
-	}
-	crlPEM := []byte(payload.CRLPEM)
-	_, metadata, err := inspectEndpointDeviceServerCRL(crlPEM, issuer, now, false)
-	if err != nil {
-		return fmt.Errorf("validate signed Server CRL: %w", err)
-	}
-	if !metadata.NextUpdate.After(now) || payload.Number != metadata.Number.String() ||
-		!payload.ThisUpdate.Equal(metadata.ThisUpdate) || !payload.NextUpdate.Equal(metadata.NextUpdate) ||
-		payload.RevokedCount != metadata.RevokedCount {
-		return errors.New("Server CRL metadata does not match its signed contents or is stale")
-	}
-	existing, exists, err := inspectProtectedIdentityFile(crlPath, maxEndpointDeviceServerCRLBytes)
-	if err != nil {
-		return fmt.Errorf("inspect persisted Server CRL: %w", err)
-	}
-	changed := true
-	if exists {
-		_, oldMetadata, err := inspectEndpointDeviceServerCRL(existing, issuer, now, true)
-		if err != nil {
-			return fmt.Errorf("persisted Server CRL is malformed, untrusted or bound to another issuer; refusing replacement: %w", err)
-		}
-		switch metadata.Number.Cmp(oldMetadata.Number) {
-		case -1:
-			return errors.New("Server CRL number rolled back; refusing to replace the newer protected CRL")
-		case 0:
-			if !bytes.Equal(existing, crlPEM) {
-				return errors.New("Server reused a CRL number for different signed contents; refusing replacement")
-			}
-			changed = false
-		case 1:
-			if err := atomicReplaceEndpointDeviceServerCRL(crlPath, crlPEM); err != nil {
-				return err
-			}
-		}
-	} else if err := writeProtectedIdentityFileExclusive(crlPath, crlPEM, maxEndpointDeviceServerCRLBytes); err != nil {
-		return fmt.Errorf("persist initial protected Server CRL: %w", err)
-	}
-	if changed && c.agentHTTP != nil {
-		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok {
-			transport.CloseIdleConnections()
-		}
-	}
-	if changed && c.natsRuntime != nil {
-		c.natsRuntime.reconnectForCRLUpdate()
-	}
-	c.lastServerCRLRefresh = now
-	return nil
-}
