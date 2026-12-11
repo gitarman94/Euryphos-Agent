@@ -47,6 +47,7 @@ type agentServerCRLTestState struct {
 	authority          *agentServerCRLTestAuthority
 	crlPEM             []byte
 	crlRequests        int
+	crlRefreshes       int
 	heartbeatRequests  int
 	bearerRequests     int
 }
