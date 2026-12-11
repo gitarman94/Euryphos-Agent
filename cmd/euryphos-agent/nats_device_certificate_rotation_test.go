@@ -52,7 +52,7 @@ func TestAgentNATSDeviceCertificateRotationControlContractIsStrict(t *testing.T)
 	if err != nil || decoded != request {
 		t.Fatalf("decoded request=%+v err=%v", decoded, err)
 	}
-	unknown := strings.TrimSuffix(string(payload), "}") + `,\"unexpected\":true}`
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
 	if _, err := decodeAgentNATSDeviceCertificateRotationControlRequest([]byte(unknown)); err == nil {
 		t.Fatal("unknown request field was accepted")
 	}
@@ -82,7 +82,7 @@ func TestAgentNATSDeviceCertificateRotationControlContractIsStrict(t *testing.T)
 	if err != nil || decodedAck.Response == nil || decodedAck.Response.Status != "activated" {
 		t.Fatalf("decoded acknowledgement=%+v err=%v", decodedAck, err)
 	}
-	unknownAck := strings.TrimSuffix(string(ackPayload), "}") + `,\"unexpected\":true}`
+	unknownAck := strings.TrimSuffix(string(ackPayload), "}") + `,"unexpected":true}`
 	if _, err := decodeAgentNATSDeviceCertificateRotationControlAck([]byte(unknownAck)); err == nil {
 		t.Fatal("unknown acknowledgement field was accepted")
 	}
