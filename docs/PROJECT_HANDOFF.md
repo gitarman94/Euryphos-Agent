@@ -183,3 +183,29 @@ PQC is a mandatory development requirement now. The Agent's required sequence is
 4. Complete end-to-end lifecycle, rollback, recovery, platform and applicable validation evidence before production.
 
 Do not add new classical-only dependencies, silently downgrade, or change existing live identity formats before interoperability and rollback are proven. Independent Agent product work can continue if it does not deepen classical-only dependencies.
+
+
+## Owner-approved PQC transport architecture decision — 2026-12-11
+
+**Decision:** Retain the existing Agent → NATS → Euryphos Server workflow. Do not introduce HAProxy, NGINX or another reverse proxy as a default transport dependency. NATS remains responsible for messaging, subject routing, clustering and connection distribution. Expose NATS WebSocket Secure directly on the intended Agent TCP 443 endpoint, with TLS terminated by NATS itself, subject to Gate 0 deployment qualification.
+
+**Mandatory transport security:** Require TLS 1.3 with the endpoint's approved standards-based hybrid ML-KEM key-establishment group on every network leg:
+- Agent ↔ NATS WSS (TCP 443): approved hybrid profile (currently SecP384r1MLKEM1024 in source).
+- Euryphos Server ↔ NATS TCP: approved hybrid profile (currently SecP384r1MLKEM1024 in source).
+- NATS ↔ NATS cluster routes: hybrid TLS is mandatory; exact route topology, runtime support and profile must be inventoried and tested.
+- Browser ↔ Euryphos Server HTTPS: approved hybrid profile (currently X25519MLKEM768 in source).
+- Any transitional or future NATS leaf-node/gateway connection: hybrid TLS is mandatory before use.
+
+No required endpoint may silently downgrade or accept classical-only TLS. A connection that cannot negotiate its approved hybrid profile must fail closed. Endpoint-specific groups may differ only through an explicitly approved, versioned policy; do not force one group onto endpoints with different interoperability constraints without evidence.
+
+**Encryption boundary:** TLS protects each network leg independently. NATS terminates the Agent TLS session, processes/routes messages, and sends them over its separately protected Server/cluster connection. This provides PQC-protected transport on both legs, but NATS can access message plaintext. Application-level end-to-end payload encryption is a separate requirement and must not be claimed as provided by transport TLS.
+
+**Gate 0 evidence required before closure:**
+1. Document intended direct NATS WSS TCP 443 exposure, DNS/SANs, bind/listener configuration, and the actual TLS termination point; do not assume a proxy exists or add one to solve an unverified topology.
+2. Inventory every NATS client, cluster route, leaf-node and gateway connection used by the deployment. Record TLS minimum, negotiated hybrid group, certificate/identity validation and fail-closed behavior for each.
+3. Verify the exact deployed NATS binary/version/build and effective configuration; prove its runtime supports the required hybrid groups on client WSS, server TCP and cluster links.
+4. Test real Agent→NATS→Server traffic and each NATS cluster leg, observing negotiated TLS version/group; test classical-only peer rejection, restart/reconnect, node loss/failover and recovery.
+5. Keep the existing endpoint-specific hybrid profiles under review as a versioned policy. Record ECDSA/Ed25519/Curve25519 identity/signature dependencies separately; hybrid TLS does not make those signatures post-quantum.
+6. Preserve the no-production-identity-migration rule during Gate 0. Do not change certificates, trust anchors, NKEY/JWT identities or stored key formats until later interoperability and rollback gates approve them.
+
+This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or another reverse proxy as the default TCP 443 path. Gate 0 remains open until the evidence above and the other previously recorded inventory/exception items are complete.
