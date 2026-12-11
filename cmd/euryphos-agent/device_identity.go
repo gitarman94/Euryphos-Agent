@@ -357,6 +357,9 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("endpoint device certificate: %w", err)
 	}
+	if !hasKey && hasCertificate {
+		return errors.New("installed endpoint certificate exists without its active private key; refusing to generate a replacement identity")
+	}
 	if !hasKey {
 		privateKeyPEM, csrPEM, err = generateEndpointDeviceCSR(cfg.DeviceID)
 		if err != nil {
