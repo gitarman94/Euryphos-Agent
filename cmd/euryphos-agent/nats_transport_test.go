@@ -332,6 +332,58 @@ func TestAgentNATSTLSRejectsClassicalOnlyBroker(t *testing.T) {
 	}
 }
 
+
+func TestAgentNATSTLSRejectsUnapprovedInspectionCA(t *testing.T) {
+	trusted := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
+	// The unapproved peer deliberately has the correct DNS name, SPIFFE
+	// identity and hybrid group. Only its issuing CA differs.
+	unapproved := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
+	config := validAgentNATSConfig(t, trusted.rootPEM)
+	clientTLS, err := newAgentNATSTLSConfig(config)
+	if err != nil {
+		t.Fatalf("construct Agent NATS TLS config: %v", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	serverTLS := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+		Certificates:     []tls.Certificate{unapproved.tlsPair},
+	}
+	accepted := make(chan error, 1)
+	go func() {
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			accepted <- acceptErr
+			return
+		}
+		defer connection.Close()
+		_ = connection.SetDeadline(time.Now().Add(3 * time.Second))
+		accepted <- tls.Server(connection, serverTLS).Handshake()
+	}()
+
+	raw, err := net.DialTimeout("tcp", listener.Addr().String(), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+	client := tls.Client(raw, clientTLS)
+	clientErr := client.Handshake()
+	_ = client.Close()
+	if clientErr == nil {
+		t.Fatal("Agent accepted a broker certificate signed by a CA absent from its dedicated trust bundle")
+	}
+	if serverErr := <-accepted; serverErr == nil {
+		t.Fatal("unapproved CA peer unexpectedly completed the TLS handshake")
+	}
+}
+
 func TestAgentNATSInboxIsPerSessionAndNarrowlyScoped(t *testing.T) {
 	first, err := newAgentNATSInboxPrefix()
 	if err != nil {
