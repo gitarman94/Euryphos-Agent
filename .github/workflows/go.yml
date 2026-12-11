@@ -120,6 +120,8 @@ jobs:
           chmod 0755 "$nats_bin"
           EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
             go test ./cmd/euryphos-agent -run '^TestAgentNATSBootstrapEnrollmentAgainstPinnedServer$' -count=1 -v
+          EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
+            go test ./cmd/euryphos-agent -run '^TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS$' -count=1 -v
 
       - name: Run vet
         run: go vet ./...

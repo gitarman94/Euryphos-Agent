@@ -31,20 +31,23 @@ func (c *Client) ensureEndpointDeviceCertificate(ctx context.Context) error {
 	if err != nil || !hasKey {
 		return errors.New("protected endpoint private key is unavailable or invalid")
 	}
+	if chainPEM, exists, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes); err != nil {
+		return fmt.Errorf("inspect stored endpoint certificate: %w", err)
+	} else if exists {
+		// After certificate rotation the enrollment CSR remains a historical
+		// artifact and is no longer required to match the active key. The
+		// installed certificate is the authoritative key binding.
+		if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
+			return fmt.Errorf("stored endpoint certificate failed validation; refusing silent replacement: %w", err)
+		}
+		return nil
+	}
 	csrPEM, hasCSR, err := inspectProtectedIdentityFile(c.cfg.DeviceCSRFile, maxDeviceCSRBytes)
 	if err != nil || !hasCSR {
 		return errors.New("protected endpoint CSR is unavailable or invalid")
 	}
 	if err := validateEndpointDeviceCSR(c.cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
 		return fmt.Errorf("validate local endpoint identity before certificate request: %w", err)
-	}
-	if chainPEM, exists, err := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes); err != nil {
-		return fmt.Errorf("inspect stored endpoint certificate: %w", err)
-	} else if exists {
-		if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, privateKeyPEM, chainPEM, time.Now().UTC()); err != nil {
-			return fmt.Errorf("stored endpoint certificate failed validation; refusing silent replacement: %w", err)
-		}
-		return nil
 	}
 
 	var out struct {

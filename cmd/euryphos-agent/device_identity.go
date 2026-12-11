@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const (
@@ -353,6 +354,13 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 	if hasKey != hasCSR {
 		return errors.New("endpoint identity is incomplete (only one of private key and CSR exists); refusing to replace either file")
 	}
+	certificatePEM, hasCertificate, err := inspectProtectedIdentityFile(certificatePath, maxEndpointDeviceCertificateBytes)
+	if err != nil {
+		return fmt.Errorf("endpoint device certificate: %w", err)
+	}
+	if !hasKey && hasCertificate {
+		return errors.New("installed endpoint certificate exists without its active private key; refusing to generate a replacement identity")
+	}
 	if !hasKey {
 		privateKeyPEM, csrPEM, err = generateEndpointDeviceCSR(cfg.DeviceID)
 		if err != nil {
@@ -365,13 +373,25 @@ func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
 			_ = os.Remove(keyPath)
 			return err
 		}
+		hasCertificate = false
+	} else if hasCertificate {
+		// The enrollment CSR is a historical request. A legitimate certificate
+		// rotation replaces the active key/certificate pair but does not rewrite
+		// that original request. Once a certificate exists, validate the active
+		// certificate against the active private key instead of requiring the
+		// stale enrollment CSR to match the rotated key.
+		if err := validateEndpointDeviceCertificate(cfg.DeviceID, privateKeyPEM, certificatePEM, time.Now().UTC()); err != nil {
+			return fmt.Errorf("stored endpoint certificate does not match the active private key: %w", err)
+		}
 	} else {
 		if err := validateEndpointDeviceCSR(cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
-			return fmt.Errorf("stored endpoint identity failed validation: %w", err)
+			return fmt.Errorf("stored endpoint identity failed validation before certificate issuance: %w", err)
 		}
 	}
-	if err := validateEndpointDeviceCSR(cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
-		return fmt.Errorf("generated endpoint identity failed validation: %w", err)
+	if !hasCertificate {
+		if err := validateEndpointDeviceCSR(cfg.DeviceID, privateKeyPEM, csrPEM); err != nil {
+			return fmt.Errorf("endpoint identity is invalid before certificate issuance: %w", err)
+		}
 	}
 	if err := syncIdentityDirectory(filepath.Dir(keyPath)); err != nil {
 		return err

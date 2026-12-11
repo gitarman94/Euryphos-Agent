@@ -6,21 +6,22 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
 )
-
 var agentNATSResultUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 const (
 	agentNATSWorkAvailableType = "work_available"
 	agentNATSWorkReceiptType   = "work_received"
+	agentNATSWorkReceiptAckType = "work_received_ack"
 	agentNATSWorkMessageVersion = 1
 	agentNATSWorkMessageMaxBytes = 16 << 10
 	agentNATSJobResultMaxBytes = 256 << 10
@@ -71,6 +72,16 @@ type agentNATSWorkReceipt struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	ReceivedAt      time.Time `json:"received_at"`
+}
+
+type agentNATSWorkReceiptAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	Status          string `json:"status"`
 }
 
 type agentNATSJobResultMessage struct {
@@ -886,7 +897,9 @@ func (c *Client) sendJobForceCancelResultNATS(ctx context.Context,result agentNA
 		ack.ClaimID!=result.ClaimID||ack.DeviceID!=result.DeviceID{
 		return errors.New("Force cancel acknowledgement correlation does not match the request")
 	}
-	if !ack.Accepted{return &HTTPStatusError{StatusCode:ack.HTTPStatus,Path:"/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+result.JobID+"/force-cancel-result"}}
+	if !ack.Accepted {
+		return fmt.Errorf("NATS Server rejected Force cancel outcome with status %d", ack.HTTPStatus)
+	}
 	if ack.Status!="requested"&&ack.Status!="completed"&&ack.Status!="completed_with_errors"&&ack.Status!="already_recorded"{
 		return errors.New("Force cancel acknowledgement has unsupported status")
 	}
@@ -1475,6 +1488,33 @@ func encodeAgentNATSWorkReceipt(message agentNATSWorkAvailableMessage, receivedA
 	})
 }
 
+// decodeAgentNATSWorkReceiptAck validates the Server's durable receipt acknowledgement.
+func decodeAgentNATSWorkReceiptAck(payload []byte) (agentNATSWorkReceiptAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSWorkMessageMaxBytes {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSWorkReceiptAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSWorkReceiptAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		!ack.Accepted ||
+		(ack.Status != "acknowledged" && ack.Status != "already_acknowledged") {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement has an unsupported version, identity, or status")
+	}
+	return ack, nil
+}
+
 // signalNATSWorkAvailable wakes the Agent worker after a new work notification.
 func (c *Client) signalNATSWorkAvailable() {
 	if c == nil || c.natsWorkWake == nil {
@@ -1518,22 +1558,110 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if _, err := c.journal.PutJSONIfAbsent(key, work); err != nil {
 		return fmt.Errorf("persist encrypted NATS inbox message %s: %w", work.MessageID, err)
 	}
-	receipt, err := encodeAgentNATSWorkReceipt(work, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
-	if err := connection.Publish(receiptSubject, receipt); err != nil {
-		return fmt.Errorf("publish NATS work receipt %s: %w", work.MessageID, err)
-	}
-	if err := connection.FlushTimeout(2 * time.Second); err != nil {
-		return fmt.Errorf("confirm NATS work receipt %s: %w", work.MessageID, err)
-	}
+	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: encrypted work notification persisted", work.MessageID)
+	// Wake the ordinary cycle and also make an immediate bounded receipt
+	// attempt. The cycle performs the durable retry on every subsequent pass,
+	// including after an ACK was committed by the Server but its reply was lost.
 	c.signalNATSWorkAvailable()
+	if c.natsRuntime != nil && c.natsRuntime.Ready() {
+		parent := context.Background()
+		if c.natsRuntime.ctx != nil {
+			parent = c.natsRuntime.ctx
+		}
+		receiptContext, cancel := context.WithTimeout(parent, 5*time.Second)
+		err := c.retryPendingNATSWorkReceipts(receiptContext)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("retry encrypted NATS work receipt after notification %s: %w", work.MessageID, err)
+		}
+	}
 	return nil
 }
 
-// natsInboxSnapshot returns the durable notification keys pending before the next poll.
+// retryPendingNATSWorkReceipts replays durable work receipts until the Server
+// confirms the corresponding SQL outbox acknowledgement. It also handles the
+// lost-reply case where the Server has already marked its outbox row
+// acknowledged and therefore will not publish the work notification again.
+func (c *Client) retryPendingNATSWorkReceipts(ctx context.Context) error {
+	if c == nil || c.journal == nil || ctx == nil {
+		return nil
+	}
+	c.natsWorkReceiptMu.Lock()
+	defer c.natsWorkReceiptMu.Unlock()
+	keys, err := c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
+	if err != nil {
+		return fmt.Errorf("list encrypted NATS inbox before work receipt retry: %w", err)
+	}
+	if c.natsRuntime == nil || !c.natsRuntime.Ready() {
+		return nil
+	}
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !strings.HasPrefix(key, agentNATSInboxKeyPrefix) {
+			return fmt.Errorf("refuse to process encrypted inbox key outside NATS namespace: %q", key)
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		found, err := c.journal.GetJSON(key, &header)
+		if err != nil {
+			return fmt.Errorf("inspect encrypted NATS inbox entry %q: %w", key, err)
+		}
+		if !found || header.Type != agentNATSWorkAvailableType {
+			continue
+		}
+		var work agentNATSWorkAvailableMessage
+		found, err = c.journal.GetJSON(key, &work)
+		if err != nil {
+			return fmt.Errorf("read encrypted NATS work notification %q: %w", key, err)
+		}
+		if !found {
+			continue
+		}
+		if key != agentNATSInboxKeyPrefix+work.MessageID ||
+			work.ProtocolVersion != agentNATSWorkMessageVersion ||
+			work.Type != agentNATSWorkAvailableType ||
+			!agentNATSResultUUIDPattern.MatchString(work.MessageID) ||
+			!agentNATSResultUUIDPattern.MatchString(work.JobID) ||
+			work.DeviceID != c.cfg.DeviceID ||
+			!agentNATSResultUUIDPattern.MatchString(work.DeviceID) ||
+			work.CreatedAt.IsZero() {
+			return fmt.Errorf("encrypted NATS work notification %q has invalid version or device/message identity", key)
+		}
+		receipt, err := encodeAgentNATSWorkReceipt(work, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("encode encrypted NATS work receipt %q: %w", key, err)
+		}
+		receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		response, requestErr := c.natsRuntime.Request(requestCtx, receiptSubject, receipt)
+		cancel()
+		if requestErr != nil {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry deferred:", work.MessageID, requestErr)
+			break
+		}
+		if response == nil {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry returned an empty ACK:", work.MessageID)
+			break
+		}
+		ack, err := decodeAgentNATSWorkReceiptAck(response)
+		if err != nil || ack.MessageID != work.MessageID || ack.JobID != work.JobID || ack.DeviceID != work.DeviceID {
+			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry received an invalid or uncorrelated ACK:", work.MessageID, err)
+			break
+		}
+		if err := c.journal.Delete(key); err != nil {
+			return fmt.Errorf("retire acknowledged encrypted NATS work notification %s: %w", work.MessageID, err)
+		}
+	}
+	return nil
+}
+
+// natsInboxSnapshot captures encrypted inbox keys before an authoritative
+// Job claim/Policy sync cycle. Work notifications are retired only by their
+// correlated Server receipt ACK; Policy wake entries retain the original
+// cycle-based cleanup behavior.
 func (c *Client) natsInboxSnapshot() ([]string, error) {
 	if c == nil || c.journal == nil {
 		return nil, nil
@@ -1541,17 +1669,29 @@ func (c *Client) natsInboxSnapshot() ([]string, error) {
 	return c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
 }
 
-// clearNATSInboxSnapshot removes processed notifications from the durable inbox.
-func (c *Client) clearNATSInboxSnapshot(keys []string) error {
+// clearNATSPolicyWakeInboxSnapshot clears only Policy wake entries that were
+// included in a completed authoritative sync cycle. Unacknowledged work
+// notifications are deliberately retained until their NATS receipt ACK.
+func (c *Client) clearNATSPolicyWakeInboxSnapshot(keys []string) error {
 	if c == nil || c.journal == nil {
 		return nil
 	}
 	for _, key := range keys {
 		if !strings.HasPrefix(key, agentNATSInboxKeyPrefix) {
-			return errors.New("refuse to remove an encrypted journal key outside the NATS inbox namespace")
+			return errors.New("refuse to inspect an encrypted journal key outside the NATS inbox namespace")
+		}
+		var envelope struct {
+			Type string `json:"type"`
+		}
+		found, err := c.journal.GetJSON(key, &envelope)
+		if err != nil {
+			return fmt.Errorf("inspect encrypted NATS inbox entry %q: %w", key, err)
+		}
+		if !found || envelope.Type != agentNATSPolicySyncWakeType {
+			continue
 		}
 		if err := c.journal.Delete(key); err != nil {
-			return fmt.Errorf("clear processed NATS inbox notification: %w", err)
+			return fmt.Errorf("clear processed NATS Policy wake notification: %w", err)
 		}
 	}
 	return nil
@@ -1583,3 +1723,5 @@ func sleepAgentContextOrNATSWork(ctxDone <-chan struct{}, wake <-chan struct{}, 
 		return true
 	}
 }
+
+

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func makeSecureIdentityTestDir(t *testing.T) string {
@@ -213,6 +215,56 @@ func TestEnsureEndpointDeviceIdentityCreatesProtectedPairAndIsIdempotent(t *test
 	csrAfter, _ := os.ReadFile(cfg.DeviceCSRFile)
 	if string(keyBefore) != string(keyAfter) || string(csrBefore) != string(csrAfter) {
 		t.Fatal("idempotent identity preparation replaced existing key or CSR")
+	}
+}
+
+func TestEnsureEndpointDeviceIdentityRejectsMissingKeyWhenCertificateExists(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("file-backed device identity storage is Linux-only")
+	}
+	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
+	cfg := Config{DeviceID: "device_abc123", DeviceToken: "bearer-token"}
+	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	keyPath, csrPath, err := endpointDeviceIdentityPaths(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificatePath, err := endpointDeviceCertificatePath(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKeyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := endpointCertificateTestChain(t, cfg.DeviceID, privateKeyPEM, time.Now().UTC(), nil)
+	if err := os.WriteFile(certificatePath, certificate, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(csrPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err == nil {
+		t.Fatal("Agent silently generated a replacement key while an installed device certificate had lost its private key")
+	}
+	if _, err := os.Lstat(keyPath); !os.IsNotExist(err) {
+		t.Fatalf("missing active private key was unexpectedly recreated: %v", err)
+	}
+	if _, err := os.Lstat(csrPath); !os.IsNotExist(err) {
+		t.Fatalf("missing historical CSR was unexpectedly recreated: %v", err)
+	}
+	storedCertificate, err := os.ReadFile(certificatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(storedCertificate, certificate) {
+		t.Fatal("fail-closed identity validation changed the installed certificate")
 	}
 }
 
