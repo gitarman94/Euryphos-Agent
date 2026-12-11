@@ -136,6 +136,8 @@ type Client struct {
 	jobAcceptanceNATSOverride func(context.Context, *Client, *PendingJob) error
 	// jobStartedNATSOverride is an explicit test seam; production uses NATS request/reply.
 	jobStartedNATSOverride func(context.Context, *Client, *PendingJob) error
+	// jobClaimResolutionNATSOverride is a test seam; production recovery uses authenticated NATS request/reply.
+	jobClaimResolutionNATSOverride func(context.Context, *Client, string, string) (string, error)
 	// jobClaimNATSOverride is a test seam; production claims only over NATS.
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
