@@ -110,63 +110,6 @@ func (c *Client) saveEndpointDeviceRotationMetadata(metadata endpointDeviceCerti
 	return writeProtectedIdentityFileAtomicReplace(metadataPath, encoded, maxEndpointDeviceRenewalMetadataBytes)
 }
 
-func (c *Client) endpointDeviceRotationHTTPClient(config Config) (*http.Client, error) {
-	if c.deviceCertificateRotationHTTPClient != nil {
-		return c.deviceCertificateRotationHTTPClient(config)
-	}
-	crlPath, err := endpointDeviceServerCRLPath(c.configPath)
-	if err != nil {
-		return nil, err
-	}
-	return newDeviceMTLSHTTPClientWithCRL(config, crlPath)
-}
-
-// requestEndpointDeviceCertificateRotation uses only the certificate/key paths in config.
-func (c *Client) requestEndpointDeviceCertificateRotation(
-	ctx context.Context, config Config, operation, rotationID, reason string,
-) (endpointDeviceCertificateRotationAPIResponse, error) {
-	var result endpointDeviceCertificateRotationAPIResponse
-	if c == nil || ctx == nil || config.DeviceID == "" || config.AgentAPIURL == "" ||
-		!validEndpointCertificateRotationID(rotationID) {
-		return result, errors.New("endpoint certificate rotation request is incomplete")
-	}
-	client, err := c.endpointDeviceRotationHTTPClient(config)
-	if err != nil {
-		return result, fmt.Errorf("initialize isolated mTLS rotation transport: %w", err)
-	}
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		defer transport.CloseIdleConnections()
-	}
-	body, err := json.Marshal(map[string]string{"rotation_id": rotationID, "reason": reason})
-	if err != nil {
-		return result, err
-	}
-	path := "/api/v1/devices/" + url.PathEscape(config.DeviceID) + "/identity/certificate/" + operation
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimRight(config.AgentAPIURL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return result, fmt.Errorf("create endpoint certificate %s request: %w", operation, err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(request)
-	if err != nil {
-		return result, fmt.Errorf("send endpoint certificate %s request over mTLS: %w", operation, err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		var failure struct { Code string `json:"error"` }
-		_ = json.NewDecoder(response.Body).Decode(&failure)
-		return result, &HTTPStatusError{StatusCode: response.StatusCode, Path: path, Code: failure.Code}
-	}
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
-		return result, fmt.Errorf("decode endpoint certificate %s response: %w", operation, err)
-	}
-	if result.Status == "" || result.DeviceID != config.DeviceID || result.RotationID != rotationID {
-		return result, fmt.Errorf("Server returned an incomplete or mismatched certificate %s response", operation)
-	}
-	return result, nil
-}
-
 func (c *Client) ensureEndpointDeviceRotationBackups(metadata endpointDeviceCertificateRenewalMetadata) ([]byte, []byte, error) {
 	backupKeyPath, backupChainPath, err := endpointDeviceCertificateRotationBackupPaths(c.configPath)
 	if err != nil {
@@ -385,27 +328,33 @@ func (c *Client) rollbackEndpointDeviceCertificateRotation(ctx context.Context, 
 	if err := c.saveEndpointDeviceRotationMetadata(*metadata); err != nil {
 		return err
 	}
+	previousKey, _, err := c.ensureEndpointDeviceRotationBackups(*metadata)
+	if err != nil {
+		return fmt.Errorf("load protected previous identity for NATS rollback proof: %w", err)
+	}
 	if err := c.restoreEndpointDevicePreviousIdentity(*metadata); err != nil {
 		return err
 	}
-	// Close the candidate-authenticated session before switching the Server
-	// record back. The broker will retry with the restored key after rollback.
+	// Reconnect with the restored previous identity before sending the rollback
+	// request. The broker's existing authorization check accepts this exact
+	// previous certificate only during the Server-persisted overlap window.
 	if c.natsRuntime != nil {
 		c.natsRuntime.reconnectForCRLUpdate()
 	}
-	rollbackResponse, rollbackErr := c.requestEndpointDeviceCertificateRotation(ctx, c.cfg, "rollback", metadata.RotationID, reason)
+	if err := c.waitForEndpointDeviceRotationNATS(ctx); err != nil {
+		return fmt.Errorf("previous identity is not connected for NATS certificate rollback: %w", err)
+	}
+	rollbackResponse, rollbackErr := c.requestEndpointDeviceCertificateRotationNATS(
+		ctx, "rollback", metadata.RotationID, reason, previousKey,
+	)
 	if rollbackErr != nil {
-		return fmt.Errorf("Server rollback request failed: %w", rollbackErr)
+		return fmt.Errorf("Server NATS rollback request failed: %w", rollbackErr)
 	}
 	if rollbackResponse.Status != "rolled_back" {
 		return fmt.Errorf("Server returned unsupported certificate rollback status %q", rollbackResponse.Status)
 	}
-	natsErr := c.waitForEndpointDeviceRotationNATS(ctx)
 	if err := c.cleanupEndpointDeviceRotationFiles(); err != nil {
 		return fmt.Errorf("Server rollback succeeded but rotation-file cleanup failed: %w", err)
-	}
-	if natsErr != nil {
-		return fmt.Errorf("endpoint identity was rolled back but the previous NATS identity is not connected: %w", natsErr)
 	}
 	return nil
 }
@@ -415,7 +364,7 @@ func (c *Client) rollbackEndpointDeviceCertificateRotation(ctx context.Context, 
 // proof-of-possession succeeds.
 func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context) error {
 	if runtime.GOOS != "linux" || c == nil || ctx == nil || c.configPath == "" ||
-		c.cfg.AgentAPIURL == "" || c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCertificateFile == "" {
+		c.cfg.DevicePrivateKeyFile == "" || c.cfg.DeviceCertificateFile == "" {
 		return nil
 	}
 	keyPath, csrPath, chainPath, metadataPath, err := endpointDeviceCertificateRenewalPaths(c.configPath)
@@ -525,7 +474,7 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 		stagedConfig := c.cfg
 		stagedConfig.DevicePrivateKeyFile = keyPath
 		stagedConfig.DeviceCertificateFile = chainPath
-		response, err := c.requestEndpointDeviceCertificateRotation(ctx, stagedConfig, "activation", metadata.RotationID, "")
+		response, err := c.requestEndpointDeviceCertificateRotationNATS(ctx, "activation", metadata.RotationID, "", stagedKey)
 		if err != nil {
 			return fmt.Errorf("prove staged endpoint private-key possession to the Server: %w", err)
 		}
@@ -573,9 +522,9 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 			return fmt.Errorf("replacement identity is installed but NATS readiness is temporarily lost: %w", err)
 		}
 	}
-	response, err := c.requestEndpointDeviceCertificateRotation(ctx, c.cfg, "finalize", metadata.RotationID, "")
+	response, err := c.requestEndpointDeviceCertificateRotationNATS(ctx, "finalize", metadata.RotationID, "", stagedKey)
 	if err != nil {
-		return fmt.Errorf("replacement HTTPS/NATS identity is active; Server finalization will retry: %w", err)
+		return fmt.Errorf("replacement NATS identity is active; Server finalization will retry: %w", err)
 	}
 	if response.Status != "finalized" {
 		return fmt.Errorf("Server returned unsupported certificate finalization status %q", response.Status)
