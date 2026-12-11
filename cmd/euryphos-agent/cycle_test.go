@@ -39,58 +39,37 @@ func TestNormalizeJobTimeoutSeconds(t *testing.T) {
 	}
 }
 
-func TestJobHeartbeatRenewsDeviceAndRunningClaim(t *testing.T) {
-	var deviceHeartbeats int32
-	var jobHeartbeats int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer device-test-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/heartbeat":
-			atomic.AddInt32(&deviceHeartbeats, 1)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/device-test/jobs/job-running/result":
-			var in struct {
-				ClaimID string `json:"claim_id"`
-				Status string `json:"status"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode running heartbeat: %v", err)
-				http.Error(w, "invalid", http.StatusBadRequest)
-				return
-			}
-			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" || in.Status != "started" {
-				t.Errorf("unexpected running heartbeat payload: %#v", in)
-			}
-			atomic.AddInt32(&jobHeartbeats, 1)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"heartbeat_recorded"}`))
-		default:
-			http.NotFound(w, r)
-		}
+func TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly(t *testing.T) {
+	var deviceHeartbeats, jobHeartbeats, httpRequests int32
+	var lastSequence uint64
+	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		atomic.AddInt32(&httpRequests,1)
+		http.Error(w,"Agent Job heartbeat must not use HTTPS",http.StatusForbidden)
 	}))
 	defer server.Close()
-	client := &Client{
-		cfg: Config{ServerURL: server.URL, DeviceID: "device-test", DeviceToken: "device-test-token"},
-		http: server.Client(),
-		deviceHeartbeatNATSOverride: func(context.Context, map[string]any) error {
-			atomic.AddInt32(&deviceHeartbeats, 1)
+	pending:=&PendingJob{ID:"job-running",ClaimID:"12345678-1234-4234-8234-123456789abc",Phase:"executing"}
+	client:=&Client{
+		cfg:Config{ServerURL:server.URL,DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
+		http:server.Client(),
+		deviceHeartbeatNATSOverride:func(context.Context,map[string]any)error{
+			atomic.AddInt32(&deviceHeartbeats,1);return nil
+		},
+		jobHeartbeatNATSOverride:func(_ context.Context,_ *Client,got *PendingJob,sequence uint64)error{
+			if got!=pending||got.ClaimID!=pending.ClaimID||sequence<=lastSequence{
+				t.Errorf("invalid NATS running-claim heartbeat: pending=%+v sequence=%d previous=%d",got,sequence,lastSequence)
+			}
+			lastSequence=sequence
+			atomic.AddInt32(&jobHeartbeats,1)
 			return nil
 		},
 	}
-	pending := &PendingJob{ID: "job-running", ClaimID: "12345678-1234-4234-8234-123456789abc"}
-	stop := client.startJobHeartbeat(context.Background(), pending, 5*time.Millisecond)
-	time.Sleep(30 * time.Millisecond)
+	stop:=client.startJobHeartbeat(context.Background(),pending,5*time.Millisecond)
+	time.Sleep(30*time.Millisecond)
 	stop()
-	if got := atomic.LoadInt32(&deviceHeartbeats); got == 0 {
-		t.Fatal("long-running job did not refresh the device heartbeat")
-	}
-	if got := atomic.LoadInt32(&jobHeartbeats); got == 0 {
-		t.Fatal("long-running job did not renew its server-side running claim")
-	}
+	if got:=atomic.LoadInt32(&deviceHeartbeats);got==0{t.Fatal("long-running job did not refresh the device heartbeat over NATS")}
+	if got:=atomic.LoadInt32(&jobHeartbeats);got==0{t.Fatal("long-running job did not renew its running claim over NATS")}
+	if got:=atomic.LoadInt32(&httpRequests);got!=0{t.Fatalf("Agent used HTTPS for %d Job heartbeat requests",got)}
+	if lastSequence<2{t.Fatalf("heartbeat sequence did not advance across retries: %d",lastSequence)}
 }
 
 func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
@@ -456,48 +435,10 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
 			t.Error("inventory upload unexpectedly used HTTPS")
 			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/progress":
-			var in agentNATSJobProgressMessage
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode progress request: %v", err)
-				http.Error(w, "invalid progress", http.StatusBadRequest)
-				return
-			}
-			if in.JobID != "22222222-2222-4222-8222-222222222222" ||
-				in.ClaimID != "12345678-1234-4234-8234-123456789abc" ||
-				in.DeviceID != "33333333-3333-4333-8333-333333333333" ||
-				in.Sequence == 0 || !validAgentNATSJobProgressStage(in.Stage) {
-				t.Errorf("invalid job progress identity or sequence: %+v", in)
-				http.Error(w, "invalid progress identity", http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"status":"progress_recorded","sequence":in.Sequence})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/result":
-			var in struct {
-				ClaimID string `json:"claim_id"`
-				Status string `json:"status"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode job result: %v", err)
-				http.Error(w, "invalid result", http.StatusBadRequest)
-				return
-			}
-			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" {
-				t.Errorf("agent result claim ID = %q, want the claim returned by the server", in.ClaimID)
-			}
-			if in.Status == "started" {
-				t.Error("execution-start acknowledgement unexpectedly used HTTPS")
-			}
-			if !reportedStarted {
-				t.Errorf("terminal result arrived before NATS start acknowledgement")
-			}
-			if len(categories) != 5 {
-				reportedBeforeUpload = true
-			}
-			reportedStatus = in.Status
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"recorded"}`))
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/jobs/") &&
+			(strings.HasSuffix(r.URL.Path, "/progress") || strings.HasSuffix(r.URL.Path, "/result")):
+			t.Errorf("Agent Job progress/result unexpectedly used HTTPS: %s", r.URL.Path)
+			http.Error(w, "Job delivery must use NATS", http.StatusGone)
 		default:
 			http.NotFound(w, r)
 		}
@@ -571,6 +512,27 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 				}
 			}
 			reportedStarted = true
+			return nil
+		},
+		jobProgressNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob, event PendingJobProgress) error {
+			if pending.ID != "22222222-2222-4222-8222-222222222222" ||
+				pending.ClaimID != "12345678-1234-4234-8234-123456789abc" ||
+				event.MessageID == "" || event.Sequence == 0 || !validAgentNATSJobProgressStage(event.Stage) {
+				t.Errorf("invalid NATS Job progress envelope: pending=%+v event=%+v", pending, event)
+			}
+			return nil
+		},
+		jobResultNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			if pending.ClaimID != "12345678-1234-4234-8234-123456789abc" || pending.Status == "started" {
+				t.Errorf("invalid terminal NATS Job result: %+v", pending)
+			}
+			if !reportedStarted {
+				t.Error("terminal result arrived before NATS start acknowledgement")
+			}
+			if len(categories) != 5 {
+				reportedBeforeUpload = true
+			}
+			reportedStatus = pending.Status
 			return nil
 		},
 	}
