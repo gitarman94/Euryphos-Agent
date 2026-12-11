@@ -1626,16 +1626,16 @@ func (c *Client) retryPendingNATSWorkReceipts(ctx context.Context) error {
 		cancel()
 		if requestErr != nil {
 			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry deferred:", work.MessageID, requestErr)
-			continue
+			break
 		}
 		if response == nil {
 			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry returned an empty ACK:", work.MessageID)
-			continue
+			break
 		}
 		ack, err := decodeAgentNATSWorkReceiptAck(response)
 		if err != nil || ack.MessageID != work.MessageID || ack.JobID != work.JobID || ack.DeviceID != work.DeviceID {
 			fmt.Fprintln(os.Stderr, "Euryphos Agent NATS work receipt retry received an invalid or uncorrelated ACK:", work.MessageID, err)
-			continue
+			break
 		}
 		if err := c.journal.Delete(key); err != nil {
 			return fmt.Errorf("retire acknowledged encrypted NATS work notification %s: %w", work.MessageID, err)
