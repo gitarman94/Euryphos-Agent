@@ -142,6 +142,8 @@ type Client struct {
 	jobProgressNATSOverride func(context.Context, *Client, *PendingJob, PendingJobProgress) error
 	jobResultNATSOverride func(context.Context, *Client, *PendingJob) error
 	jobHeartbeatNATSOverride func(context.Context, *Client, *PendingJob, uint64) error
+	// jobClaimResolutionNATSOverride is a test seam; production recovery uses authenticated NATS request/reply.
+	jobClaimResolutionNATSOverride func(context.Context, *Client, string, string) (string, error)
 	// jobClaimNATSOverride is a test seam; production claims only over NATS.
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
@@ -1449,22 +1451,19 @@ func (c *Client) retirePendingJobAfterServerResolution(ctx context.Context, pend
 	if err := validateJobIdentity(pending.ID, pending.ClaimID); err != nil {
 		return false, fmt.Errorf("refuse claim reconciliation for invalid identity: %w", err)
 	}
-	var resolution struct {
-		JournalAction string `json:"journal_action"`
+	journalAction, err := c.resolveJobClaimNATS(ctx, pending.ID, pending.ClaimID)
+	if err != nil {
+		return false, fmt.Errorf("resolve pending Job claim over NATS: %w", err)
 	}
-	path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/claims/" + pending.ClaimID
-	if err := c.request(ctx, http.MethodGet, path, nil, &resolution, c.cfg.DeviceToken); err != nil {
-		return false, err
-	}
-	authorized := resolution.JournalAction == "retire"
-	if resolution.JournalAction == "retire_if_not_started" &&
+	authorized := journalAction == "retire"
+	if journalAction == "retire_if_not_started" &&
 		(pending.Phase == "received" || pending.Phase == "starting") {
 		authorized = true
 	}
 	if !authorized {
 		return false, nil
 	}
-	if err := c.persistClaimTombstone(pending, resolution.JournalAction); err != nil {
+	if err := c.persistClaimTombstone(pending, journalAction); err != nil {
 		return false, fmt.Errorf("persist server-authorized claim tombstone: %w", err)
 	}
 	c.cfg.PendingJob = nil
@@ -1519,21 +1518,12 @@ func (c *Client) reconcileCancellationTombstones(ctx context.Context) error {
 		if err := validateJobIdentity(tombstone.JobID, tombstone.ClaimID); err != nil {
 			return fmt.Errorf("encrypted claim tombstone has an invalid identity binding: %w", err)
 		}
-		var resolution struct {
-			JobID         string `json:"job_id"`
-			DeviceID      string `json:"device_id"`
-			ClaimID       string `json:"claim_id"`
-			JournalAction string `json:"journal_action"`
+		journalAction, err := c.resolveJobClaimNATS(ctx, tombstone.JobID, tombstone.ClaimID)
+		if err != nil {
+			return fmt.Errorf("NATS Server claim resolution for tombstone %q: %w", tombstone.JobID, err)
 		}
-		path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + tombstone.JobID + "/claims/" + tombstone.ClaimID
-		if err := c.request(ctx, http.MethodGet, path, nil, &resolution, c.cfg.DeviceToken); err != nil {
-			return fmt.Errorf("server claim resolution for tombstone %q: %w", tombstone.JobID, err)
-		}
-		if resolution.JobID != tombstone.JobID || resolution.DeviceID != c.cfg.DeviceID || resolution.ClaimID != tombstone.ClaimID {
-			return fmt.Errorf("server claim resolution identity mismatch for tombstone %q", tombstone.JobID)
-		}
-		authorized := resolution.JournalAction == "retire"
-		if resolution.JournalAction == "retire_if_not_started" &&
+		authorized := journalAction == "retire"
+		if journalAction == "retire_if_not_started" &&
 			(tombstone.Phase == "received" || tombstone.Phase == "starting") {
 			authorized = true
 		}
