@@ -308,6 +308,53 @@ func TestDecodeAgentNATSWorkReceiptAckRequiresCorrelatedAcceptedReceipt(t *testi
 	}
 }
 
+func TestAgentNATSInboxCycleCleanupRetainsWorkUntilServerACK(t *testing.T) {
+	journal, err := agentstate.Open(filepath.Join(t.TempDir(), "nats-inbox-cleanup.db"), bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	client := &Client{journal: journal}
+	work := agentNATSWorkAvailableMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSWorkAvailableType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		CreatedAt: time.Now().UTC(),
+	}
+	policy := agentNATSPolicySyncWakeMessage{
+		ProtocolVersion: agentNATSWorkMessageVersion, Type: agentNATSPolicySyncWakeType,
+		MessageID: "44444444-4444-4444-8444-444444444444",
+		AssignmentID: "55555555-5555-4555-8555-555555555555",
+		DeviceID: work.DeviceID, Change: "assigned", CreatedAt: time.Now().UTC(),
+	}
+	workKey := agentNATSInboxKeyPrefix + work.MessageID
+	policyKey := agentNATSInboxKeyPrefix + policy.MessageID
+	if _, err := journal.PutJSONIfAbsent(workKey, work); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.PutJSONIfAbsent(policyKey, policy); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := client.natsInboxSnapshot()
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("snapshot encrypted inbox = %v err=%v", snapshot, err)
+	}
+	if err := client.clearNATSPolicyWakeInboxSnapshot(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	var recoveredWork agentNATSWorkAvailableMessage
+	foundWork, err := journal.GetJSON(workKey, &recoveredWork)
+	if err != nil || !foundWork || recoveredWork != work {
+		t.Fatalf("unacknowledged work inbox entry was cleared: found=%t value=%+v err=%v", foundWork, recoveredWork, err)
+	}
+	var recoveredPolicy agentNATSPolicySyncWakeMessage
+	foundPolicy, err := journal.GetJSON(policyKey, &recoveredPolicy)
+	if err != nil || foundPolicy {
+		t.Fatalf("processed Policy wake entry was not cleared: found=%t err=%v", foundPolicy, err)
+	}
+}
+
 func TestSleepAgentContextOrNATSWorkWakesImmediatelyAndHonorsCancellation(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	wake <- struct{}{}
