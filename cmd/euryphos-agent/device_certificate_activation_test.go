@@ -55,6 +55,15 @@ func TestEndpointDeviceCertificateRotationCutsOverAfterProofAndNATSReconnect(t *
 	if err := validateEndpointDeviceCertificate(fixture.deviceID, activeKey, activeChain, time.Now()); err != nil {
 		t.Fatalf("installed endpoint identity is invalid: %v", err)
 	}
+	// The original enrollment CSR is historical after rotation. Startup and
+	// certificate checks must validate the new installed certificate/key pair,
+	// not reject the legitimate rotated key because the CSR was not rewritten.
+	if err := ensureEndpointDeviceIdentity(fixture.client.configPath, &fixture.client.cfg); err != nil {
+		t.Fatalf("revalidate Agent identity after certificate rotation: %v", err)
+	}
+	if err := fixture.client.ensureEndpointDeviceCertificate(context.Background()); err != nil {
+		t.Fatalf("revalidate installed certificate after rotation: %v", err)
+	}
 	activeLeaf, err := parseEndpointDeviceCertificateLeaf(activeChain)
 	if err != nil {
 		t.Fatal(err)
