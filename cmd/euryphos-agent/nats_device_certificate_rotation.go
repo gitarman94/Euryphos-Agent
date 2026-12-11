@@ -326,7 +326,8 @@ func (c *Client) requestEndpointDeviceCertificateRotationNATS(
 	if err != nil {
 		return result, err
 	}
-	if ack.MessageID != request.MessageID || ack.DeviceID != request.DeviceID || ack.Operation != request.Operation {
+	if ack.MessageID != request.MessageID || ack.DeviceID != request.DeviceID || ack.Operation != request.Operation ||
+		(ack.Accepted && ack.Response.RotationID != request.RotationID) {
 		return result, errors.New("Server NATS device-certificate rotation acknowledgement does not match the request")
 	}
 	if !ack.Accepted {
