@@ -12,9 +12,24 @@ This file is the Agent continuation note. The Server [Implementation Backlog](ht
 **The next development increment must begin with mandatory PQC Gate 0, then proceed directly to Gate 1. Do not select a lower-priority feature first.**
 
 1. Read Server issue [#183](https://github.com/gitarman94/Euryphos/issues/183) and the canonical [Server Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md).
-2. Complete Gate 0 across Server and Agent: inventory Agent TLS/NATS crypto consumers, endpoints and termination points; record exact NATS Server binary/version/build toolchain and nats.go version; map certificate/signature formats, key storage, trust anchors, CRL and update signing; define the PQC-required profile and downgrade-negative tests.
+2. The initial Agent-specific Gate 0 source inventory is recorded below and the cross-repository inventory is in the [Server continuation handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md#gate-0-initial-cross-repository-inventory--2026-12-11). Close the unresolved public WSS TLS topology, deployed broker verification, exception register and downgrade-negative tests before declaring Gate 0 complete.
 3. Then implement the Gate 1 disposable pinned-NATS proof: hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS/TCP 443, observable negotiated group, explicit PQC-required fail-closed behavior, downgrade rejection, reconnect/restart/rotation/renewal/CRL regressions and Linux/Windows performance evidence.
 4. Keep Agent changes paired with Server changes where required. Update #183 and both handoffs with evidence, blockers and the exact next step. Do not change live certificate/key storage, trust hierarchy or NATS identity formats before interoperability and rollback are proven.
+
+
+### Agent-specific Gate 0 findings — 2026-12-11
+
+- Agent declares Go 1.27.0 / toolchain 1.27.4 and uses nats.go v1.48.0, nkeys v0.4.17 and jwt/v2 v2.8.3.
+- newAgentNATSTLSConfig in cmd/euryphos-agent/nats_transport.go restricts TLS to 1.3 and SecP384r1MLKEM1024, verifies broker certificate/identity and current signed CRL, and uses the configured device certificate for mTLS after enrollment. This is an existing configuration restriction; live negotiated-group and classical-only rejection evidence is still required.
+- Agent device key generation in device_identity.go is ECDSA P-256; CSR and certificate handling is X.509/PKCS#8 PEM. That device identity signature is classical and belongs in the Gate 2 migration register, not confused with hybrid TLS session key establishment.
+- The Agent receives and validates the Server signed CRL over NATS bootstrap/refresh and enforces it during broker TLS validation. The CRL is currently signed by the classical ECDSA-based issuing PKI.
+- Agent execution state is stored in encrypted SQLite using AES-256-GCM and a random 32-byte key. Unix stores the key in an owner-only file; Windows protects the state key with DPAPI. This DPAPI finding applies to the state key; separately qualify protection of the device identity private key on Windows.
+- Transitional Agent HTTPS/mTLS client code remains in device_transport.go while Server #173 retires legacy endpoints. Keep it visible in the inventory until its callers and the Server listener/routes are removed; do not make it a new supported management transport.
+- The Agent has no inbound management listener. The broker WSS address is supplied by configuration, but the external TCP 443 ingress/termination path is not present in this repository. Validate the complete deployment route with Server Setup before claiming a PQC-protected public Agent connection.
+- Agent release/update signing and verification must be reviewed as part of the cross-repository Gate 0 asset register; do not infer that a GitHub build attestation is an Agent-enforced PQ signature.
+
+**Gate 0 Agent closure remains blocked** on verified external TLS termination, deployed broker runtime evidence, Windows device-key protection evidence, the approved profile/exception register and explicit classical-only negative-test results. Do not alter live Agent keys, certificate format, trust bundle, CRL format or NATS identity/authentication format in this gate.
+
 
 Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic Agent work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future task.
 
