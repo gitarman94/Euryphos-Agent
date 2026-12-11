@@ -136,3 +136,12 @@ The Agent must implement the cross-repository [Security, PKI and post-quantum cr
 
 **Threat context:** AI-assisted cryptanalysis and quantum computing increase the urgency to migrate, but public claims about an immediately practical break of deployed RSA/ECC or standardized PQC must be evaluated against independently reviewed evidence. NIST's 2026 statement reports confidence in its PQC standards while calling for accelerated migration and continued reassessment. The architecture must be adaptable as evidence and standards evolve.
 
+
+
+## PQC transport and identity implementation — P0 / Server issue #183
+
+The Agent follows the phased PQC work tracked in [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183). The Agent and Server both target Go 1.27.0/toolchain 1.27.4. The first practical target is standards-based hybrid ML-KEM key establishment in TLS 1.3 on the Agent's existing NATS WSS/TLS TCP 443 connection. This does not require replacing the current device certificate type to protect session-key establishment.
+
+Before implementation, verify the actual NATS broker binary/build Go version and TLS termination path. Test the negotiated hybrid group, PQ-required fail-closed behavior and downgrade rejection, broker restart/reconnect, certificate rotation and CRL enforcement, plus Linux/Windows performance and resource use. The broker's crypto/tls capabilities cannot be inferred solely from the Agent's Go version.
+
+PQC signatures are a separate follow-on: assess ML-DSA X.509 device/recovery certificates and update-signature formats, and resolve the NATS NKEY/JWT Ed25519 identity-signing dependency. Hybrid TLS does not make those identity signatures post-quantum. Do not change the Agent's key storage, certificate lifecycle, trust hierarchy or NATS authentication format until the interoperability and rollback proof is complete. This P0 work does not block independent Agent inventory and product features, but all new cryptographic interfaces must remain crypto-agile and must not introduce silent downgrade.
