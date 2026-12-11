@@ -141,6 +141,7 @@ type Client struct {
 	// delivery always uses the authenticated per-device NATS results subject.
 	jobProgressNATSOverride func(context.Context, *Client, *PendingJob, PendingJobProgress) error
 	jobResultNATSOverride func(context.Context, *Client, *PendingJob) error
+	jobHeartbeatNATSOverride func(context.Context, *Client, *PendingJob, uint64) error
 	// jobClaimNATSOverride is a test seam; production claims only over NATS.
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
@@ -1275,7 +1276,11 @@ func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, 
 				}
 				c.jobStateMu.Unlock()
 				if heartbeatErr == nil {
-					heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, heartbeatSequence)
+					if c.jobHeartbeatNATSOverride != nil {
+						heartbeatErr = c.jobHeartbeatNATSOverride(jobCtx, c, pending, heartbeatSequence)
+					} else {
+						heartbeatErr = c.sendJobHeartbeatNATS(jobCtx, pending, heartbeatSequence)
+					}
 				}
 				if heartbeatErr != nil {
 					// Keep the execution claim and retry its lease heartbeat over
