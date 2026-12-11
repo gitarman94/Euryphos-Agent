@@ -575,31 +575,12 @@ func (c *Client) enroll(path string) error {
 
 // cycle runs one Agent inventory and work-processing cycle.
 func (c *Client) cycle(ctx context.Context) error {
-	if c.cfg.AgentAPIURL != "" {
-		if runtime.GOOS != "linux" {
-			return errors.New("dedicated device mTLS transport is currently supported only on Linux endpoints")
-		}
-		if c.cfg.DeviceCertificateFile == "" {
-			return errors.New("dedicated device mTLS transport requires a configured endpoint certificate path")
-		}
-		_, hasCertificate, inspectErr := inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
-		if inspectErr != nil {
-			return fmt.Errorf("inspect required endpoint mTLS certificate: %w", inspectErr)
-		}
-		if !hasCertificate {
-			if c.lastDeviceCertificateAttempt.IsZero() || time.Since(c.lastDeviceCertificateAttempt) >= 5*time.Minute {
-				c.lastDeviceCertificateAttempt = time.Now()
-				if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
-					return fmt.Errorf("dedicated mTLS is enabled and bearer fallback is disabled; endpoint certificate is not yet available: %w", err)
-				}
-			}
-			_, hasCertificate, inspectErr = inspectProtectedIdentityFile(c.cfg.DeviceCertificateFile, maxEndpointDeviceCertificateBytes)
-			if inspectErr != nil {
-				return fmt.Errorf("inspect issued endpoint mTLS certificate: %w", inspectErr)
-			}
-			if !hasCertificate {
-				return errors.New("dedicated mTLS is enabled; waiting for administrator approval and certificate issuance; bearer fallback is disabled")
-			}
+	// The certificate is provisioned by restricted NATS bootstrap. Routine
+	// cycles only verify the protected local key/chain; no HTTPS issuance or
+	// bearer-authenticated recovery path exists.
+	if c.cfg.DeviceCertificateFile != "" {
+		if err := c.ensureEndpointDeviceCertificate(ctx); err != nil {
+			return fmt.Errorf("validate NATS-provisioned endpoint identity before routine operation: %w", err)
 		}
 	}
 	// Rotation control uses the authenticated NATS session. It must not
