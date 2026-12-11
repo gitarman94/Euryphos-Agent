@@ -65,7 +65,10 @@ jobs:
           grep -Fq 'func (c *Client) stageEndpointDeviceCertificateRenewal' cmd/euryphos-agent/device_certificate_renewal.go
           grep -Fq 'device_certificate_renewal_not_due' cmd/euryphos-agent/device_certificate_renewal.go
           grep -Fq 'TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently' cmd/euryphos-agent/device_certificate_renewal_test.go
-          grep -Fq 'ClientAuth: tls.RequireAnyClientCert' cmd/euryphos-agent/device_certificate_renewal_test.go
+          grep -Fq 'deviceCertificateRotationNATSOverride' cmd/euryphos-agent/device_certificate_renewal_test.go
+          grep -Fq 'requestEndpointDeviceCertificateRotationNATS' cmd/euryphos-agent/device_certificate_activation.go
+          ! grep -Fq 'requestEndpointDeviceCertificateRotation(' cmd/euryphos-agent/device_certificate_activation.go
+          ! grep -Fq 'AgentAPIURL' cmd/euryphos-agent/device_certificate_activation.go
           ! grep -Eq '30 \* 24|90 \* 24' cmd/euryphos-agent/device_certificate_renewal.go
           grep -Fq 'pending.Status = "indeterminate"' cmd/euryphos-agent/main.go
           grep -Fq 'state = "indeterminate"' cmd/euryphos-agent/main.go
