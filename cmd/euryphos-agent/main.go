@@ -137,6 +137,10 @@ type Client struct {
 	jobAcceptanceNATSOverride func(context.Context, *Client, *PendingJob) error
 	// jobStartedNATSOverride is an explicit test seam; production uses NATS request/reply.
 	jobStartedNATSOverride func(context.Context, *Client, *PendingJob) error
+	// jobProgressNATSOverride and jobResultNATSOverride are test seams; production
+	// delivery always uses the authenticated per-device NATS results subject.
+	jobProgressNATSOverride func(context.Context, *Client, *PendingJob, PendingJobProgress) error
+	jobResultNATSOverride func(context.Context, *Client, *PendingJob) error
 	// jobClaimNATSOverride is a test seam; production claims only over NATS.
 	jobClaimNATSOverride func(context.Context, *Client) (*PendingJob, error)
 	// inventoryNATSOverride is a test seam; production inventory is journaled and sent over NATS.
@@ -937,11 +941,25 @@ func (c *Client) execute(ctx context.Context, id, claimID, action string, payloa
 	if err := validateJobIdentity(id, claimID); err != nil {
 		return fmt.Errorf("refuse to execute job with invalid identity: %w", err)
 	}
+	if c == nil {
+		return errors.New("Agent client is required to execute and report a Job")
+	}
+	if c.cfg.PendingJob != nil {
+		return errors.New("another Job is already retained; refusing to replace its durable execution record")
+	}
 	state, result, failureCode := executeAction(ctx, action, payload)
-	return c.submitJobResult(ctx, id, claimID, state, result, failureCode)
+	pending := &PendingJob{
+		ID: id, ClaimID: claimID, Action: action, Phase: "reporting",
+		Status: state, Result: result, Error: failureCode,
+	}
+	c.cfg.PendingJob = pending
+	if err := c.persistConfig(); err != nil {
+		c.cfg.PendingJob = nil
+		return fmt.Errorf("persist direct Job result before NATS delivery: %w", err)
+	}
+	return c.reportPendingJob(ctx)
 }
 
-// executeAction executes a supported action payload.
 func executeAction(ctx context.Context, action string, payload map[string]any) (string, map[string]any, string) {
 	return executeActionWithPatchExecutor(ctx, action, payload, patchAction)
 }
@@ -1176,19 +1194,27 @@ func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJo
 		event := pending.PendingProgress[0]
 		c.jobStateMu.Unlock()
 
+		if c.jobProgressNATSOverride == nil &&
+			(c.natsRuntime == nil || !c.natsRuntime.Ready()) {
+			return fmt.Errorf(
+				"Agent NATS job progress transport is unavailable; sequence %d remains journaled for NATS retry",
+				event.Sequence,
+			)
+		}
+
+		natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobProgressTimeout)
 		var deliveryErr error
-		if c.natsRuntime != nil && c.natsRuntime.Ready() {
-			natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobProgressTimeout)
+		if c.jobProgressNATSOverride != nil {
+			deliveryErr = c.jobProgressNATSOverride(natsCtx, c, pending, event)
+		} else {
 			deliveryErr = c.sendPendingJobProgressNATS(natsCtx, pending, event)
-			cancel()
 		}
-		if deliveryErr != nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
-			httpCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			deliveryErr = c.sendPendingJobProgressHTTP(httpCtx, pending, event)
-			cancel()
-		}
+		cancel()
 		if deliveryErr != nil {
-			return fmt.Errorf("deliver pending job progress sequence %d: %w", event.Sequence, deliveryErr)
+			return fmt.Errorf(
+				"deliver pending job progress sequence %d over NATS; event remains journaled for NATS retry: %w",
+				event.Sequence, deliveryErr,
+			)
 		}
 
 		c.jobStateMu.Lock()
@@ -1196,7 +1222,7 @@ func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJo
 			pending.PendingProgress[0].MessageID != event.MessageID ||
 			pending.PendingProgress[0].Sequence != event.Sequence {
 			c.jobStateMu.Unlock()
-			return errors.New("pending job progress queue changed during delivery")
+			return errors.New("pending job progress queue changed during NATS delivery")
 		}
 		pending.PendingProgress = append([]PendingJobProgress(nil), pending.PendingProgress[1:]...)
 		persistErr := c.persistConfig()
@@ -1207,27 +1233,8 @@ func (c *Client) flushPendingJobProgress(ctx context.Context, pending *PendingJo
 	}
 }
 
-// sendPendingJobProgressHTTP sends a pending progress update through the Server API.
-func (c *Client) sendPendingJobProgressHTTP(ctx context.Context, pending *PendingJob, event PendingJobProgress) error {
-	message, err := newAgentNATSJobProgressMessage(pending, event, c.cfg.DeviceID)
-	if err != nil {
-		return err
-	}
-	var ack struct {
-		Status   string `json:"status"`
-		Sequence uint64 `json:"sequence"`
-	}
-	path := "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/progress"
-	if err := c.request(ctx, "POST", path, message, &ack, c.cfg.DeviceToken); err != nil {
-		return err
-	}
-	if ack.Sequence != event.Sequence || (ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored") {
-		return errors.New("HTTPS job progress acknowledgement does not match the pending event")
-	}
-	return nil
-}
+func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
 
-// startJobHeartbeat starts periodic heartbeats for an active job.
 func (c *Client) startJobHeartbeat(parent context.Context, pending *PendingJob, interval time.Duration) func() {
 	if interval <= 0 {
 		interval = 30 * time.Second
@@ -1369,6 +1376,9 @@ func (c *Client) resumePendingJob(ctx context.Context) error {
 
 // reportPendingJob reports the outcome of a job retained in the local journal.
 func (c *Client) reportPendingJob(ctx context.Context) error {
+	if c == nil || ctx == nil {
+		return errors.New("Agent client and context are required to report a Job")
+	}
 	pending := c.cfg.PendingJob
 	if pending == nil {
 		return nil
@@ -1376,20 +1386,14 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 	if pending.Phase != "reporting" {
 		return fmt.Errorf("job %q is not ready to report", pending.ID)
 	}
-	// Progress events are durably queued before transport. Do not retire the
+	// Progress records are durably queued before transport. Do not retire the
 	// terminal result while any earlier progress event is still unacknowledged.
+	// A stale-claim response is retained for a future NATS claim-resolution
+	// contract; it must not trigger an HTTPS compatibility request.
 	if err := c.flushPendingJobProgress(ctx, pending); err != nil {
-		if c.isClaimConflict(err) {
-			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
-			if reconcileErr == nil && retired {
-				return nil
-			}
-			if reconcileErr != nil {
-				return fmt.Errorf("%w (claim reconciliation: %v)", err, reconcileErr)
-			}
-		}
 		return err
 	}
+
 	// Persist one stable NATS result message ID before attempting the broker.
 	// If the Server commits but the reply is lost, retrying this same ID is
 	// safe: the SQL claim/result handler is idempotent for the same terminal claim.
@@ -1405,51 +1409,31 @@ func (c *Client) reportPendingJob(ctx context.Context) error {
 		}
 	}
 
+	if c.jobResultNATSOverride == nil && (c.natsRuntime == nil || !c.natsRuntime.Ready()) {
+		return errors.New("Agent NATS job-result transport is unavailable; terminal result remains journaled for NATS retry")
+	}
+	natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobResultTimeout)
 	var resultErr error
-	if c.natsRuntime != nil && c.natsRuntime.Ready() {
-		natsCtx, cancel := context.WithTimeout(ctx, agentNATSJobResultTimeout)
+	if c.jobResultNATSOverride != nil {
+		resultErr = c.jobResultNATSOverride(natsCtx, c, pending)
+	} else {
 		resultErr = c.sendPendingJobResultNATS(natsCtx, pending)
-		cancel()
 	}
-	if resultErr != nil || c.natsRuntime == nil || !c.natsRuntime.Ready() {
-		// HTTPS remains the recovery path for a disconnected broker, malformed
-		// reply, stale claim or lost request/reply after a possible SQL commit.
-		resultErr = c.submitJobResult(ctx, pending.ID, pending.ClaimID, pending.Status, pending.Result, pending.Error)
-	}
+	cancel()
 	if resultErr != nil {
-		if c.isClaimConflict(resultErr) {
-			retired, reconcileErr := c.retirePendingJobAfterServerResolution(ctx, pending)
-			if reconcileErr == nil && retired {
-				return nil
-			}
-			if reconcileErr != nil {
-				return fmt.Errorf("%w (claim reconciliation: %v)", resultErr, reconcileErr)
-			}
-		}
-		return resultErr
+		return fmt.Errorf("deliver terminal job result over NATS; result remains journaled for NATS retry: %w", resultErr)
 	}
+
 	c.cfg.PendingJob = nil
 	if err := c.persistConfig(); err != nil {
 		c.cfg.PendingJob = pending
-		return fmt.Errorf("clear completed job journal: %w", err)
+		return fmt.Errorf("clear completed job journal after NATS acknowledgement: %w", err)
 	}
 	return nil
 }
 
-// submitJobResult submits a completed job result to the Server.
-func (c *Client) submitJobResult(ctx context.Context, id, claimID, state string, result map[string]any, failureCode string) error {
-	if err := validateJobIdentity(id, claimID); err != nil {
-		return fmt.Errorf("refuse to submit result for invalid job identity: %w", err)
-	}
-	body := map[string]any{"claim_id": claimID, "status": state, "result": result}
-	if (state == "failed" || state == "cancelled" || state == "indeterminate") && failureCode != "" {
-		body["error"] = failureCode
-	}
-	return c.request(ctx, "POST", "/api/v1/devices/"+c.cfg.DeviceID+"/jobs/"+id+"/result", body, nil, c.cfg.DeviceToken)
-}
+func (c *Client) isClaimConflict(err error) bool {
 
-
-// isClaimConflict reports whether an API error represents a stale job claim.
 func (c *Client) isClaimConflict(err error) bool {
 	var statusErr *HTTPStatusError
 	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusConflict
