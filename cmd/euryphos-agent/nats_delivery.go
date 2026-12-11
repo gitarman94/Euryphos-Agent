@@ -1558,11 +1558,23 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if _, err := c.journal.PutJSONIfAbsent(key, work); err != nil {
 		return fmt.Errorf("persist encrypted NATS inbox message %s: %w", work.MessageID, err)
 	}
-	// The regular Agent cycle sends the receipt and retires this entry only
-	// after a correlated Server ACK. This keeps callback processing short and
-	// lets the same durable entry retry even when the Server committed the
-	// outbox receipt but its reply was lost.
+	fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: encrypted work notification persisted", work.MessageID)
+	// Wake the ordinary cycle and also make an immediate bounded receipt
+	// attempt. The cycle performs the durable retry on every subsequent pass,
+	// including after an ACK was committed by the Server but its reply was lost.
 	c.signalNATSWorkAvailable()
+	if c.natsRuntime != nil && c.natsRuntime.Ready() {
+		parent := context.Background()
+		if c.natsRuntime.ctx != nil {
+			parent = c.natsRuntime.ctx
+		}
+		receiptContext, cancel := context.WithTimeout(parent, 5*time.Second)
+		err := c.retryPendingNATSWorkReceipts(receiptContext)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("retry encrypted NATS work receipt after notification %s: %w", work.MessageID, err)
+		}
+	}
 	return nil
 }
 
