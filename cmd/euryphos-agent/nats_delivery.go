@@ -1588,6 +1588,8 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if err := c.journal.Delete(key); err != nil {
 		return fmt.Errorf("retire acknowledged encrypted NATS inbox message %s: %w", work.MessageID, err)
 	}
+	return nil
+}
 
 // sleepAgentContextOrNATSWork waits for cancellation, a work notification, or the next poll.
 func sleepAgentContextOrNATSWork(ctxDone <-chan struct{}, wake <-chan struct{}, delay time.Duration) bool {
