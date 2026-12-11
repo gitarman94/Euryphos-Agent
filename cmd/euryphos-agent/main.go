@@ -642,6 +642,10 @@ func (c *Client) cycle(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS Policy sync:", err)
 	}
 
+	inboxSnapshot, err := c.natsInboxSnapshot()
+	if err != nil {
+		return fmt.Errorf("snapshot encrypted NATS inbox before authoritative claim poll: %w", err)
+	}
 	pending, err := c.claimNextJobNATS(ctx)
 	if err != nil {
 		return err
@@ -656,7 +660,13 @@ func (c *Client) cycle(ctx context.Context) error {
 			c.cfg.NATSClaimRequestID = previousRequestID
 			return fmt.Errorf("persist NATS-claimed Job before execution: %w", err)
 		}
+		if err := c.clearNATSPolicyWakeInboxSnapshot(inboxSnapshot); err != nil {
+			return err
+		}
 		return c.runClaimedJob(ctx, pending.Payload)
+	}
+	if err := c.clearNATSPolicyWakeInboxSnapshot(inboxSnapshot); err != nil {
+		return err
 	}
 	pendingInventory, err := c.hasPendingInventoryUploadsNATS()
 	if err != nil {
