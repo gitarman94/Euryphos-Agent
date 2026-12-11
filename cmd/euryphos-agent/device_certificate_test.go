@@ -99,7 +99,7 @@ func TestEnsureEndpointDeviceCertificateFailsClosedWithoutNATSBootstrapCertifica
 	}
 	deviceID := "device_cert_123"
 	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
-	cfg := Config{DeviceID: deviceID}
+	cfg := Config{DeviceID: deviceID, DeviceToken: "enrolled-test-token"}
 	if err := ensureEndpointDeviceIdentity(configPath, &cfg); err != nil {
 		t.Fatal(err)
 	}
