@@ -597,6 +597,7 @@ func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRu
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	client.natsRuntime = runtime
 	go runtime.run()
 	return runtime, nil
 }
