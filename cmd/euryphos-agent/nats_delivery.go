@@ -21,6 +21,7 @@ var agentNATSResultUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0
 const (
 	agentNATSWorkAvailableType = "work_available"
 	agentNATSWorkReceiptType   = "work_received"
+	agentNATSWorkReceiptAckType = "work_received_ack"
 	agentNATSWorkMessageVersion = 1
 	agentNATSWorkMessageMaxBytes = 16 << 10
 	agentNATSJobResultMaxBytes = 256 << 10
@@ -71,6 +72,16 @@ type agentNATSWorkReceipt struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	ReceivedAt      time.Time `json:"received_at"`
+}
+
+type agentNATSWorkReceiptAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	Status          string `json:"status"`
 }
 
 type agentNATSJobResultMessage struct {
@@ -1477,6 +1488,33 @@ func encodeAgentNATSWorkReceipt(message agentNATSWorkAvailableMessage, receivedA
 	})
 }
 
+// decodeAgentNATSWorkReceiptAck validates the Server's durable receipt acknowledgement.
+func decodeAgentNATSWorkReceiptAck(payload []byte) (agentNATSWorkReceiptAck, error) {
+	if len(payload) == 0 || len(payload) > agentNATSWorkMessageMaxBytes {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack agentNATSWorkReceiptAck
+	if err := decoder.Decode(&ack); err != nil {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement contains trailing JSON")
+	}
+	if ack.ProtocolVersion != agentNATSWorkMessageVersion ||
+		ack.Type != agentNATSWorkReceiptAckType ||
+		!agentNATSResultUUIDPattern.MatchString(ack.MessageID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.JobID) ||
+		!agentNATSResultUUIDPattern.MatchString(ack.DeviceID) ||
+		!ack.Accepted ||
+		(ack.Status != "acknowledged" && ack.Status != "already_acknowledged") {
+		return agentNATSWorkReceiptAck{}, errors.New("NATS work receipt acknowledgement has an unsupported version, identity, or status")
+	}
+	return ack, nil
+}
+
 // signalNATSWorkAvailable wakes the Agent worker after a new work notification.
 func (c *Client) signalNATSWorkAvailable() {
 	if c == nil || c.natsWorkWake == nil {
@@ -1524,16 +1562,32 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 	if err != nil {
 		return err
 	}
-	receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
-	if err := connection.Publish(receiptSubject, receipt); err != nil {
-		return fmt.Errorf("publish NATS work receipt %s: %w", work.MessageID, err)
-	}
-	if err := connection.FlushTimeout(2 * time.Second); err != nil {
-		return fmt.Errorf("confirm NATS work receipt %s: %w", work.MessageID, err)
-	}
+	// A notification is not retired from the encrypted inbox merely because
+	// the broker accepted the receipt publish. The Server must commit the SQL
+	// outbox acknowledgement and return a correlated request/reply response.
 	c.signalNATSWorkAvailable()
-	return nil
-}
+	receiptSubject := "euryphos.v1.devices." + c.cfg.DeviceID + ".results"
+	request := nats.NewMsg(receiptSubject)
+	request.Data = receipt
+	requestCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	response, requestErr := connection.RequestMsgWithContext(requestCtx, request)
+	cancel()
+	if requestErr != nil {
+		return fmt.Errorf("request Server acknowledgement for NATS work receipt %s; encrypted inbox entry retained: %w", work.MessageID, requestErr)
+	}
+	if response == nil {
+		return errors.New("Server returned an empty NATS work receipt acknowledgement; encrypted inbox entry retained")
+	}
+	ack, err := decodeAgentNATSWorkReceiptAck(response.Data)
+	if err != nil {
+		return fmt.Errorf("validate Server NATS work receipt acknowledgement %s; encrypted inbox entry retained: %w", work.MessageID, err)
+	}
+	if ack.MessageID != work.MessageID || ack.JobID != work.JobID || ack.DeviceID != work.DeviceID {
+		return errors.New("Server NATS work receipt acknowledgement does not match the encrypted inbox entry")
+	}
+	if err := c.journal.Delete(key); err != nil {
+		return fmt.Errorf("retire acknowledged encrypted NATS inbox message %s: %w", work.MessageID, err)
+	}
 
 // natsInboxSnapshot returns the durable notification keys pending before the next poll.
 func (c *Client) natsInboxSnapshot() ([]string, error) {
