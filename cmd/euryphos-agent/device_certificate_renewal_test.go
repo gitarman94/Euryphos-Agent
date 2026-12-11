@@ -250,7 +250,7 @@ func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture
 	}
 }
 
-func TestStageEndpointDeviceCertificateRenewalUsesMTLSAndServerEligibility(t *testing.T) {
+func TestStageEndpointDeviceCertificateRenewalUsesNATSWithoutHTTPSAndServerEligibility(t *testing.T) {
 	fixture := newEndpointRenewalTestFixture(t, false)
 	fixture.client.cfg.AgentAPIURL = ""
 	fixture.status = http.StatusConflict
@@ -259,7 +259,7 @@ func TestStageEndpointDeviceCertificateRenewalUsesMTLSAndServerEligibility(t *te
 		t.Fatalf("not-due response must be a Server-policy no-op: %v", err)
 	}
 	if fixture.stageRequests != 1 || len(fixture.requestCSRs) != 1 || fixture.requestCSRs[0] == "" {
-		t.Fatalf("expected one renewal request with a CSR: requests=%d", fixture.requests)
+		t.Fatalf("expected one NATS renewal-stage request with a CSR: stage requests=%d", fixture.stageRequests)
 	}
 	assertEndpointRenewalNATS(t, fixture)
 	_, _, chainPath, metadataPath, err := endpointDeviceCertificateRenewalPaths(fixture.client.configPath)
@@ -327,7 +327,7 @@ func TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently(t 
 		t.Fatalf("recover partial staged renewal: %v", err)
 	}
 	if fixture.stageRequests != 2 || len(fixture.requestCSRs) != 2 || fixture.requestCSRs[0] != fixture.requestCSRs[1] {
-		t.Fatalf("retry did not reuse the identical staged CSR: requests=%d", fixture.requests)
+		t.Fatalf("retry did not reuse the identical staged CSR over NATS: stage requests=%d", fixture.stageRequests)
 	}
 	chainAfter, _ := os.ReadFile(chainPath)
 	if !bytes.Equal(chain, chainAfter) {
@@ -400,7 +400,7 @@ func TestStageEndpointDeviceCertificateRenewalRefusesExpiredActiveIdentity(t *te
 		t.Fatal("expired active certificate must not start authenticated renewal")
 	}
 	if fixture.stageRequests != 0 {
-		t.Fatalf("expired active certificate made %d renewal requests; want zero", fixture.requests)
+		t.Fatalf("expired active certificate made %d NATS renewal-stage requests; want zero", fixture.stageRequests)
 	}
 }
 
