@@ -586,9 +586,6 @@ func startAgentNATSRuntime(parent context.Context, client *Client) (*agentNATSRu
 	if !natsRuntimeConfigured() {
 		return nil, errors.New("routine Agent operation requires an explicit NATS broker configuration")
 	}
-	if err := client.refreshServerCertificateRevocationList(parent); err != nil {
-		return nil, fmt.Errorf("refresh signed Server CRL before starting Agent NATS: %w", err)
-	}
 	if _, err := agentNATSDeviceConfigFromEnvironment(client.cfg, client.configPath); err != nil {
 		return nil, fmt.Errorf("validate persistent Agent NATS configuration: %w", err)
 	}
@@ -609,14 +606,6 @@ func (r *agentNATSRuntime) run() {
 	defer close(r.done)
 	backoff := agentNATSReconnectInitialDelay
 	for r.ctx.Err() == nil {
-		if err := r.client.refreshServerCertificateRevocationList(r.ctx); err != nil {
-			r.setState(false, err, nil)
-			if !waitAgentNATSBackoff(r.ctx, backoff) {
-				return
-			}
-			backoff = nextAgentNATSBackoff(backoff)
-			continue
-		}
 		config, err := agentNATSDeviceConfigFromEnvironment(r.client.cfg, r.client.configPath)
 		if err == nil {
 			var hasCertificate bool
@@ -709,6 +698,17 @@ func (r *agentNATSRuntime) run() {
 		backoff = agentNATSReconnectInitialDelay
 		r.setState(connection.IsConnected(), nil, connection)
 		fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: device certificate session connected")
+		// The bootstrap exchange provisions the initial signed CRL before this
+		// first TLS handshake. Refresh it only after the authenticated session
+		// exists; a higher CRL closes this session so the next handshake uses it.
+		refreshCtx, refreshCancel := context.WithTimeout(r.ctx, 10*time.Second)
+		refreshErr := r.client.refreshServerCertificateRevocationList(refreshCtx)
+		refreshCancel()
+		if refreshErr != nil {
+			r.setError(refreshErr)
+			connection.Close()
+			continue
+		}
 	connectionLoop:
 		for {
 			select {
