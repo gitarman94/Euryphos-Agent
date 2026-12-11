@@ -1589,30 +1589,6 @@ func (c *Client) receiveNATSWorkAvailable(connection *nats.Conn, message *nats.M
 		return fmt.Errorf("retire acknowledged encrypted NATS inbox message %s: %w", work.MessageID, err)
 	}
 
-// natsInboxSnapshot returns the durable notification keys pending before the next poll.
-func (c *Client) natsInboxSnapshot() ([]string, error) {
-	if c == nil || c.journal == nil {
-		return nil, nil
-	}
-	return c.journal.KeysWithPrefix(agentNATSInboxKeyPrefix)
-}
-
-// clearNATSInboxSnapshot removes processed notifications from the durable inbox.
-func (c *Client) clearNATSInboxSnapshot(keys []string) error {
-	if c == nil || c.journal == nil {
-		return nil
-	}
-	for _, key := range keys {
-		if !strings.HasPrefix(key, agentNATSInboxKeyPrefix) {
-			return errors.New("refuse to remove an encrypted journal key outside the NATS inbox namespace")
-		}
-		if err := c.journal.Delete(key); err != nil {
-			return fmt.Errorf("clear processed NATS inbox notification: %w", err)
-		}
-	}
-	return nil
-}
-
 // sleepAgentContextOrNATSWork waits for cancellation, a work notification, or the next poll.
 func sleepAgentContextOrNATSWork(ctxDone <-chan struct{}, wake <-chan struct{}, delay time.Duration) bool {
 	if ctxDone == nil {
