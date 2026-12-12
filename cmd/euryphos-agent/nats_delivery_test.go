@@ -195,7 +195,7 @@ func TestAgentNATSResultMessageIDPersistsBeforeNATSRetryAndSurvivesRestart(t *te
 	}))
 	defer httpServer.Close()
 	client := &Client{
-		cfg: Config{ServerURL:httpServer.URL,DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:pending},
+		cfg: Config{DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:pending},
 		http: httpServer.Client(), journal: journal,
 		jobResultNATSOverride: func(_ context.Context, c *Client, got *PendingJob) error {
 			requests++
@@ -234,7 +234,7 @@ func TestAgentNATSResultMessageIDPersistsBeforeNATSRetryAndSurvivesRestart(t *te
 		t.Fatalf("stable result ID did not survive restart: found=%t recovered=%+v err=%v",found,recovered,err)
 	}
 	client = &Client{
-		cfg: Config{ServerURL:httpServer.URL,DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:&recovered},
+		cfg: Config{DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-token",PendingJob:&recovered},
 		http: httpServer.Client(), journal: journal,
 		jobResultNATSOverride: func(_ context.Context, _ *Client, got *PendingJob) error {
 			requests++
@@ -617,8 +617,7 @@ func TestAgentJobProgressNATSRetryRetainsAndReplaysUnacknowledgedEvent(t *testin
 	defer server.Close()
 	makeClient:=func(j *agentstate.Journal,p *PendingJob)*Client{
 		return &Client{
-			cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:p},
-			http:server.Client(),journal:j,
+			cfg:Config{DeviceID:deviceID,DeviceToken:"device-token",PendingJob:p},journal:j,
 			jobProgressNATSOverride:func(_ context.Context,_ *Client,got *PendingJob,event PendingJobProgress)error{
 				requests++
 				if got!=p || event.MessageID=="" || event.Sequence!=1 {t.Fatalf("invalid retry event: %+v",event)}
@@ -693,7 +692,7 @@ func TestAgentRestartReplaysProgressBeforeTerminalResultOverNATS(t *testing.T) {
 	found,err:=restartedJournal.GetJSON("pending_job",&recovered)
 	if err!=nil||!found{t.Fatalf("recover pending Job: found=%t err=%v",found,err)}
 	client:=&Client{
-		cfg:Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
+		cfg:Config{DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
 		http:httpServer.Client(),journal:restartedJournal,
 		jobProgressNATSOverride:func(_ context.Context,_ *Client,got *PendingJob,event PendingJobProgress)error{
 			if got.ID!=jobID||event.MessageID!=progressMessageID||event.Sequence!=1{t.Fatalf("replayed progress changed: %+v",event)}
@@ -747,7 +746,7 @@ func TestAgentRestartDuringExecutionReportsUnknownOutcomeWithoutReplayOverNATS(t
 	}
 	var order []string
 	client:=&Client{
-		cfg:Config{ServerURL:httpServer.URL,DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
+		cfg:Config{DeviceID:deviceID,DeviceToken:"device-token",PendingJob:&recovered},
 		http:httpServer.Client(),journal:journal,
 		jobProgressNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob,event PendingJobProgress)error{
 			if event.MessageID!=progressMessageID||event.Sequence!=1{t.Fatalf("interrupted progress changed: %+v",event)}
@@ -853,8 +852,7 @@ func TestAgentForceCancelReconnectReplaysLocalTombstoneAndNeverUsesHTTPS(t *test
 	}))
 	defer server.Close()
 	client := &Client{
-		cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "force-token"},
-		http: server.Client(), journal: journal,
+		cfg: Config{DeviceID: deviceID, DeviceToken: "force-token"}, journal: journal,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -916,8 +914,7 @@ func TestAgentForceCancelDuringStartingPhasePreventsExecutionAndWaitsForNATSOutc
 	}));defer server.Close()
 	var jobResultStatus,jobResultError string
 	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},
-		http:server.Client(),journal:journal,
+		cfg:Config{DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},journal:journal,
 		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
 			jobResultStatus,jobResultError=got.Status,got.Error
 			if got.ClaimID!=claimID{t.Fatalf("wrong claim in terminal NATS result: %+v",got)}
@@ -958,8 +955,7 @@ func TestAgentRestartDuringExecutionCannotClaimForceCancelStoppedWithoutProcessP
 	}));defer server.Close()
 	var jobStatus,jobError string
 	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},
-		http:server.Client(),journal:journal,
+		cfg:Config{DeviceID:deviceID,DeviceToken:"force-token",PendingJob:pending},journal:journal,
 		jobResultNATSOverride:func(_ context.Context,_ *Client,got *PendingJob)error{
 			jobStatus,jobError=got.Status,got.Error
 			if got.ClaimID!=claimID{t.Fatalf("wrong claim in interrupted NATS result: %+v",got)}
@@ -1084,8 +1080,7 @@ func TestAgentDeviceHeartbeatRequiresNATSAndNeverFallsBackToHTTPS(t *testing.T) 
 	}))
 	defer server.Close()
 	client := &Client{
-		cfg: Config{ServerURL: server.URL, DeviceID: "33333333-3333-4333-8333-333333333333"},
-		http: server.Client(),
+		cfg: Config{DeviceID: "33333333-3333-4333-8333-333333333333"},
 	}
 	if err := client.sendDeviceHeartbeat(context.Background()); err == nil {
 		t.Fatal("device heartbeat succeeded without a certificate-authenticated NATS runtime")
@@ -1203,9 +1198,8 @@ func TestDurableJobAcceptanceRequiresNATSAndDoesNotFallBackToHTTPS(t *testing.T)
 
 	configPath := privateAgentTestConfigPath(t, "agent-acceptance-no-fallback.json")
 	client := &Client{
-		cfg: Config{ServerURL: server.URL, DeviceID: "11111111-1111-4111-8111-111111111111",
-			DeviceToken: "test-token"},
-		http: server.Client(), configPath: configPath,
+		cfg: Config{DeviceID: "11111111-1111-4111-8111-111111111111",
+			DeviceToken: "test-token"}, configPath: configPath,
 	}
 	pending := &PendingJob{
 		ID: "22222222-2222-4222-8222-222222222222",
@@ -1342,7 +1336,7 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 		Phase: "starting",
 	}
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID, PendingJob: pending},
+		cfg: Config{DeviceID: deviceID, PendingJob: pending},
 		http: httpServer.Client(),
 		configPath: configPath,
 		journal: journal,
@@ -1374,7 +1368,7 @@ func TestAgentNATSJobStartedMessageIDPersistsBeforeUnavailableTransport(t *testi
 	}
 	defer reopened.Close()
 	restarted := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		cfg: Config{DeviceID: deviceID},
 		http: httpServer.Client(),
 		configPath: configPath,
 		journal: reopened,
@@ -1529,7 +1523,7 @@ func TestAgentNATSJobClaimRequestIDPersistsAndRetriesWithoutHTTPSFallback(t *tes
 	const deviceID = "22222222-2222-4222-8222-222222222222"
 	configPath := privateAgentTestConfigPath(t, "agent-claim-request.json")
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		cfg: Config{DeviceID: deviceID},
 		http: httpServer.Client(),
 		configPath: configPath,
 	}
