@@ -207,7 +207,6 @@ func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool)
 	configPath := filepath.Join(configDir, "agent.json")
 	deviceID := "device_crl_test_123"
 	cfg := Config{
-		ServerURL: "https://unused-server.example.test",
 		DeviceID: deviceID,
 		DeviceToken: "device-token",
 	}
