@@ -93,7 +93,7 @@ func TestEnrollUnsupportedPlatformFailsBeforeNATSBootstrap(t *testing.T) {
 func TestEnrollRejectsInvalidBootstrapAndClearsEnvironment(t *testing.T) {
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", "too-short")
 	client := &Client{natsBootstrapEnrollment: true, http: &http.Client{}}
-	err := client.enroll(filepath.Join(t.TempDir(), "agent.json"))
+	err := client.enrollForPlatform(filepath.Join(t.TempDir(), "agent.json"), "linux")
 	if err == nil || !strings.Contains(err.Error(), "32 to 256 non-whitespace characters") {
 		t.Fatalf("invalid bootstrap credential was not rejected clearly: %v", err)
 	}
