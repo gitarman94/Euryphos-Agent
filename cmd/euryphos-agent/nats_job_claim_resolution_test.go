@@ -82,7 +82,7 @@ func TestAgentClaimResolutionDoesNotFallBackToHTTPSWhenNATSUnavailable(t *testin
 	}))
 	defer server.Close()
 	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:"22222222-2222-4222-8222-222222222222",DeviceToken:"device-token"},
+		cfg:Config{DeviceID:"22222222-2222-4222-8222-222222222222",DeviceToken:"device-token"},
 		http:server.Client(),
 	}
 	_,err:=client.resolveJobClaimNATS(context.Background(),
