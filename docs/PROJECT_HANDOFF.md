@@ -28,7 +28,14 @@ This file is the Agent continuation note. The Server [Implementation Backlog](ht
 - The Agent has no inbound management listener. The broker WSS address is supplied by configuration, but the external TCP 443 ingress/termination path is not present in this repository. Validate the complete deployment route with Server Setup before claiming a PQC-protected public Agent connection.
 - Agent release/update signing and verification must be reviewed as part of the cross-repository Gate 0 asset register; do not infer that a GitHub build attestation is an Agent-enforced PQ signature.
 
-**Gate 0 Agent closure remains blocked** on the approved non-overlapping public TCP 443 topology, deployed broker runtime evidence, the complete classical-crypto exception register, approved endpoint profile and explicit broker/public-ingress downgrade evidence. Windows currently has DPAPI protection for its local-state key but no device certificate/mTLS implementation; track that as a Gate 2 PQ identity/key-storage dependency, not a Gate 0 validation gap. Do not alter live Agent keys, certificate format, trust bundle, CRL format or NATS identity/authentication format in this gate.
+**Gate 0 Agent closure remains blocked** on implementation and qualification of the selected public TCP 443 endpoint profile (direct binding to a dedicated IP or an optional single-IP TLS-passthrough route), deployed broker runtime evidence, the complete classical-crypto exception register, approved endpoint profile and explicit broker/public-ingress downgrade evidence. Windows currently has DPAPI protection for its local-state key but no device certificate/mTLS implementation; track that as a Gate 2 PQ identity/key-storage dependency, not a Gate 0 validation gap. Do not alter live Agent keys, certificate format, trust bundle, CRL format or NATS identity/authentication format in this gate.
+
+### Gate 1 negotiated-transport implementation candidate — draft PR #81
+
+The paired candidate branch adds a post-handshake check against nats.go's active WSS TLS connection. The Agent verifies that the completed session actually negotiated TLS 1.3, `SecP384r1MLKEM1024`, a recognized TLS cipher suite and one exact broker SPIFFE identity from the provisioned allowlist. It records secret-safe transport diagnostics at initial connect and reconnect; a reconnect that fails the profile check is closed. Unit tests cover classical-only groups, wrong TLS version, incomplete handshake, missing certificate, unapproved broker identity and unknown cipher-suite identifiers.
+
+**This is implementation work, not Gate 0 closure or public-ingress qualification.** The candidate is in [Agent draft PR #81](https://github.com/gitarman94/Euryphos-Agent/pull/81), paired with [Server draft PR #185](https://github.com/gitarman94/Euryphos/pull/185). Both remain unmerged pending CI and the outstanding Gate 0 topology/runtime evidence. It does not add or trust enterprise inspection roots, and does not change device keys, certificates, CRLs or NATS identities.
+
 
 
 Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic Agent work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future task.
@@ -240,3 +247,17 @@ This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or anot
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+## Gate 0 network topology compatibility — Agent requirements
+
+The Agent must remain independent of the server's physical network layout. Its configured broker hostname and port identify the Agent WSS endpoint; the Agent must not require a particular server NIC count, IP alias, VLAN, co-location pattern, or NATS cluster topology.
+
+- TCP 443 is the preferred Agent WSS port. The configured broker DNS name must match the NATS certificate SAN and the existing exact provisioned broker SPIFFE identity allowlist.
+- A one-IP server may use an SNI-aware Layer-4 TCP dispatcher that forwards the original TLS stream to NATS. TLS still terminates at NATS; the Agent must see and validate the actual broker certificate and negotiated TLS state, not a dispatcher certificate.
+- A one-NIC/multiple-IP server may publish a broker FQDN resolving to the NATS-specific IP, with NATS listening directly on TCP 443. Multiple NIC/VLAN or clustered deployments may publish only Agent-reachable broker endpoint names. Never connect to or accept cluster, internal Master, or administration endpoints as Agent broker endpoints.
+- Do not add a dispatcher CA, enterprise inspection CA, operating-system root, or other routing component to the Agent trust bundle merely because a router is present. Preserve DNS SAN validation, exact SPIFFE identity verification, TLS 1.3 hybrid-group enforcement, certificate revocation checks, and device-certificate mTLS.
+- If SNI is unavailable or ambiguous (for example, when encrypted ClientHello hides the hostname), the deployment must use separate IPs or ports; do not weaken TLS or fall back to a classical profile to make routing work.
+- Agent reconnect and endpoint discovery must use explicitly provisioned, reachable broker endpoint names/ports. Any future multi-node endpoint list or failover behavior requires integration tests proving identity validation and downgrade rejection for every selected node.
+
+No Agent protocol or identity-format change is authorized by this architecture note. It records the client-side compatibility contract for the Server's topology-neutral endpoint implementation.
