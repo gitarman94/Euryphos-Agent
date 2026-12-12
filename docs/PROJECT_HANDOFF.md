@@ -9,13 +9,13 @@ This file is the Agent continuation note. The Server [Implementation Backlog](ht
 
 ## NEXT DEVELOPMENT PRIORITY — PQC FOUNDATION (P0.0; START HERE)
 
-**The next development increment must begin with mandatory PQC Gate 0, then proceed directly to Gate 1. Do not select a lower-priority feature first.**
+**Gate 0 must close before Gate 1 is merged or deployed.** The direct NATS WSS ingress implementation is merged on both repositories. Current main validation is green: Agent Go validation #48975062837 passed on `ea1b67aaca37e1b55a2ade18d8fbf56215575242`; Server Go validation #48974851452 and pinned-NATS integration #48974851449 passed on `5a5de40b3b8ee344a0581483847f3266820e58fe`.
 
-1. Read Server issue [#183](https://github.com/gitarman94/Euryphos/issues/183) and the canonical [Server Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md).
-2. The initial Agent-specific Gate 0 source inventory is recorded below and the cross-repository inventory is in the [Server continuation handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md#gate-0-initial-cross-repository-inventory-2026-12-11). Server PR #184 and Agent PR #79 were merged after their Go validation, supply-chain and Windows process-tree checks passed. Close the unresolved direct WSS TCP 443 listener/certificate topology, deployed broker verification, full exception register and broker downgrade evidence before declaring Gate 0 complete.
-3. Then implement the Gate 1 disposable pinned-NATS proof: hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS/TCP 443, observable negotiated group, explicit PQC-required fail-closed behavior, downgrade rejection, reconnect/restart/rotation/renewal/CRL regressions and Linux/Windows performance evidence.
-4. Keep Agent changes paired with Server changes where required. Update #183 and both handoffs with evidence, blockers and the exact next step. Do not change live certificate/key storage, trust hierarchy or NATS identity formats before interoperability and rollback are proven.
-
+1. The shared proposed endpoint profile and classical exception register are in the [Server handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md#eur-pqc-tls-001-v1-proposed-endpoint-cryptographic-profile). It is a source-aligned baseline for owner review, not a claim that device/NATS identity signatures are post-quantum.
+2. Gate 0 still requires disposable full Debian 13/systemd/enforcing-SELinux evidence, exact installed NATS binary/build/effective config, the dedicated direct WSS IP:443 listener, DNS/SAN/firewall/routing and a real external Agent session. A pinned-broker CI test on a non-loopback ephemeral port is not public-ingress qualification.
+3. Keep Agent PR #81 and paired Server PR #185 as draft Gate 1 work until Gate 0 is accepted. Then prove negotiated TLS 1.3/group/peer identity on initial connect and reconnect, fail-closed policy, restart/CRL/renewal behavior and performance.
+4. Continue paired NATS-only compatibility cleanup under #173 without adding an HTTPS primary or fallback. Windows currently has DPAPI-protected local state but no device-certificate mTLS; its device identity/key custody must follow the Gate 2 PQ design, not a new ECDSA-only path.
+5. Keep the Server Implementation Backlog as the single ordered queue and update #108 with test/source/evidence maturity on every increment. Do not change live Agent keys, certificate formats, trust bundles, CRLs, NATS identity or XKey formats before interoperability and rollback are proven.
 
 ### Agent-specific Gate 0 findings — 2026-12-11
 
