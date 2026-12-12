@@ -301,6 +301,79 @@ func newAgentNATSTLSConfig(config AgentNATSConfig) (*tls.Config, error) {
 	return tlsConfig, nil
 }
 
+
+// agentNATSTLSSummary contains non-secret negotiated transport diagnostics.
+type agentNATSTLSSummary struct {
+	TLSVersion   string
+	KeyExchange  string
+	CipherSuite  string
+	PeerIdentity string
+}
+
+// inspectAgentNATSTLSState enforces the negotiated profile after each
+// successful NATS WSS handshake. The TLS config already restricts offers;
+// this check proves what the peer actually negotiated.
+func inspectAgentNATSTLSState(state tls.ConnectionState, allowedIdentities []string) (agentNATSTLSSummary, error) {
+	if !state.HandshakeComplete {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS TLS handshake is not complete")
+	}
+	if state.Version != tls.VersionTLS13 {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated TLS version does not satisfy the required TLS 1.3 profile")
+	}
+	if state.CurveID != tls.SecP384r1MLKEM1024 {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated key-exchange group does not satisfy the required SecP384r1MLKEM1024 profile")
+	}
+	if len(state.PeerCertificates) == 0 || state.PeerCertificates[0] == nil {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated peer certificate is unavailable")
+	}
+	leaf := state.PeerCertificates[0]
+	if len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated peer certificate must contain exactly one SPIFFE URI identity")
+	}
+	peerIdentity := leaf.URIs[0].String()
+	identityAllowed := false
+	for _, allowed := range allowedIdentities {
+		if peerIdentity == allowed {
+			identityAllowed = true
+			break
+		}
+	}
+	if !identityAllowed {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated peer identity is not in the provisioned broker allowlist")
+	}
+	cipherSuite := tls.CipherSuiteName(state.CipherSuite)
+	if cipherSuite == "" {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS negotiated an unrecognized TLS cipher suite")
+	}
+	return agentNATSTLSSummary{
+		TLSVersion:   "TLS1.3",
+		KeyExchange:  "SecP384r1MLKEM1024",
+		CipherSuite:  cipherSuite,
+		PeerIdentity: peerIdentity,
+	}, nil
+}
+
+// inspectAgentNATSTLSConnection obtains the negotiated state from nats.go's
+// active TLS socket. nats.go v1.48.0 retains the TLS connection for WSS and
+// exposes its ConnectionState through TLSConnectionState.
+func inspectAgentNATSTLSConnection(connection *nats.Conn, allowedIdentities []string) (agentNATSTLSSummary, error) {
+	if connection == nil {
+		return agentNATSTLSSummary{}, errors.New("Agent NATS connection is required for negotiated TLS verification")
+	}
+	state, err := connection.TLSConnectionState()
+	if err != nil {
+		return agentNATSTLSSummary{}, fmt.Errorf("read negotiated Agent NATS TLS state: %w", err)
+	}
+	return inspectAgentNATSTLSState(state, allowedIdentities)
+}
+
+func logAgentNATSTLSSummary(event string, summary agentNATSTLSSummary) {
+	fmt.Fprintf(os.Stderr,
+		"Euryphos Agent NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%s\n",
+		event, summary.TLSVersion, summary.KeyExchange, summary.CipherSuite, summary.PeerIdentity,
+	)
+}
+
 // verifyAgentBrokerCertificate validates the broker certificate presented during the TLS handshake.
 func verifyAgentBrokerCertificate(
 	peerCertificates []*x509.Certificate,
@@ -466,6 +539,12 @@ func connectAgentNATS(
 	if err != nil {
 		return nil, "", fmt.Errorf("connect to Euryphos NATS broker over verified hybrid WSS: %w", err)
 	}
+	summary, err := inspectAgentNATSTLSConnection(connection, config.BrokerIdentities)
+	if err != nil {
+		connection.Close()
+		return nil, "", fmt.Errorf("reject Agent NATS session without the required negotiated hybrid TLS profile: %w", err)
+	}
+	logAgentNATSTLSSummary("connected", summary)
 	return connection, prefix, nil
 }
 
@@ -647,9 +726,17 @@ func (r *agentNATSRuntime) run() {
 					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: connection lost; reconnecting")
 				}
 			}),
-			nats.ReconnectHandler(func(*nats.Conn) {
+			nats.ReconnectHandler(func(reconnected *nats.Conn) {
+				summary, err := inspectAgentNATSTLSConnection(reconnected, config.BrokerIdentities)
+				if err != nil {
+					r.setError(errors.New("reconnected Agent NATS session failed negotiated TLS profile verification"))
+					emitStatus(false)
+					fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: transport_security event=reconnect_rejected reason=negotiated_profile_mismatch")
+					reconnected.Close()
+					return
+				}
 				emitStatus(true)
-				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: device certificate session reconnected")
+				logAgentNATSTLSSummary("reconnected", summary)
 			}),
 			nats.ClosedHandler(func(*nats.Conn) {
 				closedOnce.Do(func() { close(closed) })
