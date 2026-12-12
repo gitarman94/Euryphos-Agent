@@ -304,6 +304,21 @@ func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int)
 	return nil
 }
 
+// validateEndpointDeviceIdentityPlatform prevents unsupported platforms from
+// creating a Server-side device record before the Agent can protect its device key.
+func validateEndpointDeviceIdentityPlatform(goos string) error {
+	if goos == "linux" {
+		return nil
+	}
+	if strings.TrimSpace(goos) == "" {
+		goos = "unknown"
+	}
+	return fmt.Errorf(
+		"NATS device-certificate enrollment is currently Linux-only; protected native endpoint private-key storage is not implemented for %s",
+		goos,
+	)
+}
+
 // ensureEndpointDeviceIdentity creates the endpoint key and matching CSR once,
 // or validates the existing pair. It never silently replaces a partial,
 // mismatched or changed identity. The CSR is local only in this milestone.
