@@ -247,3 +247,17 @@ This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or anot
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+## Gate 0 network topology compatibility — Agent requirements
+
+The Agent must remain independent of the server's physical network layout. Its configured broker hostname and port identify the Agent WSS endpoint; the Agent must not require a particular server NIC count, IP alias, VLAN, co-location pattern, or NATS cluster topology.
+
+- TCP 443 is the preferred Agent WSS port. The configured broker DNS name must match the NATS certificate SAN and the existing exact provisioned broker SPIFFE identity allowlist.
+- A one-IP server may use an SNI-aware Layer-4 TCP dispatcher that forwards the original TLS stream to NATS. TLS still terminates at NATS; the Agent must see and validate the actual broker certificate and negotiated TLS state, not a dispatcher certificate.
+- A one-NIC/multiple-IP server may publish a broker FQDN resolving to the NATS-specific IP, with NATS listening directly on TCP 443. Multiple NIC/VLAN or clustered deployments may publish only Agent-reachable broker endpoint names. Never connect to or accept cluster, internal Master, or administration endpoints as Agent broker endpoints.
+- Do not add a dispatcher CA, enterprise inspection CA, operating-system root, or other routing component to the Agent trust bundle merely because a router is present. Preserve DNS SAN validation, exact SPIFFE identity verification, TLS 1.3 hybrid-group enforcement, certificate revocation checks, and device-certificate mTLS.
+- If SNI is unavailable or ambiguous (for example, when encrypted ClientHello hides the hostname), the deployment must use separate IPs or ports; do not weaken TLS or fall back to a classical profile to make routing work.
+- Agent reconnect and endpoint discovery must use explicitly provisioned, reachable broker endpoint names/ports. Any future multi-node endpoint list or failover behavior requires integration tests proving identity validation and downgrade rejection for every selected node.
+
+No Agent protocol or identity-format change is authorized by this architecture note. It records the client-side compatibility contract for the Server's topology-neutral endpoint implementation.
