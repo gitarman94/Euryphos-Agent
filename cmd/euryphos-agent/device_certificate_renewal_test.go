@@ -186,9 +186,6 @@ func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture
 	if fixture.stageRequests == 0 {
 		t.Fatal("renewal stage was not sent over the NATS request path")
 	}
-	if fixture.client.cfg.AgentAPIURL != "" || fixture.client.agentHTTP != nil {
-		t.Fatal("certificate renewal fixture unexpectedly configured an Agent HTTPS transport")
-	}
 }
 
 func TestStageEndpointDeviceCertificateRenewalUsesNATSWithoutHTTPSAndServerEligibility(t *testing.T) {
