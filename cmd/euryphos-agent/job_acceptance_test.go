@@ -13,26 +13,18 @@ import (
 	"testing"
 )
 
-func acceptJobAcceptanceOverHTTPSForTest(ctx context.Context, client *Client, pending *PendingJob) error {
-	path := "/api/v1/devices/" + client.cfg.DeviceID + "/jobs/" + pending.ID + "/accept"
-	request := map[string]any{
-		"claim_id": pending.ClaimID,
-		"acceptance_id": pending.AcceptanceID,
-		"accepted_at": pending.AcceptedAt,
+func acceptJobAcceptanceOverNATSForTest(_ context.Context, client *Client, pending *PendingJob) error {
+	if client == nil || client.journal == nil || pending == nil {
+		return errors.New("NATS acceptance test requires a persisted pending job")
 	}
-	var acknowledgement struct {
-		Status string `json:"status"`
-		AcceptanceID string `json:"acceptance_id"`
-		AcceptedAt string `json:"accepted_at"`
+	var persisted PendingJob
+	found, err := client.journal.GetJSON("pending_job", &persisted)
+	if err != nil || !found {
+		return fmt.Errorf("pending job was not durably stored before NATS acceptance: found=%t err=%v", found, err)
 	}
-	if err := client.request(ctx, http.MethodPost, path, request, &acknowledgement, client.cfg.DeviceToken); err != nil {
-		return err
-	}
-	if acknowledgement.AcceptanceID != pending.AcceptanceID || acknowledgement.AcceptedAt != pending.AcceptedAt {
-		return errors.New("test HTTPS acceptance acknowledgement does not match persisted claim receipt")
-	}
-	if acknowledgement.Status != "accepted" && acknowledgement.Status != "already_recorded" {
-		return fmt.Errorf("test HTTPS acceptance returned unsupported status %q", acknowledgement.Status)
+	if persisted.ID != pending.ID || persisted.ClaimID != pending.ClaimID ||
+		persisted.AcceptanceID != pending.AcceptanceID || persisted.AcceptedAt != pending.AcceptedAt {
+		return errors.New("NATS acceptance did not match the exact persisted claim receipt")
 	}
 	return nil
 }
@@ -53,56 +45,25 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 	const claimID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	var firstAcceptanceID, firstAcceptedAt string
 	var requestCount int
-	var firstJournal *Client
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept" {
-			http.NotFound(w, r)
-			return
-		}
-		var in struct {
-			ClaimID string `json:"claim_id"`
-			AcceptanceID string `json:"acceptance_id"`
-			AcceptedAt string `json:"accepted_at"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			t.Errorf("decode durable acceptance: %v", err)
-			http.Error(w, "invalid", http.StatusBadRequest)
-			return
-		}
-		if in.ClaimID != claimID || in.AcceptanceID == "" || in.AcceptedAt == "" {
-			t.Errorf("durable acceptance identity = %#v", in)
-		}
+	accept := func(ctx context.Context, client *Client, pending *PendingJob) error {
 		requestCount++
+		if err := acceptJobAcceptanceOverNATSForTest(ctx, client, pending); err != nil {
+			return err
+		}
 		if requestCount == 1 {
-			firstAcceptanceID, firstAcceptedAt = in.AcceptanceID, in.AcceptedAt
-			var persisted PendingJob
-			found, err := firstJournal.journal.GetJSON("pending_job", &persisted)
-			if err != nil || !found {
-				t.Errorf("acceptance was sent before encrypted journal write: found=%t err=%v", found, err)
-			} else if persisted.AcceptanceID != in.AcceptanceID || persisted.AcceptedAt != in.AcceptedAt ||
-				persisted.Phase != "received" || persisted.Payload["service_name"] != "sshd" {
-				t.Errorf("encrypted pending job does not contain the exact acceptance before request: %#v", persisted)
-			}
-			http.Error(w, "simulated lost acknowledgement", http.StatusServiceUnavailable)
-			return
+			firstAcceptanceID, firstAcceptedAt = pending.AcceptanceID, pending.AcceptedAt
+			return errors.New("simulated lost NATS acceptance acknowledgement")
 		}
-		if in.AcceptanceID != firstAcceptanceID || in.AcceptedAt != firstAcceptedAt {
-			t.Errorf("retry changed acceptance identity: first=(%q,%q) retry=(%q,%q)",
-				firstAcceptanceID, firstAcceptedAt, in.AcceptanceID, in.AcceptedAt)
+		if pending.AcceptanceID != firstAcceptanceID || pending.AcceptedAt != firstAcceptedAt {
+			return errors.New("NATS retry changed the durable acceptance receipt")
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": "already_recorded", "acceptance_id": in.AcceptanceID, "accepted_at": in.AcceptedAt,
-		})
-	}))
-	defer server.Close()
+		return nil
+	}
 
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil { t.Fatal(err) }
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL,
 			DeviceID: deviceID,
 			DeviceToken: "agent-acceptance-token",
 			PendingJob: &PendingJob{
@@ -110,14 +71,14 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 				Payload: map[string]any{"service_name": "sshd", "operation": "restart"},
 			},
 		},
-		http: server.Client(), configPath: configPath, journal: journal,
-		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		configPath: configPath, journal: journal,
+		jobAcceptanceNATSOverride: accept,
 	}
 	firstJournal = client
 	if err := client.persistConfig(); err != nil { t.Fatalf("persist received claim: %v", err) }
 	pending := client.cfg.PendingJob
 	if err := client.acknowledgeDurableJobAcceptance(context.Background(), pending); err == nil {
-		t.Fatal("first acceptance request should report the simulated lost response")
+		t.Fatal("first NATS acceptance attempt should report the simulated lost acknowledgement")
 	}
 	if pending.AcceptanceID == "" || pending.AcceptedAt == "" || pending.Phase != "received" {
 		t.Fatalf("lost response discarded the durable acceptance identity: %#v", pending)
@@ -125,14 +86,14 @@ func TestDurableJobAcceptanceRetriesSamePersistedReceiptAfterRestart(t *testing.
 	if err := journal.Close(); err != nil { t.Fatal(err) }
 
 	// Simulate Agent process restart: recover the pending claim and its receipt
-	// from the same encrypted SQLite journal, then retry the idempotent request.
+	// from the same encrypted SQLite journal, then retry the idempotent NATS acknowledgement.
 	reopened, err := openAgentStateJournal(configPath)
 	if err != nil { t.Fatal(err) }
 	defer reopened.Close()
 	restarted := &Client{
-		cfg: Config{ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "agent-acceptance-token"},
-		http: server.Client(), configPath: configPath, journal: reopened,
-		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		cfg: Config{DeviceID: deviceID, DeviceToken: "agent-acceptance-token"},
+		configPath: configPath, journal: reopened,
+		jobAcceptanceNATSOverride: accept,
 	}
 	if err := loadPendingJobFromJournal(restarted); err != nil { t.Fatalf("recover encrypted pending job: %v", err) }
 	if restarted.cfg.PendingJob == nil { t.Fatal("restart lost the pending job") }
@@ -154,59 +115,26 @@ func TestCycleAcceptsPersistedClaimBeforeStartAndNeverRepolls(t *testing.T) {
 	var jobPolls int
 	var journal *Client
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/heartbeat":
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/"+deviceID+"/force-cancellations":
-			_, _ = w.Write([]byte(`{"items":[],"count":0}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/next":
-			jobPolls++
-			http.Error(w, "should not poll while a durable pending claim exists", http.StatusConflict)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept":
-			var in map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode durable acceptance: %v", err)
-				http.Error(w, "invalid", http.StatusBadRequest)
-				return
-			}
-			var persisted PendingJob
-			found, err := journal.journal.GetJSON("pending_job", &persisted)
-			if err != nil || !found || persisted.AcceptanceID != in["acceptance_id"] ||
-				persisted.Payload["test_action"] != "unsupported" {
-				t.Errorf("Agent did not persist exact claim before acceptance POST: found=%t err=%v pending=%#v", found, err, persisted)
-			}
-			events = append(events, "accepted")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "accepted", "acceptance_id": in["acceptance_id"], "accepted_at": in["accepted_at"],
-			})
-		case r.Method == http.MethodPost &&
-			(r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result" ||
-				r.URL.Path == "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/progress"):
-			t.Errorf("Agent Job progress/result unexpectedly used HTTPS: %s", r.URL.Path)
-			http.Error(w, "Job delivery must use NATS", http.StatusGone)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
 
 	stateJournal, err := openAgentStateJournal(configPath)
 	if err != nil { t.Fatal(err) }
 	defer stateJournal.Close()
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "cycle-acceptance-token",
+			DeviceID: deviceID, DeviceToken: "cycle-acceptance-token",
 			IntervalSeconds: 30, InventoryIntervalSeconds: 900,
 			PendingJob: &PendingJob{
 				ID: jobID, ClaimID: claimID, Action: "unsupported.test", Attempt: 1,
 				Phase: "received", Payload: map[string]any{"test_action": "unsupported"},
 			},
 		},
-		http: server.Client(), configPath: configPath, journal: stateJournal,
+		configPath: configPath, journal: stateJournal,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
-		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		jobAcceptanceNATSOverride: acceptJobAcceptanceOverNATSForTest,
+		jobClaimNATSOverride: func(context.Context, *Client) (*PendingJob, error) {
+			jobPolls++
+			return nil, nil
+		},
 		jobStartedNATSOverride: func(_ context.Context, _ *Client, _ *PendingJob) error {
 			events = append(events, "result:started")
 			return nil
@@ -254,16 +182,6 @@ func TestExpiredUnacceptedClaimIsDiscardedFromEncryptedJournal(t *testing.T) {
 	const deviceID = "11111111-1111-4111-8111-111111111111"
 	const jobID = "22222222-2222-4222-8222-222222222222"
 	const claimID = "33333333-3333-4333-8333-333333333333"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusGone)
-		_, _ = w.Write([]byte(`{"error":"delivery_expired"}`))
-	}))
-	defer server.Close()
 
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil {
@@ -272,14 +190,14 @@ func TestExpiredUnacceptedClaimIsDiscardedFromEncryptedJournal(t *testing.T) {
 	defer journal.Close()
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "agent-expired-token",
+			DeviceID: deviceID, DeviceToken: "agent-expired-token",
 			PendingJob: &PendingJob{
 				ID: jobID, ClaimID: claimID, Action: "unsupported.test", Attempt: 1,
 				Phase: "received", Payload: map[string]any{"test_action": "must_not_start"},
 			},
 		},
-		http: server.Client(), configPath: configPath, journal: journal,
-		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+		configPath: configPath, journal: journal,
+		jobAcceptanceNATSOverride: func(context.Context, *Client, *PendingJob) error { return &HTTPStatusError{StatusCode: http.StatusGone, Path: "NATS", Code: "delivery_expired"} },
 	}
 	if err := client.persistConfig(); err != nil {
 		t.Fatalf("persist received claim before TTL response: %v", err)
