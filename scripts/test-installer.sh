@@ -210,6 +210,18 @@ assert_no_secret_storage() {
   done
 }
 
+# The production installer accepts only the direct NATS WSS/TCP 443 endpoint.
+root="$(make_case nonstandard-wss-port)"
+valid_nats_url="$NATS_URL"
+NATS_URL="wss://broker.example.test:8443"
+if run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1; then
+  fail "installer accepted a non-standard NATS WSS port"
+fi
+grep -Fq "Production NATS WSS URL must use TCP port 443." "$root/output.log" ||
+  fail "installer rejected a non-443 endpoint for an unexpected reason"
+NATS_URL="$valid_nats_url"
+pass "non-443 production WSS endpoint rejected"
+
 # Case 1: clean install is explicitly NATS bootstrap and stores no shared secret.
 root="$(make_case clean)"
 run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1 ||
