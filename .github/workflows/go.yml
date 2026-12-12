@@ -82,6 +82,8 @@ jobs:
           grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
           grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
           grep -Fq 'EURYPHOS_AGENT_NATS_URL' scripts/install.sh
+          grep -Fq 'Production NATS WSS URL must use TCP port 443.' scripts/install.sh
+          grep -Fq 'non-443 production WSS endpoint rejected' scripts/test-installer.sh
           grep -Fq 'EURYPHOS_AGENT_NATS_CA_FILE' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_NATS_DEPLOYMENT_ID' scripts/install.sh
           grep -Fq 'EURYPHOS_AGENT_NATS_BROKER_IDENTITIES' scripts/install.sh
