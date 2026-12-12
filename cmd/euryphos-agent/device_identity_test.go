@@ -66,6 +66,30 @@ func TestEnrollRequiresNATSBootstrapAndDoesNotUseHTTPS(t *testing.T) {
 	}
 }
 
+func TestEnrollUnsupportedPlatformFailsBeforeNATSBootstrap(t *testing.T) {
+	for _, goos := range []string{"windows", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			const bootstrap = "0123456789abcdef0123456789abcdef-bootstrap"
+			t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", bootstrap)
+			configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
+			client := &Client{natsBootstrapEnrollment: true}
+			err := client.enrollForPlatform(configPath, goos)
+			if err == nil || !strings.Contains(err.Error(), "currently Linux-only") {
+				t.Fatalf("unsupported platform was not rejected during preflight: %v", err)
+			}
+			if _, exists := os.LookupEnv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"); exists {
+				t.Fatal("bootstrap credential remained in the process environment after platform rejection")
+			}
+			if client.cfg.DeviceID != "" || client.cfg.DeviceToken != "" {
+				t.Fatalf("unsupported platform changed local enrollment credentials: %+v", client.cfg)
+			}
+			if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+				t.Fatalf("unsupported platform wrote a partial enrollment config: %v", err)
+			}
+		})
+	}
+}
+
 func TestEnrollRejectsInvalidBootstrapAndClearsEnvironment(t *testing.T) {
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", "too-short")
 	client := &Client{natsBootstrapEnrollment: true, http: &http.Client{}}
