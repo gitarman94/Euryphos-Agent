@@ -86,7 +86,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 		httpRequests++;http.Error(w,"Agent Job delivery must not use HTTPS",http.StatusForbidden)
 	}));defer server.Close()
 	client:=&Client{
-		cfg:cfg,http:server.Client(),configPath:configPath,
+		cfg:cfgconfigPath:configPath,
 		deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob)error{statuses=append(statuses,"started");return nil},
 		jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
@@ -115,7 +115,7 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	}));defer server.Close()
 	resultCalls:=0
 	client:=&Client{
-		cfg:cfg,http:server.Client(),configPath:configPath,
+		cfg:cfgconfigPath:configPath,
 		deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 		jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
 			resultCalls++
@@ -191,7 +191,7 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &Client{
-		cfg: cfg, http: server.Client(), configPath: configPath,
+		cfg: cfg configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
 		inventoryNATSOverride: func(ctx context.Context, _ *Client, _ PendingInventoryUpload) error {
@@ -250,7 +250,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	}));defer server.Close()
 	makeClient:=func(config Config)*Client{
 		return &Client{
-			cfg:config,http:server.Client(),configPath:configPath,
+			cfg:configconfigPath:configPath,
 			deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 			jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
 				resultCalls++
