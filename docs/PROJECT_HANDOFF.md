@@ -210,6 +210,17 @@ No required endpoint may silently downgrade or accept classical-only TLS. A conn
 
 This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or another reverse proxy as the default TCP 443 path. Gate 0 remains open until the evidence above and the other previously recorded inventory/exception items are complete.
 
+### Direct NATS WSS listener placement and multi-NIC deployment design
+
+The selected topology is explicit-IP, direct-to-NATS and proxy-free by default. Co-located Master HTTPS and NATS WSS may both use TCP 443 only when each process binds a different local IP address: the Master binds the management-plane IP and NATS binds the Agent-ingress IP. The native NATS client listener remains loopback-only in the all-in-one profile. When Server and NATS are split, native NATS TCP uses a private service address reachable only from authorized Server/NATS nodes. Do not expose native NATS TCP on the Agent-facing public interface.
+
+A host with only one address must receive a second IP alias/NIC or place the Master HTTPS listener on another port/host; Agent WSS remains on TCP 443. Wildcard binds are prohibited for the co-located dual-443 profile. A TLS-terminating reverse proxy is not introduced as the default solution.
+
+For large deployments, the installer must model interface addresses and component placement separately. Each NATS broker node receives a unique Agent-ingress IP/FQDN and private service/cluster addresses. Additional physical NIC capacity is assigned to additional broker nodes or deliberately isolated broker instances, with unique node identity, configuration and JetStream storage, then validated as a NATS cluster. The current Euryphos NATS config generator emits one WSS listener and the current Server/Agent runtime does not yet manage multiple independent NATS systems or multi-endpoint broker assignment; this is a future installer/runtime capability, not a claim of current support. The installer must reject address/port overlaps and validate DNS/SAN, routing, firewall, certificate, service capability and SELinux requirements before activation.
+
+The broker certificate must validate the external DNS SAN used by Agents and the exact internal identity used by the Master while retaining the broker SPIFFE identity and dedicated trust bundle. Setup currently permits only the loopback IP SAN, so public broker certificate provisioning is still a Gate 0 implementation item. The selected layout is not active or host-qualified; do not enable public WSS or migrate production identities before the disposable-host proof and rollback plan pass.
+
+
 
 ## Owner-approved MITM / enterprise TLS inspection requirements — 2026-12-11
 
