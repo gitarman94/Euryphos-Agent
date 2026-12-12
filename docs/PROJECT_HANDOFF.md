@@ -251,3 +251,12 @@ The broker certificate must validate the external DNS SAN used by Agents and the
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+## 2026-12-12 paired direct-ingress code review
+
+Agent PR [#82](https://github.com/gitarman94/Euryphos-Agent/pull/82) remains paired with Server PR [#188](https://github.com/gitarman94/Euryphos/pull/188). The Agent installer requires the assigned direct NATS WSS endpoint to use TCP 443 and rejects alternate production ports before enrollment/credential persistence. The Agent runtime remains TLS-verifying and has no fallback to HTTPS.
+
+The Server-side review found and fixed the missing Setup management-bind contract: Setup now collects a specific IPv4:port for Master HTTPS, validates it against the target, includes it in the reviewed plan digest/journal and passes it to the installer. Master HTTPS is TCP4 for this release. The broker's direct WSS integration now uses a real non-loopback IPv4 interface in CI and asserts hybrid TLS 1.3 negotiation plus classical-only rejection. This ephemeral-port integration does not qualify the installed TCP 443/systemd/SELinux host path or public network reachability.
+
+The paired PRs must remain unmerged until their latest-head workflows pass. The Agent PR's most recently observed Go validation was green on its current head; recheck before merge because any new commit retriggers CI. Gate 0 is not closed. Multi-NIC ingress distribution, multiple independent NATS instances and topology-driven placement remain Server issue #171 and are not implemented by this Agent port constraint.
