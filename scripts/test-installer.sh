@@ -16,7 +16,6 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_ROOT="$(mktemp -d /tmp/euryphos-agent-installer-test.XXXXXX)"
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
 BOOTSTRAP_SECRET="B$(printf 'x%.0s' {1..63})"
-SERVER_URL="https://master.example.test"
 NATS_URL="wss://broker.example.test:443"
 DEPLOYMENT_ID="qualification"
 BROKER_IDENTITY="spiffe://euryphos/qualification/broker-01/nats"
@@ -189,7 +188,6 @@ run_install() {
     EURYPHOS_AGENT_TEST_LOG="$root/agent-invocations.log" \
     EURYPHOS_AGENT_BINARY="$root/mockbin/fake-agent" \
     EURYPHOS_NON_INTERACTIVE=1 \
-    EURYPHOS_SERVER_URL="$SERVER_URL" \
     EURYPHOS_AGENT_NATS_URL="$NATS_URL" \
     EURYPHOS_AGENT_NATS_CA_FILE="$root/ca/broker.pem" \
     EURYPHOS_AGENT_NATS_DEPLOYMENT_ID="$DEPLOYMENT_ID" \
