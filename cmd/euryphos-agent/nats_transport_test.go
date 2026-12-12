@@ -282,6 +282,47 @@ func TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC(t *testing.T) {
 	}
 }
 
+
+func TestInspectAgentNATSTLSStateRequiresNegotiatedHybridProfileAndPinnedIdentity(t *testing.T) {
+	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
+	valid := tls.ConnectionState{
+		HandshakeComplete: true,
+		Version:           tls.VersionTLS13,
+		CipherSuite:       tls.TLS_AES_256_GCM_SHA384,
+		CurveID:           tls.SecP384r1MLKEM1024,
+		PeerCertificates:  []*x509.Certificate{fixture.leaf, fixture.root},
+	}
+	summary, err := inspectAgentNATSTLSState(valid, []string{testAgentBrokerURI})
+	if err != nil {
+		t.Fatalf("valid negotiated Agent NATS profile rejected: %v", err)
+	}
+	if summary.TLSVersion != "TLS1.3" || summary.KeyExchange != "SecP384r1MLKEM1024" ||
+		summary.CipherSuite != "TLS_AES_256_GCM_SHA384" || summary.PeerIdentity != testAgentBrokerURI {
+		t.Fatalf("unexpected negotiated TLS summary: %+v", summary)
+	}
+
+	tests := []struct {
+		name  string
+		state tls.ConnectionState
+		allow []string
+	}{
+		{name: "incomplete handshake", state: func() tls.ConnectionState { s := valid; s.HandshakeComplete = false; return s }(), allow: []string{testAgentBrokerURI}},
+		{name: "classical-only key exchange", state: func() tls.ConnectionState { s := valid; s.CurveID = tls.X25519; return s }(), allow: []string{testAgentBrokerURI}},
+		{name: "wrong TLS version", state: func() tls.ConnectionState { s := valid; s.Version = tls.VersionTLS12; return s }(), allow: []string{testAgentBrokerURI}},
+		{name: "unexpected peer identity", state: valid, allow: []string{"spiffe://euryphos/deployment-01/other/nats"}},
+		{name: "missing peer certificate", state: func() tls.ConnectionState { s := valid; s.PeerCertificates = nil; return s }(), allow: []string{testAgentBrokerURI}},
+		{name: "missing SPIFFE identity", state: func() tls.ConnectionState { s := valid; leaf := *fixture.leaf; leaf.URIs = nil; s.PeerCertificates = []*x509.Certificate{&leaf, fixture.root}; return s }(), allow: []string{testAgentBrokerURI}},
+		{name: "unknown cipher suite", state: func() tls.ConnectionState { s := valid; s.CipherSuite = 0xffff; return s }(), allow: []string{testAgentBrokerURI}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := inspectAgentNATSTLSState(testCase.state, testCase.allow); err == nil {
+				t.Fatal("invalid negotiated Agent NATS TLS state was accepted")
+			}
+		})
+	}
+}
+
 func TestAgentNATSTLSRejectsClassicalOnlyBroker(t *testing.T) {
 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
 	config := validAgentNATSConfig(t, fixture.rootPEM)
