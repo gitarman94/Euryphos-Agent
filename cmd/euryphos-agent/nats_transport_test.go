@@ -282,7 +282,6 @@ func TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC(t *testing.T) {
 	}
 }
 
-
 func TestInspectAgentNATSTLSStateRequiresNegotiatedHybridProfileAndPinnedIdentity(t *testing.T) {
 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
 	valid := tls.ConnectionState{
