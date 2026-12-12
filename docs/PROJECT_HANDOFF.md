@@ -1,6 +1,6 @@
 # Euryphos-Agent — Continuation Handoff
 
-**Snapshot:** 2026-12-11  
+**Snapshot:** 2026-12-12  
 **Repository:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
@@ -100,7 +100,7 @@ Agent issues #47 (staged certificate renewal) and #48 (indeterminate interrupted
 - Required target matrix: Windows 10+; Windows Server 2016+; Debian, Arch and Fedora Linux families and derivatives. Test each named OS release/architecture before claiming it supported.
 - macOS is deferred. Existing cross-builds are build checks, not proof of runtime support.
 - Linux installer/service/key permissions and actual Windows service/DPAPI lifecycle require host tests. Linux local state uses owner-only directories/files; Windows uses service-identity DPAPI.
-- The Linux installer now selects NATS bootstrap and requires explicit broker trust settings; Server #22 still tracks required broker activation. Public WSS DNS/SAN/external ingress and final XML configuration are not qualified.
+- The Linux installer selects NATS bootstrap and requires explicit broker trust settings. Paired Server feature branch `pqc/gate0-wss-ingress` now configures the public broker DNS/IP SANs and direct NATS WSS/TCP 443; Agent feature branch `pqc/gate0-direct-wss-443` restricts production installer input to TCP 443 while retaining dynamic-port transport tests. Both draft PRs have passing CI: Server Go validation and live NATS/certificate lifecycle integration passed; Agent Go validation, installer qualification, cross-builds and pinned-NATS enrollment integration passed. PRs #188/#82 remain unmerged. DNS/firewall reachability, real public TCP 443, broker-level classical-only downgrade tests and disposable enforcing Debian 13/systemd qualification remain open.
 - Current CI evidence includes Go tests/vet/builds, native Windows process-tree tests, FOSS SBOM/license/vulnerability checks, pinned-NATS integration and the new isolated installer failure/retry/interruption harness. CI does not replace disposable full Debian 13 VM/bare-metal or real Windows qualification; Proxmox LXC results remain a separate compatibility class.
 
 ## Source map
@@ -251,3 +251,12 @@ The broker certificate must validate the external DNS SAN used by Agents and the
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+## 2026-12-12 paired direct-ingress code review
+
+Agent PR [#82](https://github.com/gitarman94/Euryphos-Agent/pull/82) remains paired with Server PR [#188](https://github.com/gitarman94/Euryphos/pull/188). The Agent installer requires the assigned direct NATS WSS endpoint to use TCP 443 and rejects alternate production ports before enrollment/credential persistence. The Agent runtime remains TLS-verifying and has no fallback to HTTPS.
+
+The Server-side review found and fixed the missing Setup management-bind contract: Setup now collects a specific IPv4:port for Master HTTPS, validates it against the target, includes it in the reviewed plan digest/journal and passes it to the installer. Master HTTPS is TCP4 for this release. The broker's direct WSS integration now uses a real non-loopback IPv4 interface in CI and asserts hybrid TLS 1.3 negotiation plus classical-only rejection. This ephemeral-port integration does not qualify the installed TCP 443/systemd/SELinux host path or public network reachability.
+
+The paired PRs must remain unmerged until their latest-head workflows pass. The Agent PR's most recently observed Go validation was green on its current head; recheck before merge because any new commit retriggers CI. Gate 0 is not closed. Multi-NIC ingress distribution, multiple independent NATS instances and topology-driven placement remain Server issue #171 and are not implemented by this Agent port constraint.
