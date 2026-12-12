@@ -53,8 +53,7 @@ usage() {
 Euryphos-Agent Linux installer
 
 Usage:
-  sudo ./scripts/install.sh install --server-url https://master.example.com \
-    --nats-url wss://broker.example.com:443 --nats-ca-file /etc/euryphos/broker-ca.pem \
+  sudo ./scripts/install.sh install --nats-url wss://broker.example.com:443 --nats-ca-file /etc/euryphos/broker-ca.pem \
     --nats-deployment-id production \
     --nats-broker-identities spiffe://euryphos/production/broker-01/nats
   sudo ./scripts/install.sh upgrade
@@ -71,9 +70,6 @@ Actions:
                 Also delete local device identity and broker configuration.
 
 Install options:
-  --server-url URL              HTTPS Server base URL for remaining device API operations.
-  --server-ca-file PATH         Optional PEM CA bundle for a private/customer HTTPS Server.
-  --agent-api-url URL            Optional dedicated device mTLS API listener.
   --nats-url WSS_URL              Assigned direct NATS endpoint (wss://host:443); required.
   --nats-server-name DNS_NAME     Optional broker TLS DNS name (defaults to WSS hostname).
   --nats-ca-file PATH             Dedicated PEM trust bundle for the NATS broker; required.
@@ -82,8 +78,7 @@ Install options:
   --non-interactive               Fail instead of prompting when required values are missing.
   -h, --help                      Show this help.
 
-Alternatively supply EURYPHOS_SERVER_URL, EURYPHOS_SERVER_CA_FILE,
-EURYPHOS_AGENT_API_URL, EURYPHOS_AGENT_NATS_URL,
+Alternatively supply EURYPHOS_AGENT_NATS_URL,
 EURYPHOS_AGENT_NATS_SERVER_NAME, EURYPHOS_AGENT_NATS_CA_FILE,
 EURYPHOS_AGENT_NATS_DEPLOYMENT_ID and EURYPHOS_AGENT_NATS_BROKER_IDENTITIES.
 EURYPHOS_AGENT_BOOTSTRAP_TOKEN may be supplied through the environment or entered
@@ -169,32 +164,20 @@ check_source_and_toolchain() {
     die "The source requires Go 1.23 or newer; detected: ${version}."
   ok "Source checkout and Go toolchain: ${version}"
 }
-validate_server_url() {
-  local url="$1" authority
-  [[ "$url" == https://* ]] ||
-    die "Server URL must start with https://; plaintext HTTP is not supported."
-  authority="${url#*://}"
-  authority="${authority%/}"
-  [[ -n "$authority" && "$authority" != *[\/\?#@[:space:]]* ]] ||
-    die "Use a server base URL without a path, credentials, query, or fragment."
-}
-
 configure_first_enrollment() {
-  local server_url="${EURYPHOS_SERVER_URL:-}"
-  local server_ca_file="${EURYPHOS_SERVER_CA_FILE:-}"
-  local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
-  local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
-  local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
+  local bootstrap_token="\${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
+  local non_interactive="\${EURYPHOS_NON_INTERACTIVE:-0}"
   local existing_identity=0 cert_file=""
   unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
 
   if [[ -f "$CONFIG_FILE" ]]; then
-    jq -e '.server_url | type == "string" and length > 0' "$CONFIG_FILE" >/dev/null ||
+    jq -e 'type == "object"' "$CONFIG_FILE" >/dev/null ||
       die "Existing agent configuration is invalid; refusing to overwrite it."
-    # Remove credentials written by older enrollment installers.
+    # Remove fields from the retired HTTP control plane without changing the
+    # enrolled device identity or any unrelated persisted NATS/local state.
     local cleaned
-    cleaned="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-    jq 'del(.enrollment_token)' "$CONFIG_FILE" >"$cleaned"
+    cleaned="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+    jq 'del(.enrollment_token, .server_url, .agent_api_url, .server_ca_file, .allow_insecure_http)' "$CONFIG_FILE" >"$cleaned"
     chmod 0600 "$cleaned"
     chown root:root "$cleaned"
     mv -f "$cleaned" "$CONFIG_FILE"
@@ -203,48 +186,24 @@ configure_first_enrollment() {
 
     if jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null; then
       existing_identity=1
-      server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
-      [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
-      [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
       cert_file="$(jq -r '.device_certificate_file // ""' "$CONFIG_FILE")"
-      [[ -n "$cert_file" ]] || cert_file="${CONFIG_DIR}/agent-device-cert-chain.pem"
+      [[ -n "$cert_file" ]] || cert_file="\${CONFIG_DIR}/agent-device-cert-chain.pem"
       if [[ -s "$cert_file" ]]; then
         ENROLLMENT_BOOTSTRAP_TOKEN=""
-        ok "Existing device identity retained; NATS certificate recovery will validate the saved certificate"
+        ok "Existing device identity retained; NATS certificate validation will use the configured broker trust"
         return 0
       fi
       ok "Saved device identity found without its certificate; installer will resume certificate issuance over NATS"
-    else
-      [[ -n "$server_url" ]] || server_url="$(jq -r '.server_url' "$CONFIG_FILE")"
-      [[ -n "$server_ca_file" ]] || server_ca_file="$(jq -r '.server_ca_file // ""' "$CONFIG_FILE")"
-      [[ -n "$agent_api_url" ]] || agent_api_url="$(jq -r '.agent_api_url // ""' "$CONFIG_FILE")"
-    fi
-  fi
-
-  if [[ "$existing_identity" -eq 1 ]]; then
-    :
-  else
-    ui "First-time enrollment configuration"
-    if [[ -z "$server_url" ]]; then
-      [[ "$non_interactive" != "1" ]] || die "--server-url or EURYPHOS_SERVER_URL is required in non-interactive mode."
-      [[ -r /dev/tty ]] || die "No interactive terminal is available; supply --server-url."
-      read -r -p "Euryphos server base URL (for example https://euryphos.example.com): " server_url </dev/tty
-    fi
-    server_url="${server_url%/}"
-    validate_server_url "$server_url"
-    if [[ -n "$agent_api_url" ]]; then
-      agent_api_url="${agent_api_url%/}"
-      validate_server_url "$agent_api_url"
     fi
   fi
 
   if [[ -z "$bootstrap_token" ]]; then
-    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required to perform or resume NATS bootstrap enrollment in non-interactive mode."
+    [[ "$non_interactive" != "1" ]] || die "EURYPHOS_AGENT_BOOTSTRAP_TOKEN is required for restricted NATS bootstrap enrollment in non-interactive mode."
     [[ -r /dev/tty ]] || die "No interactive terminal is available; supply EURYPHOS_AGENT_BOOTSTRAP_TOKEN."
     read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
     printf '\n' >/dev/tty
   fi
-  [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
+  [[ "\${#bootstrap_token}" -ge 32 && "\${#bootstrap_token}" -le 256 ]] ||
     die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
   [[ "$bootstrap_token" != *[[:space:]]* ]] ||
     die "The deployment Agent bootstrap credential must not contain whitespace."
@@ -252,25 +211,23 @@ configure_first_enrollment() {
   ENROLLMENT_BOOTSTRAP_TOKEN="$bootstrap_token"
   bootstrap_token=""
   if [[ "$existing_identity" -eq 1 ]]; then
-    ok "Existing device ID/token preserved; pending NATS certificate issuance will be resumed"
+    ok "Existing device identity preserved; pending NATS certificate issuance will be resumed"
     return 0
   fi
 
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
-  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq -n --arg server_url "$server_url" --arg server_ca_file "$server_ca_file" --arg agent_api_url "$agent_api_url" '{
-    server_url: $server_url,
+  temporary="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+  jq -n '{
     interval_seconds: 30,
     inventory_interval_seconds: 900,
     job_timeout_seconds: 14400,
     privacy: {gps_collection_enabled: false}
-  } + (if $server_ca_file == "" then {} else {server_ca_file: $server_ca_file} end)
-    + (if $agent_api_url == "" then {} else {agent_api_url: $agent_api_url} end)' >"$temporary"
+  }' >"$temporary"
   chmod 0600 "$temporary"
   chown root:root "$temporary"
   mv -f "$temporary" "$CONFIG_FILE"
-  ok "Server configuration saved; shared bootstrap credential remains memory-only"
+  ok "Agent runtime configuration saved; shared bootstrap credential remains memory-only"
 }
 
 read_nats_environment_value() {
@@ -380,31 +337,7 @@ configure_nats_transport() {
   ok "Shared bootstrap credential is not stored in the environment file"
 }
 
-configure_dedicated_agent_api_url() {
-  local agent_api_url="${EURYPHOS_AGENT_API_URL:-}"
-  [[ -n "$agent_api_url" ]] || return 0
-  agent_api_url="${agent_api_url%/}"
-  validate_server_url "$agent_api_url"
-  local temporary
-  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
-  jq --arg agent_api_url "$agent_api_url" '. + {agent_api_url: $agent_api_url}' "$CONFIG_FILE" >"$temporary"
-  chmod 0600 "$temporary"
-  chown root:root "$temporary"
-  mv -f "$temporary" "$CONFIG_FILE"
-}
 
-validate_existing_config_transport() {
-  local server_url
-  server_url="$(jq -er '.server_url | select(type == "string" and length > 0)' "$CONFIG_FILE")" ||
-    die "Existing agent configuration has no valid server URL."
-  validate_server_url "$server_url"
-  case "$server_url" in
-    https://*) ;;
-    *)
-      die "Existing agent configuration must use HTTPS. The legacy allow_insecure_http setting is ignored."
-      ;;
-  esac
-}
 build_agent() {
   local source_id build_id stage_dir release_dir
   source_id="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || printf 'source')"
@@ -506,9 +439,6 @@ run_install_or_upgrade() {
     configure_nats_transport
   fi
 
-  configure_dedicated_agent_api_url
-  validate_existing_config_transport
-
   check_source_and_toolchain
   previous_target="$(readlink "$CURRENT_LINK" 2>/dev/null || true)"
   systemctl is-active --quiet "$SERVICE_NAME" && was_active=1 || true
@@ -604,21 +534,6 @@ main() {
   shift
   while [[ "$#" -gt 0 ]]; do
     case "$1" in
-      --server-url)
-        [[ "$#" -ge 2 && -n "$2" ]] || die "--server-url requires a value."
-        export EURYPHOS_SERVER_URL="$2"
-        shift 2
-        ;;
-      --server-ca-file)
-        [[ "$#" -ge 2 && -n "$2" ]] || die "--server-ca-file requires a value."
-        export EURYPHOS_SERVER_CA_FILE="$2"
-        shift 2
-        ;;
-      --agent-api-url)
-        [[ "$#" -ge 2 && -n "$2" ]] || die "--agent-api-url requires a value."
-        export EURYPHOS_AGENT_API_URL="$2"
-        shift 2
-        ;;
       --nats-url)
         [[ "$#" -ge 2 && -n "$2" ]] || die "--nats-url requires a value."
         export EURYPHOS_AGENT_NATS_URL="$2"
@@ -661,10 +576,6 @@ main() {
         ;;
     esac
   done
-
-  if [[ -n "${EURYPHOS_SERVER_CA_FILE:-}" && ( "$mode" == "upgrade" || "$mode" == "repair" ) ]]; then
-    die "--server-ca-file is for first enrollment only. For an existing agent, update server_ca_file in $CONFIG_FILE and restart the service."
-  fi
 
   require_root
   require_systemd
