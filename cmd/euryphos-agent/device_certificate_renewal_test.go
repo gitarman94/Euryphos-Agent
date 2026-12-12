@@ -47,7 +47,6 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 	configPath := filepath.Join(dir, "agent.json")
 	deviceID := "device_renew_123"
 	cfg := Config{
-		ServerURL: "https://unused-server.invalid",
 		DeviceID: deviceID,
 		DeviceToken: "device-token",
 	}
@@ -117,7 +116,7 @@ func newEndpointRenewalTestFixture(t *testing.T, activeExpired bool) *endpointRe
 	}
 	fixture.client = &Client{
 		cfg: cfg,
-		serverCRLRefreshOverride: func(context.Context) error { return nil },
+		
 		configPath: configPath,
 	}
 	fixture.client.deviceCertificateRenewalNATSOverride = func(_ context.Context, _ *Client, csrPEM []byte) (endpointDeviceCertificateRenewalResponse, error) {
@@ -194,7 +193,6 @@ func assertEndpointRenewalNATS(t *testing.T, fixture *endpointRenewalTestFixture
 
 func TestStageEndpointDeviceCertificateRenewalUsesNATSWithoutHTTPSAndServerEligibility(t *testing.T) {
 	fixture := newEndpointRenewalTestFixture(t, false)
-	fixture.client.cfg.AgentAPIURL = ""
 	fixture.status = http.StatusConflict
 	fixture.errorCode = "device_certificate_renewal_not_due"
 	if err := fixture.client.stageEndpointDeviceCertificateRenewal(context.Background()); err != nil {
