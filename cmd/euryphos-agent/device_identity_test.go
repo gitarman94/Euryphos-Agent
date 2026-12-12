@@ -46,7 +46,7 @@ func TestEnrollRequiresNATSBootstrapAndDoesNotUseHTTPS(t *testing.T) {
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", bootstrap)
 	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
 	client := &Client{
-		cfg: Config{http: server.Client(),
+		cfg: Config{},
 		configPath: configPath,
 		natsBootstrapEnrollment: true,
 	}
