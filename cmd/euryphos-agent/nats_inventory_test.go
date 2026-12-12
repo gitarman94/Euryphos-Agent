@@ -138,7 +138,7 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	}
 	t.Cleanup(func() { _ = journal.Close() })
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		cfg: Config{DeviceID: deviceID},
 		http: httpServer.Client(),
 		configPath: configPath,
 		journal: journal,
@@ -179,7 +179,7 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
+		cfg: Config{DeviceID: deviceID},
 		http: httpServer.Client(),
 		configPath: configPath,
 		journal: reopened,
