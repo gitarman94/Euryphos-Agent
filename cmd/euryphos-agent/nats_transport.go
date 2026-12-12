@@ -736,6 +736,7 @@ func (r *agentNATSRuntime) run() {
 					return
 				}
 				emitStatus(true)
+				fmt.Fprintln(os.Stderr, "Euryphos Agent NATS: device certificate session reconnected")
 				logAgentNATSTLSSummary("reconnected", summary)
 			}),
 			nats.ClosedHandler(func(*nats.Conn) {
