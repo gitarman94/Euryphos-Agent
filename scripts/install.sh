@@ -74,7 +74,7 @@ Install options:
   --server-url URL              HTTPS Server base URL for remaining device API operations.
   --server-ca-file PATH         Optional PEM CA bundle for a private/customer HTTPS Server.
   --agent-api-url URL            Optional dedicated device mTLS API listener.
-  --nats-url WSS_URL              Assigned broker endpoint (wss://host:port); required.
+  --nats-url WSS_URL              Assigned direct NATS endpoint (wss://host:443); required.
   --nats-server-name DNS_NAME     Optional broker TLS DNS name (defaults to WSS hostname).
   --nats-ca-file PATH             Dedicated PEM trust bundle for the NATS broker; required.
   --nats-deployment-id ID         Approved deployment identity; required.
@@ -327,6 +327,7 @@ configure_nats_transport() {
     die "NATS URL must be wss://broker-fqdn:port with no credentials, path, query or fragment."
   port="$(printf '%s' "$nats_url" | sed 's/.*://')"
   (( 10#$port >= 1 && 10#$port <= 65535 )) || die "NATS WSS port must be between 1 and 65535."
+  [[ "$port" == "443" ]] || die "Production NATS WSS URL must use TCP port 443."
   [[ "$nats_ca_file" =~ ^/[A-Za-z0-9._/-]+$ && -f "$nats_ca_file" && -r "$nats_ca_file" ]] ||
     die "NATS broker CA path must be an absolute, readable PEM file without whitespace."
   grep -q -- '-----BEGIN CERTIFICATE-----' "$nats_ca_file" ||
