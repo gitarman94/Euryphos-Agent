@@ -30,6 +30,13 @@ This file is the Agent continuation note. The Server [Implementation Backlog](ht
 
 **Gate 0 Agent closure remains blocked** on the approved non-overlapping public TCP 443 topology, deployed broker runtime evidence, the complete classical-crypto exception register, approved endpoint profile and explicit broker/public-ingress downgrade evidence. Windows currently has DPAPI protection for its local-state key but no device certificate/mTLS implementation; track that as a Gate 2 PQ identity/key-storage dependency, not a Gate 0 validation gap. Do not alter live Agent keys, certificate format, trust bundle, CRL format or NATS identity/authentication format in this gate.
 
+### Gate 1 negotiated-transport implementation candidate — draft PR #81
+
+The paired candidate branch adds a post-handshake check against nats.go's active WSS TLS connection. The Agent verifies that the completed session actually negotiated TLS 1.3, `SecP384r1MLKEM1024`, a recognized TLS cipher suite and one exact broker SPIFFE identity from the provisioned allowlist. It records secret-safe transport diagnostics at initial connect and reconnect; a reconnect that fails the profile check is closed. Unit tests cover classical-only groups, wrong TLS version, incomplete handshake, missing certificate, unapproved broker identity and unknown cipher-suite identifiers.
+
+**This is implementation work, not Gate 0 closure or public-ingress qualification.** The candidate is in [Agent draft PR #81](https://github.com/gitarman94/Euryphos-Agent/pull/81), paired with [Server draft PR #185](https://github.com/gitarman94/Euryphos/pull/185). Both remain unmerged pending CI and the outstanding Gate 0 topology/runtime evidence. It does not add or trust enterprise inspection roots, and does not change device keys, certificates, CRLs or NATS identities.
+
+
 
 Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic Agent work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future task.
 
