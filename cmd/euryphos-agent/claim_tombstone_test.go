@@ -43,10 +43,9 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirementOverNATS
 
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token",
+			DeviceID: deviceID, DeviceToken: "test-token",
 			InventoryIntervalSeconds: 3600,
-		},
-		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
+		}, journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobClaimResolutionNATSOverride: func(_ context.Context, _ *Client, gotJobID, gotClaimID string) (string, error) {
 			if gotJobID != jobID || gotClaimID != claimID {
