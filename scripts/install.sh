@@ -165,8 +165,8 @@ check_source_and_toolchain() {
   ok "Source checkout and Go toolchain: ${version}"
 }
 configure_first_enrollment() {
-  local bootstrap_token="\${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
-  local non_interactive="\${EURYPHOS_NON_INTERACTIVE:-0}"
+  local bootstrap_token="${EURYPHOS_AGENT_BOOTSTRAP_TOKEN:-}"
+  local non_interactive="${EURYPHOS_NON_INTERACTIVE:-0}"
   local existing_identity=0 cert_file=""
   unset EURYPHOS_AGENT_BOOTSTRAP_TOKEN
 
@@ -176,7 +176,7 @@ configure_first_enrollment() {
     # Remove fields from the retired HTTP control plane without changing the
     # enrolled device identity or any unrelated persisted NATS/local state.
     local cleaned
-    cleaned="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+    cleaned="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
     jq 'del(.enrollment_token, .server_url, .agent_api_url, .server_ca_file, .allow_insecure_http)' "$CONFIG_FILE" >"$cleaned"
     chmod 0600 "$cleaned"
     chown root:root "$cleaned"
@@ -187,7 +187,7 @@ configure_first_enrollment() {
     if jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0)' "$CONFIG_FILE" >/dev/null; then
       existing_identity=1
       cert_file="$(jq -r '.device_certificate_file // ""' "$CONFIG_FILE")"
-      [[ -n "$cert_file" ]] || cert_file="\${CONFIG_DIR}/agent-device-cert-chain.pem"
+      [[ -n "$cert_file" ]] || cert_file="${CONFIG_DIR}/agent-device-cert-chain.pem"
       if [[ -s "$cert_file" ]]; then
         ENROLLMENT_BOOTSTRAP_TOKEN=""
         ok "Existing device identity retained; NATS certificate validation will use the configured broker trust"
@@ -203,7 +203,7 @@ configure_first_enrollment() {
     read -r -s -p "Euryphos deployment Agent bootstrap credential (input hidden): " bootstrap_token </dev/tty
     printf '\n' >/dev/tty
   fi
-  [[ "\${#bootstrap_token}" -ge 32 && "\${#bootstrap_token}" -le 256 ]] ||
+  [[ "${#bootstrap_token}" -ge 32 && "${#bootstrap_token}" -le 256 ]] ||
     die "The deployment Agent bootstrap credential must contain 32 to 256 characters."
   [[ "$bootstrap_token" != *[[:space:]]* ]] ||
     die "The deployment Agent bootstrap credential must not contain whitespace."
@@ -217,7 +217,7 @@ configure_first_enrollment() {
 
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   local temporary
-  temporary="$(mktemp "\${CONFIG_DIR}/.agent.json.XXXXXX")"
+  temporary="$(mktemp "${CONFIG_DIR}/.agent.json.XXXXXX")"
   jq -n '{
     interval_seconds: 30,
     inventory_interval_seconds: 900,
