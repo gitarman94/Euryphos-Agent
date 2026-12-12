@@ -1,18 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -84,10 +78,6 @@ func (e *HTTPStatusError) Error() string {
 
 type Config struct {
 	bootstrapToken           string
-	ServerURL                string        `json:"server_url"`
-	AgentAPIURL              string        `json:"agent_api_url,omitempty"`
-	ServerCAFile             string        `json:"server_ca_file,omitempty"`
-	AllowInsecureHTTP        bool          `json:"allow_insecure_http"`
 	DeviceID                 string        `json:"device_id"`
 	DeviceToken              string        `json:"device_token"`
 	DevicePrivateKeyFile     string        `json:"device_private_key_file,omitempty"`
@@ -115,11 +105,6 @@ type Client struct {
 	activeJobClaim               string
 	activeJobCancel              context.CancelCauseFunc
 	cfg                         Config
-	http                        *http.Client
-	agentHTTP                   *http.Client
-	// serverCRLRefreshOverride is an in-package test seam for legacy mTLS
-	// fixtures. Production clients leave it nil and enforce the signed CRL.
-	serverCRLRefreshOverride    func(context.Context) error
 	serverCRLMu                 sync.Mutex
 	lastServerCRLRefresh        time.Time
 	configPath                  string
@@ -155,154 +140,6 @@ type Client struct {
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
 var agentVersion = "dev"
 
-// validateServerURL validates the configured Server URL.
-func validateServerURL(raw string, _ bool) error {
-	if raw == "" || strings.TrimSpace(raw) != raw {
-		return errors.New("server URL must be an absolute HTTPS URL without surrounding whitespace")
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return fmt.Errorf("parse server URL: %w", err)
-	}
-	if parsed.Host == "" || parsed.Hostname() == "" {
-		return errors.New("server URL must include a host")
-	}
-	if parsed.User != nil || parsed.Opaque != "" || (parsed.Path != "" && parsed.Path != "/") ||
-		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return errors.New("server URL must not contain credentials, a path, query, or fragment")
-	}
-	switch parsed.Scheme {
-	case "https":
-		return nil
-	case "http":
-		return errors.New("unencrypted HTTP is not supported; configure the Euryphos Server with HTTPS")
-	default:
-		return errors.New("server URL must use HTTPS")
-	}
-}
-
-const maxServerCABundleBytes = 1 << 20
-
-// loadServerCAPool loads the trusted Server certificate authorities.
-func loadServerCAPool(path string) (*x509.CertPool, error) {
-	if path == "" || strings.TrimSpace(path) != path {
-		return nil, errors.New("server CA bundle path must be non-empty and contain no surrounding whitespace")
-	}
-	linkInfo, err := os.Lstat(path)
-	if err != nil {
-		return nil, fmt.Errorf("inspect server CA bundle: %w", err)
-	}
-	if linkInfo.Mode()&os.ModeSymlink != 0 || !linkInfo.Mode().IsRegular() {
-		return nil, errors.New("server CA bundle must be a regular non-symlink file")
-	}
-	if linkInfo.Size() <= 0 || linkInfo.Size() > maxServerCABundleBytes {
-		return nil, fmt.Errorf("server CA bundle size must be between 1 byte and %d bytes", maxServerCABundleBytes)
-	}
-	if runtime.GOOS != "windows" && linkInfo.Mode().Perm()&0022 != 0 {
-		return nil, errors.New("server CA bundle must not be group-writable or world-writable")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open server CA bundle: %w", err)
-	}
-	defer file.Close()
-	openedInfo, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("inspect opened server CA bundle: %w", err)
-	}
-	if !os.SameFile(linkInfo, openedInfo) {
-		return nil, errors.New("server CA bundle changed while it was being opened")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxServerCABundleBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read server CA bundle: %w", err)
-	}
-	if len(data) == 0 || len(data) > maxServerCABundleBytes {
-		return nil, fmt.Errorf("server CA bundle size must be between 1 byte and %d bytes", maxServerCABundleBytes)
-	}
-
-	roots, err := x509.SystemCertPool()
-	if err != nil || roots == nil {
-		// A machine without an accessible system store can still use an
-		// explicitly provisioned enterprise root bundle.
-		roots = x509.NewCertPool()
-	}
-	remaining := data
-	count := 0
-	for {
-		remaining = bytes.TrimSpace(remaining)
-		if len(remaining) == 0 {
-			break
-		}
-		if !bytes.HasPrefix(remaining, []byte("-----BEGIN ")) {
-			return nil, errors.New("server CA bundle contains invalid or trailing non-PEM data")
-		}
-		block, rest := pem.Decode(remaining)
-		if block == nil {
-			return nil, errors.New("server CA bundle contains invalid or trailing non-PEM data")
-		}
-		if block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-			return nil, errors.New("server CA bundle may contain only PEM CERTIFICATE blocks")
-		}
-		certificates, parseErr := x509.ParseCertificates(block.Bytes)
-		if parseErr != nil || len(certificates) != 1 {
-			return nil, errors.New("server CA bundle contains an invalid certificate")
-		}
-		certificate := certificates[0]
-		if !certificate.IsCA || !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
-			return nil, fmt.Errorf("server CA bundle certificate %q is not a valid CA signing certificate", certificate.Subject.String())
-		}
-		roots.AddCert(certificate)
-		count++
-		remaining = rest
-	}
-	if count == 0 {
-		return nil, errors.New("server CA bundle contains no CA certificates")
-	}
-	return roots, nil
-}
-
-// newHTTPClient creates an HTTP client with the default Agent TLS settings.
-func newHTTPClient() *http.Client {
-	return newHTTPClientWithRoots(nil)
-}
-
-// newHTTPClientWithRoots creates an HTTP client using the supplied root certificates.
-func newHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
-	client := &http.Client{
-		Timeout: 20 * time.Second,
-		// The agent API is a fixed base URL. Never forward device credentials
-		// through redirects, including same-host HTTPS-to-HTTP downgrades.
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	// The browser HTTPS ingress uses the compatibility hybrid group.
-	// Apply this profile even when system roots are used; a nil RootCAs
-	// intentionally retains the operating system trust store.
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		MaxVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		RootCAs:          roots,
-	}
-	client.Transport = transport
-	return client
-}
-
-// newHTTPClientWithCAFile creates an HTTP client using a CA certificate file.
-func newHTTPClientWithCAFile(path string) (*http.Client, error) {
-	if path == "" {
-		return newHTTPClient(), nil
-	}
-	roots, err := loadServerCAPool(path)
-	if err != nil {
-		return nil, err
-	}
-	return newHTTPClientWithRoots(roots), nil
-}
-
 // normalizeJobTimeoutSeconds normalizes the configured job timeout to its supported range.
 func normalizeJobTimeoutSeconds(value int) int {
 	const defaultSeconds = 4 * 60 * 60
@@ -334,30 +171,13 @@ func main() {
 	if *natsRuntimeCheck && (*natsBootstrap || *enrollOnce) {
 		fatal("--nats-runtime-check cannot be combined with enrollment flags")
 	}
-	cfg := Config{ServerURL: os.Getenv("EURYPHOS_SERVER_URL"), AgentAPIURL: os.Getenv("EURYPHOS_AGENT_API_URL"),
-		IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
+	cfg := Config{IntervalSeconds: 30, InventoryIntervalSeconds: 900, RandomStaggerSeconds: defaultRandomStaggerSeconds, JobTimeoutSeconds: 4 * 60 * 60}
 	if b, e := os.ReadFile(*configPath); e == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
 	if *enrollOnce {
 		cfg.bootstrapToken = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
 		_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
-	}
-	if cfg.ServerURL == "" {
-		fatal("EURYPHOS_SERVER_URL or config server_url is required")
-	}
-	if cfg.AgentAPIURL == "" {
-		cfg.AgentAPIURL = strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_API_URL"))
-	}
-	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
-	if err := validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP); err != nil {
-		fatal("Invalid server URL: " + err.Error())
-	}
-	if cfg.AgentAPIURL != "" {
-		cfg.AgentAPIURL = strings.TrimRight(cfg.AgentAPIURL, "/")
-		if err := validateAgentMTLSURLs(cfg.ServerURL, cfg.AgentAPIURL); err != nil {
-			fatal("Invalid dedicated Agent mTLS configuration: " + err.Error())
-		}
 	}
 	if cfg.IntervalSeconds < 5 {
 		cfg.IntervalSeconds = 30
@@ -377,11 +197,7 @@ func main() {
 	if initialDelay > 0 && !sleepAgentContext(serviceCtx, initialDelay) {
 		return
 	}
-	httpClient, err := newHTTPClientWithCAFile(cfg.ServerCAFile)
-	if err != nil {
-		fatal("Invalid server CA trust configuration: " + err.Error())
-	}
-	c := &Client{cfg: cfg, http: httpClient, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap, natsWorkWake: make(chan struct{}, 1)}
+	c := &Client{cfg: cfg, configPath: *configPath, natsBootstrapEnrollment: *natsBootstrap, natsWorkWake: make(chan struct{}, 1)}
 	if *natsAuthCheck {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -1620,78 +1436,6 @@ func controlService(ctx context.Context, payload map[string]any) (map[string]any
 	return map[string]any{"service_name":serviceName,"operation":operation,"platform":runtime.GOOS,"status":"succeeded"},nil
 }
 
-// request sends an authenticated request to the Server API.
-func (c *Client) request(ctx context.Context, method, path string, body, out any, bearer string) error {
-	requestBase := c.cfg.ServerURL
-	requestClient := c.http
-	useDeviceMTLS := c.cfg.AgentAPIURL != "" && strings.HasPrefix(path, "/api/v1/devices/") && !strings.HasSuffix(path, "/identity/certificate")
-	if useDeviceMTLS {
-		if c.serverCRLRefreshOverride != nil {
-			if err := c.serverCRLRefreshOverride(ctx); err != nil {
-				return fmt.Errorf("refresh Server CRL test override: %w", err)
-			}
-		} else if err := c.refreshServerCertificateRevocationList(ctx); err != nil {
-			return fmt.Errorf("refresh and verify Server certificate revocation list: %w", err)
-		}
-		if c.agentHTTP == nil {
-			var client *http.Client
-			var err error
-			if c.serverCRLRefreshOverride != nil {
-				client, err = newDeviceMTLSHTTPClient(c.cfg)
-			} else {
-				crlPath, pathErr := endpointDeviceServerCRLPath(c.configPath)
-				if pathErr != nil {
-					return pathErr
-				}
-				client, err = newDeviceMTLSHTTPClientWithCRL(c.cfg, crlPath)
-			}
-			if err != nil {
-				return fmt.Errorf("initialize required device mTLS transport: %w", err)
-			}
-			c.agentHTTP = client
-		}
-		requestBase = c.cfg.AgentAPIURL
-		requestClient = c.agentHTTP
-		bearer = ""
-	}
-	if requestClient == nil {
-		return errors.New("HTTP transport is not initialized")
-	}
-	var data []byte
-	var err error
-	if body != nil {
-		data, err = json.Marshal(body)
-		if err != nil {
-			return err
-		}
-	}
-	req, err := http.NewRequestWithContext(ctx, method, requestBase+path, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := requestClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		var failure struct {
-			Code string `json:"error"`
-		}
-		_ = json.NewDecoder(io.LimitReader(res.Body, 8<<10)).Decode(&failure)
-		return &HTTPStatusError{StatusCode: res.StatusCode, Path: path, Code: failure.Code}
-	}
-	if out != nil {
-		return json.NewDecoder(res.Body).Decode(out)
-	}
-	return nil
-}
 // heartbeatInfo collects the device facts required for a heartbeat.
 func heartbeatInfo() map[string]any {
 	host, _ := os.Hostname()
