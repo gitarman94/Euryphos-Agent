@@ -301,3 +301,9 @@ The Server Setup recovery journal's final lifecycle patch also preserves histori
 
 The final Server clean-inspection recovery also clears stale in-memory install/admin identity state after proving the target has no Euryphos artifacts. Final Server Setup source candidate 4d56f45493c27df50be747d165a8a9fc14172643; Agent runtime remains unchanged.
 
+## 2026-12-14 Server remote installer guard dependency
+
+Server PR #190 candidate 4124fd8396a60404f264430ea4f4cbc573673d4f now checks the clean-target artifact and Euryphos/NATS service-identity inventory inside the remote shell installer itself, before package mutation and again before service-account/protected-path creation. Unknown caller modes and direct upgrade requests are rejected; only the explicit reinstall --preserve-data path can enter the internal upgrade flow. This closes direct shell invocation as a bypass of Setup's clean-target preflight.
+
+The new guard and isolated filesystem/NSS regression live only in the Server repository. Agent runtime remains unchanged, SSH-free, and managed over outbound NATS WSS. P0-A/Gate 0 and the #22-before-#53 dependency remain open; hosted CI does not replace workstation or disposable Debian 13/systemd/SELinux qualification.
+
