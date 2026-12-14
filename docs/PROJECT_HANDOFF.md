@@ -307,3 +307,5 @@ Server PR #190 candidate 4124fd8396a60404f264430ea4f4cbc573673d4f now checks the
 
 The new guard and isolated filesystem/NSS regression live only in the Server repository. Agent runtime remains unchanged, SSH-free, and managed over outbound NATS WSS. P0-A/Gate 0 and the #22-before-#53 dependency remain open; hosted CI does not replace workstation or disposable Debian 13/systemd/SELinux qualification.
 
+Server installer candidate is now 4fe52c10b7dce2972b5ccb3f14dee55521326910. The previous candidate's guard regression failed only because the test expected lowercase "reinstall" while the script diagnostic is capitalized; the isolated inventory/NSS cases had passed. The assertion was corrected and final exact-head Server CI is pending. Agent runtime remains untouched.
+
