@@ -29,7 +29,7 @@ assert_spdx_module_inventory() {
   }
 
   expected_modules="$(awk -F '\t' 'NF >= 3 { count++ } END { print count + 0 }' "$module_map_path")"
-  actual_modules="$(jq -er '[.packages[] | select((.sourceInfo // "") | startswith("acquired package info from go module information:"))] | length' "$spdx_path")"
+  actual_modules="$(jq -r '[.packages[] | select((.sourceInfo // "") | startswith("acquired package info from go module information:"))] | length' "$spdx_path")"
 
   if [[ "$expected_modules" -le 0 || "$actual_modules" -ne "$expected_modules" ]]; then
     echo "Go module license SBOM inventory mismatch: expected $expected_modules module packages, found $actual_modules" >&2
