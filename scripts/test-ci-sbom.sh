@@ -121,4 +121,18 @@ if assert_scanner_spdx_inventory_matches "$scanner_source" "$TEST_DIR/scanner-in
   exit 1
 fi
 
+# License-evidence URLs must pin an immutable version tag or full commit SHA.
+# Moving branch refs would make an "exact-version" override change meaning over time.
+jq -e '
+  all(.[];
+    if (.source | startswith("https://github.com/")) then
+      (.source | capture("^https://github\\.com/[^/]+/[^/]+/blob/(?<ref>[^/]+)/").ref)
+      | test("^(?:[0-9a-f]{40}|v?[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)$")
+    else true end
+  )
+' "$ROOT/.github/scanner-license-overrides.json" >/dev/null || {
+  echo "Scanner license evidence must use an immutable commit or version tag." >&2
+  exit 1
+}
+
 echo "PASS: exact project/scanner module-version inventories, root exclusion, and incomplete inventory rejection"
