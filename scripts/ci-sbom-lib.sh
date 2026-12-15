@@ -69,18 +69,16 @@ exclude_spdx_package_by_name() {
 assert_scanner_spdx_inventory_matches() {
   local source_sbom="$1"
   local candidate_spdx="$2"
-  local root_module="$3"
-  local expected_modules actual_modules root_count
+  local expected_modules actual_modules
   local expected_pairs actual_pairs
 
   expected_modules="$(jq -r '[.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version]] | unique | length' "$source_sbom")"
   actual_modules="$(count_spdx_go_module_packages "$candidate_spdx")"
-  root_count="$(jq --arg name "$root_module" '[.packages[] | select(.name == $name)] | length' "$candidate_spdx")"
   expected_pairs="$(jq -c '[.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version]] | unique | sort_by(.[0], .[1])' "$source_sbom")"
-  actual_pairs="$(jq -c --arg root "$root_module" '[.packages[] | select(((.sourceInfo // "") | startswith("acquired package info from go module information:")) and .name != $root) | [.name, .versionInfo]] | sort_by(.[0], .[1])' "$candidate_spdx")"
+  actual_pairs="$(spdx_go_module_pairs "$candidate_spdx")"
 
-  if [[ "$expected_modules" -le 0 || "$actual_modules" -ne "$((expected_modules + 1))" || "$root_count" -ne 1 || "$actual_pairs" != "$expected_pairs" ]]; then
-    echo "Scanner SPDX inventory mismatch: source modules=$expected_modules candidate packages=$actual_modules root-package-count=$root_count (expected exactly one synthetic root: $root_module)" >&2
+  if [[ "$expected_modules" -le 0 || "$actual_modules" -ne "$expected_modules" || "$actual_pairs" != "$expected_pairs" ]]; then
+    echo "Scanner SPDX inventory mismatch: source modules=$expected_modules candidate packages=$actual_modules" >&2
     echo "Source module/version set: $expected_pairs" >&2
     echo "Candidate module/version set: $actual_pairs" >&2
     return 1
