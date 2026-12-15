@@ -94,77 +94,88 @@ printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-mo
 go mod download all
 go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
 cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
-LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
-MODULE_SOURCE_MAP="$ARTIFACT_DIR/module-source-map.tsv"
-: > "$MODULE_SOURCE_MAP"
-mkdir -p "$LICENSE_SCAN_DIR"
-while IFS= read -r module_version; do
-  [[ -n "$module_version" ]] || continue
-  module_json="$(go mod download -json "$module_version")"
-  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
-  [[ -n "$module_dir" && -d "$module_dir" ]] || {
-    echo "Go module source directory unavailable for $module_version" >&2
-    exit 1
-  }
-  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-  target_dir="$LICENSE_SCAN_DIR/$target_name"
-  mkdir -p "$target_dir"
-  module_path="$(printf '%s' "$module_version" | sed 's/@[^@]*$//')"
-  module_version_only="$(printf '%s' "$module_version" | sed 's/^.*@//')"
-
-  # A minimal manifest lets Syft associate only this release's root license
-  # files with the exact module path. It is generated from the pinned module
-  # graph because legacy modules may not ship a root go.mod.
-  write_staged_go_module_manifest "$module_path" "$target_dir/go.mod"
-
-  # Scan the module's own license evidence, not its embedded test fixtures,
-  # examples, vendored projects or unrelated nested package manifests. The
-  # full module/version graph remains in all-modules.txt and the release SBOM.
-  shopt -s nullglob nocaseglob
-  for evidence in "$module_dir"/LICENSE "$module_dir"/LICENSE.* \
-                  "$module_dir"/COPYING "$module_dir"/COPYING.* \
-                  "$module_dir"/NOTICE "$module_dir"/NOTICE.* \
-                  "$module_dir"/PATENTS "$module_dir"/PATENTS.*; do
-    [[ -f "$evidence" ]] && cp "$evidence" "$target_dir/"
-  done
-  shopt -u nullglob nocaseglob
-
-  printf '%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" >> "$MODULE_SOURCE_MAP"
-done < "$ARTIFACT_DIR/all-modules.txt"
-
-# Syft identifies each staged Go module from its go.mod and attaches detected
-# root-level license files. Restore the exact module version from the pinned
-# source map; Syft cannot infer a module's released version from go.mod alone.
-jq -Rn '
-  reduce inputs as $line ({};
-    ($line | split("\t")) as $parts |
-    .[$parts[0]] = {name: $parts[1], version: $parts[2]}
-  )
-' "$MODULE_SOURCE_MAP" > "$ARTIFACT_DIR/module-source-map.json"
-
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
-syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
-assert_spdx_module_inventory "$ARTIFACT_DIR/go-module-sources.spdx.json" "$MODULE_SOURCE_MAP"
+SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
+  SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
+  syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 
-jq --slurpfile module_map "$ARTIFACT_DIR/module-source-map.json" '
-  .packages |= map(
-    if ((.sourceInfo // "") | contains("acquired package info from go module information:")) then
-      (.sourceInfo | capture("/(?<id>[0-9a-f]{20})/go\\.mod$").id) as $module_id |
-      ($module_map[0][$module_id] // error("missing pinned version for Go module source " + $module_id)) as $module |
-      .versionInfo = $module.version |
-      .externalRefs |= map(
-        if .referenceCategory == "PACKAGE-MANAGER" and (.referenceLocator | startswith("pkg:golang/")) then
-          .referenceLocator = (.referenceLocator + "@" + $module.version)
-        else . end
-      )
-    else . end
-  )
-' "$ARTIFACT_DIR/go-module-sources.spdx.json" > "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json"
-mv "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json" "$ARTIFACT_DIR/go-module-sources.spdx.json"
+# Keep the product dependency license gate scoped to Go modules discovered from
+# the Agent source tree. The full SBOM above is the independent reference set;
+# the cataloger-specific SBOM must contain exactly the same Go package count.
+SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
+  SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
+  syft dir:. --select-catalogers go -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
+assert_spdx_go_inventory_matches \
+  "$ARTIFACT_DIR/euryphos-agent.spdx.json" \
+  "$ARTIFACT_DIR/project-go-modules.spdx.json" \
+  "github.com/gitarman94/euryphos-agent"
 
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
+# The Agent itself is not a third-party dependency. Exclude exactly the root
+# module from the license decision while retaining its identity in the full SBOM.
+exclude_spdx_package_by_name \
+  "$ARTIFACT_DIR/project-go-modules.spdx.json" \
+  "$ARTIFACT_DIR/project-dependencies.spdx.json" \
+  "github.com/gitarman94/euryphos-agent"
+grant check --config .github/sbom-license-policy.yaml \
+  "$ARTIFACT_DIR/project-dependencies.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+
+# Build a separate dependency graph for each checksum-verified scanner release.
+# A combined scanner graph is invalid because distinct release SBOMs can pin
+# different versions of the same module path.
+build_scanner_module_license_sbom() {
+  local source_sbom="$1" name="$2"
+  local scan_dir="$TOOLS_DIR/$name-module-license-scan"
+  local output="$ARTIFACT_DIR/$name-module-sources.spdx.json"
+  local module version
+
+  mkdir -p "$scan_dir"
+  {
+    printf 'module euryphos-agent-scanner-license-inventory\n\ngo 1.27.0\n\nrequire (\n'
+    jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom" |
+      while IFS="$(printf '\t')" read -r module version; do
+        [[ -n "$module" && -n "$version" ]] || continue
+        printf '  %s %s\n' "$module" "$version"
+      done
+    printf ')\n'
+  } > "$scan_dir/go.mod"
+
+  (cd "$scan_dir" && GOWORK=off go mod download all)
+
+  SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
+    SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
+    syft "dir:$scan_dir" --select-catalogers go -o spdx-json="$output"
+
+  # Reviewed overrides correct scanner detection only for exact module versions.
+  while IFS="$(printf '\t')" read -r package version license; do
+    [[ -n "$package" ]] || continue
+    matches="$(jq --arg name "$package" --arg version "$version" '[.packages[] | select(.name == $name and .versionInfo == $version)] | length' "$output")"
+    [[ "$matches" == "1" ]] || {
+      echo "Expected exactly one $name SBOM package for reviewed license override $package@$version; found $matches" >&2
+      return 1
+    }
+  done < <(jq -r --arg tool "$name" '.[] | select(.tools | index($tool)) | [.name, .version, .license] | @tsv' .github/scanner-license-overrides.json)
+
+  jq --arg tool "$name" --slurpfile overrides .github/scanner-license-overrides.json '
+    .packages |= map(
+      . as $package
+      | ([$overrides[0][] | select((.tools | index($tool)) and .name == $package.name and .version == $package.versionInfo)] | first) as $override
+      | if $override == null then .
+        else .licenseDeclared = $override.license
+          | .licenseConcluded = $override.license
+          | .licenseComments = ("DEC-086 reviewed exact-version override; source: " + $override.source + "; basis: " + $override.basis)
+        end
+    )
+  ' "$output" > "$output.tmp"
+  mv "$output.tmp" "$output"
+  grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"
+}
+
+build_scanner_module_license_sbom "$ARTIFACT_DIR/syft_"$SYFT_VERSION"_linux_amd64.sbom" syft
+build_scanner_module_license_sbom "$ARTIFACT_DIR/grant_"$GRANT_VERSION"_linux_amd64.sbom" grant
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-license-report.txt"
+
+
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
