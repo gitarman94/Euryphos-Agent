@@ -360,3 +360,17 @@ The new guard and isolated filesystem/NSS regression live only in the Server rep
 
 Server installer candidate is now 4fe52c10b7dce2972b5ccb3f14dee55521326910. The previous candidate's guard regression failed only because the test expected lowercase "reinstall" while the script diagnostic is capitalized; the isolated inventory/NSS cases had passed. The assertion was corrected and final exact-head Server CI is pending. Agent runtime remains untouched.
 
+
+## 2026-12-15 — immutable scanner license-evidence provenance
+
+A follow-up review of Agent PR #86's `.github/scanner-license-overrides.json` found that source locators were not fully reproducible: nine entries used the moving `master` branch, one pointed to a non-existent generic `LICENSE` path for `filepath-securejoin`, the AWS SDK source file is `LICENSE.txt`, and the `go.podman.io/storage` module had moved from `containers/storage` to `podman-container-tools/container-libs`.
+
+The CI inventory now pins all 35 GitHub-hosted source locators to full 40-character Git commit SHAs. Corrections preserve the detected license expressions and package versions; no Agent DEC-086 allowance or package ignore was added. The source-path corrections are:
+- `github.com/cyphar/filepath-securejoin@v0.7.0`: the exact v0.7.0 commit's `LICENSE.MPL-2.0` (and separate `LICENSE.BSD`) replace the invalid `LICENSE` link; the override remains MPL-2.0.
+- `github.com/aws/aws-sdk-go-v2@v1.47.1`: use the exact v1.47.1 commit's `LICENSE.txt`.
+- `go.podman.io/storage@v1.65.0`: use the monorepo commit that bumps storage to v1.65.0, with module path confirmed in `storage/go.mod`, and link `storage/LICENSE` (Apache-2.0).
+- `modernc.org/libc@v1.79.0` and `modernc.org/memory@v1.12.1`: pin the exact `modernc.org/sqlite` release commit whose `go.mod` declares these dependency versions and whose third-party license inventory names both licenses.
+
+`scripts/test-ci-sbom.sh` now requires every GitHub `blob` evidence locator to contain a full commit SHA and includes negative cases proving mutable branch references and short SHAs fail. The single non-GitHub locator remains a version-qualified `pkg.go.dev` reference for `howett.net/plist@v1.0.1`. The local jq regression was executed: full SHA accepted; branch and short-SHA evidence rejected. GitHub Actions on the exact candidate head must still pass before this hardening is considered CI-qualified.
+
+This is CI license-evidence provenance/test hardening only. Agent runtime, identity, transport, installer, and SSH behavior remain unchanged; Agent remains SSH-free. The Agent scanner-tool dependency license disposition remains unresolved and the overall supply-chain job must remain failed until the strict Agent DEC-086 policy is satisfied by a compliant scanner/toolchain or explicit owner disposition.
