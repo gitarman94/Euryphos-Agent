@@ -13,9 +13,9 @@ cat > "$reference" <<'JSON'
 {
   "spdxVersion": "SPDX-2.3",
   "packages": [
-    {"name":"github.com/gitarman94/euryphos-agent","SPDXID":"SPDXRef-Agent","sourceInfo":"acquired package info from go module information: /go.mod"},
-    {"name":"github.com/example/one","SPDXID":"SPDXRef-One","sourceInfo":"acquired package info from go module information: /one/go.mod"},
-    {"name":"github.com/example/two","SPDXID":"SPDXRef-Two","sourceInfo":"acquired package info from go module information: /two/go.mod"}
+    {"name":"github.com/gitarman94/euryphos-agent","versionInfo":"v0.0.0","SPDXID":"SPDXRef-Agent","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/one","versionInfo":"v1.0.0","SPDXID":"SPDXRef-One","sourceInfo":"acquired package info from go module information: /one/go.mod"},
+    {"name":"github.com/example/two","versionInfo":"v2.0.0","SPDXID":"SPDXRef-Two","sourceInfo":"acquired package info from go module information: /two/go.mod"}
   ],
   "relationships": [
     {"spdxElementId":"SPDXRef-Agent","relationshipType":"DEPENDS_ON","relatedSpdxElement":"SPDXRef-One"}
@@ -35,19 +35,37 @@ jq -e '
   and ([.relationships[]? | select(.spdxElementId == "SPDXRef-Agent" or .relatedSpdxElement == "SPDXRef-Agent")] | length) == 0
 ' "$dependencies" >/dev/null
 
+# Same package count is not enough: a substituted module/version must fail.
+cat > "$TEST_DIR/wrong-same-count.spdx.json" <<'JSON'
+{
+  "spdxVersion": "SPDX-2.3",
+  "packages": [
+    {"name":"github.com/gitarman94/euryphos-agent","versionInfo":"v0.0.0","SPDXID":"SPDXRef-Agent","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/one","versionInfo":"v1.0.0","SPDXID":"SPDXRef-One","sourceInfo":"acquired package info from go module information: /one/go.mod"},
+    {"name":"github.com/attacker/substitute","versionInfo":"v9.9.9","SPDXID":"SPDXRef-Sub","sourceInfo":"acquired package info from go module information: /sub/go.mod"}
+  ],
+  "relationships": []
+}
+JSON
+if assert_spdx_go_inventory_matches \
+  "$reference" "$TEST_DIR/wrong-same-count.spdx.json" "github.com/gitarman94/euryphos-agent"; then
+  echo "Same-count mismatched project inventory unexpectedly passed" >&2
+  exit 1
+fi
+
 cat > "$TEST_DIR/incomplete.spdx.json" <<'JSON'
 {
   "spdxVersion": "SPDX-2.3",
   "packages": [
-    {"name":"github.com/gitarman94/euryphos-agent","SPDXID":"SPDXRef-Agent","sourceInfo":"acquired package info from go module information: /go.mod"},
-    {"name":"github.com/example/one","SPDXID":"SPDXRef-One","sourceInfo":"acquired package info from go module information: /one/go.mod"}
+    {"name":"github.com/gitarman94/euryphos-agent","versionInfo":"v0.0.0","SPDXID":"SPDXRef-Agent","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/one","versionInfo":"v1.0.0","SPDXID":"SPDXRef-One","sourceInfo":"acquired package info from go module information: /one/go.mod"}
   ],
   "relationships": []
 }
 JSON
 if assert_spdx_go_inventory_matches \
   "$reference" "$TEST_DIR/incomplete.spdx.json" "github.com/gitarman94/euryphos-agent"; then
-  echo "Incomplete Go module SBOM unexpectedly passed inventory validation" >&2
+  echo "Incomplete Go module SBOM unexpectedly passed" >&2
   exit 1
 fi
 
@@ -56,10 +74,9 @@ cat > "$TEST_DIR/empty.spdx.json" <<'JSON'
 JSON
 if assert_spdx_go_inventory_matches \
   "$reference" "$TEST_DIR/empty.spdx.json" "github.com/gitarman94/euryphos-agent"; then
-  echo "Empty Go module SBOM unexpectedly passed inventory validation" >&2
+  echo "Empty Go module SBOM unexpectedly passed" >&2
   exit 1
 fi
-
 
 scanner_source="$TEST_DIR/scanner-source.syft.json"
 scanner_spdx="$TEST_DIR/scanner.spdx.json"
@@ -76,27 +93,28 @@ JSON
 cat > "$scanner_spdx" <<'JSON'
 {
   "packages": [
-    {"name":"euryphos-agent-scanner-license-inventory","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
-    {"name":"github.com/example/scanner-one","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"},
-    {"name":"github.com/example/scanner-two","SPDXID":"SPDXRef-S2","sourceInfo":"acquired package info from go module information: /two/go.mod"}
+    {"name":"euryphos-agent-scanner-license-inventory","versionInfo":"v0.0.0","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/scanner-one","versionInfo":"v1.0.0","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"},
+    {"name":"github.com/example/scanner-two","versionInfo":"v2.0.0","SPDXID":"SPDXRef-S2","sourceInfo":"acquired package info from go module information: /two/go.mod"}
   ]
 }
 JSON
 assert_scanner_spdx_inventory_matches \
   "$scanner_source" "$scanner_spdx" "euryphos-agent-scanner-license-inventory"
 
-cat > "$TEST_DIR/scanner-incomplete.spdx.json" <<'JSON'
+cat > "$TEST_DIR/scanner-wrong-same-count.spdx.json" <<'JSON'
 {
   "packages": [
-    {"name":"euryphos-agent-scanner-license-inventory","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
-    {"name":"github.com/example/scanner-one","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"}
+    {"name":"euryphos-agent-scanner-license-inventory","versionInfo":"v0.0.0","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/scanner-one","versionInfo":"v1.0.0","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"},
+    {"name":"github.com/attacker/substitute","versionInfo":"v9.9.9","SPDXID":"SPDXRef-S2","sourceInfo":"acquired package info from go module information: /sub/go.mod"}
   ]
 }
 JSON
 if assert_scanner_spdx_inventory_matches \
-  "$scanner_source" "$TEST_DIR/scanner-incomplete.spdx.json" "euryphos-agent-scanner-license-inventory"; then
-  echo "Incomplete scanner SPDX inventory unexpectedly passed" >&2
+  "$scanner_source" "$TEST_DIR/scanner-wrong-same-count.spdx.json" "euryphos-agent-scanner-license-inventory"; then
+  echo "Same-count mismatched scanner inventory unexpectedly passed" >&2
   exit 1
 fi
 
-echo "PASS: Agent Go inventory parity, exact root exclusion, and empty/incomplete SBOM rejection"
+echo "PASS: exact project/scanner module-version inventories, root exclusion, and incomplete inventory rejection"
