@@ -4,6 +4,8 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+source "$ROOT/scripts/ci-sbom-lib.sh"
+
 readonly SYFT_VERSION="1.57.2"
 readonly SYFT_CHECKSUMS_SHA256="73e421a829285be9a2af92d56ff93d8287c34f0515eaac7c2081f06031cab4bd"
 readonly GRANT_VERSION="0.7.0"
@@ -113,7 +115,7 @@ while IFS= read -r module_version; do
   # A minimal manifest lets Syft associate only this release's root license
   # files with the exact module path. It is generated from the pinned module
   # graph because legacy modules may not ship a root go.mod.
-  printf 'module %s\\n\\ngo 1.27.0\\n' "$module_path" > "$target_dir/go.mod"
+  write_staged_go_module_manifest "$module_path" "$target_dir/go.mod"
 
   # Scan the module's own license evidence, not its embedded test fixtures,
   # examples, vendored projects or unrelated nested package manifests. The
@@ -144,6 +146,7 @@ syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+assert_spdx_module_inventory "$ARTIFACT_DIR/go-module-sources.spdx.json" "$MODULE_SOURCE_MAP"
 
 jq --slurpfile module_map "$ARTIFACT_DIR/module-source-map.json" '
   .packages |= map(
