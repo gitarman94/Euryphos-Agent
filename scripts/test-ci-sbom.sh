@@ -127,7 +127,7 @@ jq -e '
   all(.[];
     if (.source | startswith("https://github.com/")) then
       (.source | capture("^https://github\\.com/[^/]+/[^/]+/blob/(?<ref>[^/]+)/").ref)
-      | test("^(?:[0-9a-f]{40}|v?[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)$")
+      | test("^[0-9a-f]{40}$")
     else true end
   )
 ' "$ROOT/.github/scanner-license-overrides.json" >/dev/null || {
