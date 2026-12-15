@@ -145,7 +145,7 @@ build_scanner_module_license_sbom() {
   SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
     syft "dir:$scan_dir" --select-catalogers go -o spdx-json="$output"
-  assert_scanner_spdx_inventory_matches "$source_sbom" "$output" "euryphos-agent-scanner-license-inventory"
+  assert_scanner_spdx_inventory_matches "$source_sbom" "$output"
 
   # Reviewed overrides correct scanner detection only for exact module versions.
   while IFS="$(printf '\t')" read -r package version license; do
