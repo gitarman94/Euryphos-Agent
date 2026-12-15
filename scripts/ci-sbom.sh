@@ -117,8 +117,13 @@ exclude_spdx_package_by_name \
   "$ARTIFACT_DIR/project-go-modules.spdx.json" \
   "$ARTIFACT_DIR/project-dependencies.spdx.json" \
   "github.com/gitarman94/euryphos-agent"
-grant check --config .github/sbom-license-policy.yaml \
-  "$ARTIFACT_DIR/project-dependencies.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+LICENSE_POLICY_FAILURE=0
+if grant check --config .github/sbom-license-policy.yaml \
+  "$ARTIFACT_DIR/project-dependencies.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"; then
+  echo "PASS: Agent project dependency license policy"
+else
+  LICENSE_POLICY_FAILURE=1
+fi
 
 # Build a separate dependency graph for each checksum-verified scanner release.
 # A combined scanner graph is invalid because distinct release SBOMs can pin
@@ -169,12 +174,20 @@ build_scanner_module_license_sbom() {
     )
   ' "$output" > "$output.tmp"
   mv "$output.tmp" "$output"
-  grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"
+  if grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"; then
+    echo "PASS: $name scanner dependency license policy"
+  else
+    LICENSE_POLICY_FAILURE=1
+  fi
 }
 
 build_scanner_module_license_sbom "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" syft
 build_scanner_module_license_sbom "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" grant
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-license-report.txt"
+if grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-license-report.txt"; then
+  echo "PASS: govulncheck binary dependency license policy"
+else
+  LICENSE_POLICY_FAILURE=1
+fi
 
 
 
@@ -188,6 +201,11 @@ printf '%s\n' "$govulncheck_status" > "$ARTIFACT_DIR/govulncheck-exit-status.txt
 if [[ "$govulncheck_status" -ne 0 && "$govulncheck_status" -ne 3 ]]; then
   echo "govulncheck failed with status $govulncheck_status" >&2
   exit "$govulncheck_status"
+fi
+
+if [[ "$LICENSE_POLICY_FAILURE" -ne 0 ]]; then
+  echo "One or more dependency graphs contain licenses outside the strict DEC-086 allow-list; inspect each retained Grant report." >&2
+  exit 1
 fi
 
 printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
