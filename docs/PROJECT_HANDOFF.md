@@ -1,11 +1,29 @@
 # Euryphos-Agent — Continuation Handoff
 
-**Snapshot:** 2026-12-14  
+**Snapshot:** 2026-12-15  
 **Repository:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
 
 This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) is the cross-repository source of truth for scope, decisions, dependencies and active work. Keep implementation history in GitHub.
+
+## Current cross-repository checkpoint — 2026-12-15
+
+**Server P0-A remains the controlling dependency.** Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190) is draft/open at head `897af5a8bbce3f9d4555d24ce6a305b8dd260017`. The tested Setup source candidate is `d36ca5f23c51598fe17c495600f05ac8f23b20f9`; implementation/workflow head `646a11f95613fd813a62a49f04cd1cad5f65fea8` passed exact-head validation. The current PR head is documentation-only on top of that implementation. Its exact-head Go validation, installer/systemd/SELinux/RHEL checks, Linux packaging/build/cross-build, Chrome/NSS Setup trust lifecycle, OpenSSH 10.6p1 hybrid/composite interoperability and supply-chain jobs all passed in [run #49512969992](https://github.com/gitarman94/Euryphos/actions/runs/49512969992); paired pinned-NATS Server/Agent lifecycle passed in [#49512969914](https://github.com/gitarman94/Euryphos/actions/runs/49512969914).
+
+The implementation includes fail-closed clean-target inventory and plan quarantine, exact SSH target/fingerprint binding, durable read-only recovery inspection, protected release/manifest/NATS validation, required NATS then Master mTLS activation/readiness, first-admin gating, Setup exit cleanup, and automated ML-DSA browser trust import/removal/restart regression. These are source and hosted-CI results, not operator-workstation or installed-host qualification.
+
+**Server P0-A is not cleared for operator execution.** The runbook remains DRAFT. Outstanding steps, in order:
+1. Maintainer review/approval of the runbook.
+2. Actual owner-workstation/profile test of browser trust import/removal and Setup restart/reconnect.
+3. Only after those gates, disposable full Debian 13 systemd VM/bare-metal qualification with SELinux Enforcing: clean install, NATS and Master mTLS activation/readiness, first-admin gate, external Agent WSS/TLS TCP 443, rejected bootstrap, retry/rollback, Setup/SSH interruption, restart, reboot and recovery.
+4. Complete Server [#22](https://github.com/gitarman94/Euryphos/issues/22) before Agent [#53](https://github.com/gitarman94/Euryphos/issues/53). Proxmox LXC and Windows are separate qualification classes. Hosted CI, cross-builds and the LXC profile cannot substitute for the primary full-system host result.
+
+**Agent status:** Agent PR [#84](https://github.com/gitarman94/Euryphos-Agent/pull/84) remains draft/open and documentation-only at head `0bbc0acc76c8a91982488d166bfb4c8aeb9d0d42`; its Go validation, supply-chain and Windows process-tree jobs passed in [#49381946817](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49381946817). No Agent runtime change is part of this dependency update. The Agent remains SSH-free: no SSH client imports/call sites are present in the source search, and the indirect `x/crypto` module dependency is not an SSH capability. Agents use outbound NATS WSS/TLS on TCP 443 and must not receive SSH credentials or trust material.
+
+**PQC Gate 0 remains open; Gate 1 remains blocked.** Do not start external-Agent/public-ingress or Debian host acceptance before the Server P0-A gates above. Preserve the all-TLS hybrid-PQC/no-downgrade policy and do not add Agent HTTPS or SSH fallback.
+
+The technical inventory and dated checkpoints below are retained as historical context. For current dependency order, implementation and evidence, use this checkpoint and the canonical Server backlog/handoff first.
 
 ## NEXT CROSS-REPOSITORY DEPENDENCY — SERVER INSTALLER, THEN PQC GATE 0
 
