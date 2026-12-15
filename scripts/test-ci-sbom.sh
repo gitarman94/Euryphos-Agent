@@ -121,18 +121,38 @@ if assert_scanner_spdx_inventory_matches "$scanner_source" "$TEST_DIR/scanner-in
   exit 1
 fi
 
-# License-evidence URLs must pin an immutable version tag or full commit SHA.
-# Moving branch refs would make an "exact-version" override change meaning over time.
-jq -e '
-  all(.[];
-    if (.source | startswith("https://github.com/")) then
-      (.source | capture("^https://github\\.com/[^/]+/[^/]+/blob/(?<ref>[^/]+)/").ref)
-      | test("^[0-9a-f]{40}$")
-    else true end
-  )
-' "$ROOT/.github/scanner-license-overrides.json" >/dev/null || {
-  echo "Scanner license evidence must use an immutable commit or version tag." >&2
+# A GitHub license-evidence URL must point to a full commit SHA. Tags and
+# branches can be moved; only a commit address preserves the reviewed evidence.
+license_sources_are_pinned() {
+  jq -e '
+    all(.[];
+      if (.source | startswith("https://github.com/")) then
+        (.source | capture("^https://github\\.com/[^/]+/[^/]+/blob/(?<ref>[^/]+)/").ref)
+        | test("^[0-9a-f]{40}$")
+      else true end
+    )
+  ' "$1" >/dev/null
+}
+
+license_sources_are_pinned "$ROOT/.github/scanner-license-overrides.json" || {
+  echo "Scanner license evidence must use a full 40-character Git commit SHA." >&2
   exit 1
 }
 
-echo "PASS: exact project/scanner module-version inventories, root exclusion, and incomplete inventory rejection"
+cat > "$TEST_DIR/mutable-license-evidence.json" <<'JSON'
+[{"source":"https://github.com/example/project/blob/main/LICENSE"}]
+JSON
+if license_sources_are_pinned "$TEST_DIR/mutable-license-evidence.json"; then
+  echo "Mutable scanner license evidence unexpectedly passed" >&2
+  exit 1
+fi
+
+cat > "$TEST_DIR/short-sha-license-evidence.json" <<'JSON'
+[{"source":"https://github.com/example/project/blob/0123456789abcdef/LICENSE"}]
+JSON
+if license_sources_are_pinned "$TEST_DIR/short-sha-license-evidence.json"; then
+  echo "Short scanner license evidence SHA unexpectedly passed" >&2
+  exit 1
+fi
+
+echo "PASS: exact inventories, root exclusion, incomplete inventory rejection, and full-SHA license evidence"
