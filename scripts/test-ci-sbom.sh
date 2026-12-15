@@ -60,4 +60,43 @@ if assert_spdx_go_inventory_matches \
   exit 1
 fi
 
+
+scanner_source="$TEST_DIR/scanner-source.syft.json"
+scanner_spdx="$TEST_DIR/scanner.spdx.json"
+cat > "$scanner_source" <<'JSON'
+{
+  "artifacts": [
+    {"name":"github.com/example/scanner-one","version":"v1.0.0","type":"go-module"},
+    {"name":"github.com/example/scanner-two","version":"v2.0.0","type":"go-module"},
+    {"name":"stdlib","version":"go1.27.5","type":"go-module"},
+    {"name":"golang.org/toolchain","version":"v1.27.5","type":"go-module"}
+  ]
+}
+JSON
+cat > "$scanner_spdx" <<'JSON'
+{
+  "packages": [
+    {"name":"euryphos-agent-scanner-license-inventory","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/scanner-one","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"},
+    {"name":"github.com/example/scanner-two","SPDXID":"SPDXRef-S2","sourceInfo":"acquired package info from go module information: /two/go.mod"}
+  ]
+}
+JSON
+assert_scanner_spdx_inventory_matches \
+  "$scanner_source" "$scanner_spdx" "euryphos-agent-scanner-license-inventory"
+
+cat > "$TEST_DIR/scanner-incomplete.spdx.json" <<'JSON'
+{
+  "packages": [
+    {"name":"euryphos-agent-scanner-license-inventory","SPDXID":"SPDXRef-Root","sourceInfo":"acquired package info from go module information: /go.mod"},
+    {"name":"github.com/example/scanner-one","SPDXID":"SPDXRef-S1","sourceInfo":"acquired package info from go module information: /one/go.mod"}
+  ]
+}
+JSON
+if assert_scanner_spdx_inventory_matches \
+  "$scanner_source" "$TEST_DIR/scanner-incomplete.spdx.json" "euryphos-agent-scanner-license-inventory"; then
+  echo "Incomplete scanner SPDX inventory unexpectedly passed" >&2
+  exit 1
+fi
+
 echo "PASS: Agent Go inventory parity, exact root exclusion, and empty/incomplete SBOM rejection"
