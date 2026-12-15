@@ -1,0 +1,388 @@
+[
+  {
+    "name": "dario.cat/mergo",
+    "version": "v1.0.2",
+    "license": "BSD-3-Clause",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/darccio/mergo/blob/v1.0.2/LICENSE",
+    "basis": "Upstream repository license metadata identifies BSD-3-Clause."
+  },
+  {
+    "name": "github.com/agext/levenshtein",
+    "version": "v1.2.1",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/agext/levenshtein/blob/v1.2.1/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/anchore/go-version",
+    "version": "v1.2.2-0.20200701162849-18adb9c92b9b",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/anchore/go-version/blob/master/LICENSE",
+    "basis": "Upstream license file is MPL-2.0."
+  },
+  {
+    "name": "github.com/anchore/grant",
+    "version": "v0.7.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "grant"
+    ],
+    "source": "https://github.com/anchore/grant/blob/v0.7.0/LICENSE",
+    "basis": "The exact v0.7.0 upstream LICENSE grants Apache-2.0. Grant's bundled license-detection material is reference/test data and is not the software license for the Go module."
+  },
+  {
+    "name": "github.com/anchore/syft",
+    "version": "v1.56.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "grant"
+    ],
+    "source": "https://github.com/anchore/syft/blob/v1.56.0/LICENSE",
+    "basis": "The module's software license is Apache-2.0; nested third-party notices are represented by their own modules in the same binary SBOM."
+  },
+  {
+    "name": "github.com/anchore/syft",
+    "version": "v1.57.2",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft"
+    ],
+    "source": "https://github.com/anchore/syft/blob/v1.57.2/LICENSE",
+    "basis": "The module's software license is Apache-2.0; nested third-party notices are represented by their own modules in the same binary SBOM."
+  },
+  {
+    "name": "github.com/apparentlymart/go-textseg/v17",
+    "version": "v17.0.1",
+    "license": "MIT AND Unicode-DFS-2016",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/apparentlymart/go-textseg/blob/v17.0.1/LICENSE",
+    "basis": "Upstream code is MIT and its Unicode data is covered by Unicode-DFS-2016."
+  },
+  {
+    "name": "github.com/aws/aws-sdk-go-v2",
+    "version": "v1.47.1",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/aws/aws-sdk-go-v2/blob/v1.47.1/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/aws/smithy-go",
+    "version": "v1.28.1",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/aws/smithy-go/blob/v1.28.1/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/containerd/containerd/v2",
+    "version": "v2.4.2",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/containerd/containerd/blob/v2.4.2/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/cyberphone/json-canonicalization",
+    "version": "v0.0.0-20241213102144-19d51d7fe467",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft"
+    ],
+    "source": "https://github.com/cyberphone/json-canonicalization/blob/master/LICENSE",
+    "basis": "The upstream LICENSE explicitly applies Apache-2.0."
+  },
+  {
+    "name": "github.com/CycloneDX/cyclonedx-go",
+    "version": "v0.12.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/CycloneDX/cyclonedx-go/blob/v0.12.0/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/cyphar/filepath-securejoin",
+    "version": "v0.7.0",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/cyphar/filepath-securejoin/blob/v0.7.0/LICENSE",
+    "basis": "Upstream repository license is MPL-2.0."
+  },
+  {
+    "name": "github.com/docker/cli",
+    "version": "v29.9.2+incompatible",
+    "license": "Apache-2.0",
+    "tools": [
+      "grant"
+    ],
+    "source": "https://github.com/docker/cli/blob/v29.9.2/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/docker/cli",
+    "version": "v29.9.3+incompatible",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft"
+    ],
+    "source": "https://github.com/docker/cli/blob/v29.9.3/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/github/go-spdx/v2",
+    "version": "v2.8.0",
+    "license": "MIT",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/github/go-spdx/blob/v2.8.0/LICENSE",
+    "basis": "The Go source library is MIT; embedded SPDX license-list text is data, not a second software license for the Go code."
+  },
+  {
+    "name": "github.com/google/licensecheck",
+    "version": "v0.3.1",
+    "license": "BSD-3-Clause",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/google/licensecheck/blob/v0.3.1/LICENSE",
+    "basis": "Upstream repository identifies BSD-3-Clause."
+  },
+  {
+    "name": "github.com/google/licenseclassifier/v2",
+    "version": "v2.0.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "grant"
+    ],
+    "source": "https://github.com/google/licenseclassifier/blob/v2.0.0/LICENSE",
+    "basis": "The exact v2.0.0 upstream LICENSE grants Apache-2.0 to the Go code. Its licenses/ directory is an SPDX-derived reference corpus of license texts used for classification, not a set of software dependencies or the license of the classifier code."
+  },
+  {
+    "name": "github.com/hashicorp/aws-sdk-go-base/v2",
+    "version": "v2.0.0-beta.74",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/aws-sdk-go-base/blob/master/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/errwrap",
+    "version": "v1.1.0",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/errwrap/blob/v1.1.0/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/go-cleanhttp",
+    "version": "v0.5.2",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/go-cleanhttp/blob/v0.5.2/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/go-getter",
+    "version": "v1.8.10",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/go-getter/blob/v1.8.10/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/go-multierror",
+    "version": "v1.1.1",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/go-multierror/blob/v1.1.1/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/go-version",
+    "version": "v1.9.0",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/go-version/blob/v1.9.0/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/golang-lru/v2",
+    "version": "v2.0.7",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/golang-lru/blob/v2.0.7/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/hashicorp/hcl/v2",
+    "version": "v2.25.0",
+    "license": "MPL-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/hashicorp/hcl/blob/v2.25.0/LICENSE",
+    "basis": "Upstream HashiCorp license is MPL-2.0."
+  },
+  {
+    "name": "github.com/opencontainers/go-digest",
+    "version": "v1.0.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/opencontainers/go-digest/blob/v1.0.0/LICENSE",
+    "basis": "The upstream software license is Apache-2.0; the scanner's CC-BY-SA match is not the package code license."
+  },
+  {
+    "name": "github.com/piprate/json-gold",
+    "version": "v0.7.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/piprate/json-gold/blob/v0.7.0/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "github.com/spdx/tools-golang",
+    "version": "v0.6.0-rc4",
+    "license": "Apache-2.0 OR GPL-2.0-or-later",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/spdx/tools-golang/blob/master/LICENSE.code",
+    "basis": "Upstream LICENSE.code dual-licenses the source code under Apache-2.0 or GPL-2.0-or-later; documentation has a separate CC-BY-4.0 license and is not software code."
+  },
+  {
+    "name": "github.com/xi2/xz",
+    "version": "v0.0.0-20171230120015-48954b6210f8",
+    "license": "Unlicense",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/xi2/xz/blob/master/LICENSE",
+    "basis": "The upstream LICENSE explicitly places the package files in the public domain."
+  },
+  {
+    "name": "go.podman.io/storage",
+    "version": "v1.65.0",
+    "license": "Apache-2.0",
+    "tools": [
+      "syft"
+    ],
+    "source": "https://github.com/containers/storage/blob/v1.65.0/LICENSE",
+    "basis": "Upstream repository identifies Apache-2.0."
+  },
+  {
+    "name": "howett.net/plist",
+    "version": "v1.0.1",
+    "license": "BSD-2-Clause-Views AND BSD-3-Clause",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://pkg.go.dev/howett.net/plist@v1.0.1",
+    "basis": "The Go module metadata lists BSD-2-Clause-Views and BSD-3-Clause."
+  },
+  {
+    "name": "modernc.org/libc",
+    "version": "v1.79.0",
+    "license": "BSD-3-Clause AND MIT",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "basis": "The upstream transitive license inventory identifies modernc.org/libc as BSD-3-Clause and musl libc as MIT; the detected GPL text is not the module's software license."
+  },
+  {
+    "name": "modernc.org/memory",
+    "version": "v1.12.1",
+    "license": "BSD-3-Clause",
+    "tools": [
+      "syft",
+      "grant"
+    ],
+    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "basis": "The upstream transitive license inventory identifies modernc.org/memory and its code as BSD-3-Clause; a separate logo attribution notice is not code."
+  },
+  {
+    "name": "modernc.org/sqlite",
+    "version": "v1.61.0",
+    "license": "BSD-3-Clause AND MIT AND Unlicense",
+    "tools": [
+      "grant"
+    ],
+    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "basis": "The module is BSD-3-Clause; its included SQLite code is public domain and sqlite-vec is MIT."
+  },
+  {
+    "name": "modernc.org/sqlite",
+    "version": "v1.61.1",
+    "license": "BSD-3-Clause AND MIT AND Unlicense",
+    "tools": [
+      "syft"
+    ],
+    "source": "https://github.com/modernc-org/sqlite/blob/master/LICENSE-3RD-PARTY.md",
+    "basis": "The module is BSD-3-Clause; its included SQLite code is public domain and sqlite-vec is MIT."
+  }
+]
