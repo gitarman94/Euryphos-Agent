@@ -145,6 +145,7 @@ build_scanner_module_license_sbom() {
   SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
     syft "dir:$scan_dir" --select-catalogers go -o spdx-json="$output"
+  assert_scanner_spdx_inventory_matches "$source_sbom" "$output" "euryphos-agent-scanner-license-inventory"
 
   # Reviewed overrides correct scanner detection only for exact module versions.
   while IFS="$(printf '\t')" read -r package version license; do
@@ -171,8 +172,8 @@ build_scanner_module_license_sbom() {
   grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"
 }
 
-build_scanner_module_license_sbom "$ARTIFACT_DIR/syft_"$SYFT_VERSION"_linux_amd64.sbom" syft
-build_scanner_module_license_sbom "$ARTIFACT_DIR/grant_"$GRANT_VERSION"_linux_amd64.sbom" grant
+build_scanner_module_license_sbom "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" syft
+build_scanner_module_license_sbom "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" grant
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/govulncheck-license-report.txt"
 
 
