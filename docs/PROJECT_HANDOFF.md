@@ -5,7 +5,7 @@
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
 
-This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) remains the cross-repository source of truth for scope, decisions and active work.
+This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/p0a-installer-serialization/docs/IMPLEMENTATION_BACKLOG.md) and [Project Handoff](https://github.com/gitarman94/Euryphos/blob/p0a-installer-serialization/docs/PROJECT_HANDOFF.md) on the active PR #192 branch are the working source for the P0-A increment until that branch merges; Server main remains the last merged baseline.
 
 ## Current cross-repository checkpoint — 2026-12-17
 
