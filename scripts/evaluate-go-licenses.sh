@@ -27,7 +27,7 @@ echo "Installing pinned candidate ${SCANNER_MODULE}@${SCANNER_VERSION}"
 GOSUMDB=sum.golang.org go install "${SCANNER_MODULE}@${SCANNER_VERSION}"
 test -x "$SCANNER_BIN"
 go version -m "$SCANNER_BIN" > "${OUTPUT_DIR}/scanner-buildinfo.txt"
-grep -Fq "$(printf 'mod\t%s\t%s\t' "$SCANNER_MODULE" "$SCANNER_VERSION")" "\${OUTPUT_DIR}/scanner-buildinfo.txt"
+grep -Fq "$(printf 'mod\t%s\t%s\t' "$SCANNER_MODULE" "$SCANNER_VERSION")" "${OUTPUT_DIR}/scanner-buildinfo.txt"
 sha256sum "$SCANNER_BIN" > "${OUTPUT_DIR}/scanner-binary.sha256"
 
 GOMODCACHE="$(go env GOMODCACHE)"
