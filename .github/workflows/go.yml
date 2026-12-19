@@ -213,8 +213,14 @@ jobs:
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
 
-      - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
+      - name: Check supply-chain script and candidate syntax
+        run: |
+          bash -n scripts/ci-sbom.sh
+          bash -n scripts/evaluate-go-licenses.sh
+          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py
+
+      - name: Test fail-closed go-licenses coverage evaluator
+        run: python3 scripts/test-check-go-licenses-coverage.py
 
       - name: Evaluate pinned go-licenses candidate (diagnostic only; DEC-086 gate unchanged)
         continue-on-error: true
