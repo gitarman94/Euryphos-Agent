@@ -291,6 +291,23 @@ jq -e 'has("server_url")' "$external_config" >/dev/null ||
   fail "installer modified the external configuration target while rejecting the symlink"
 pass "legacy config migration rejects symlink paths without following or modifying the target"
 
+# The protected configuration directory itself must not be a symlink.
+root="$(make_case legacy-config-directory-symlink)"
+run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/initial-install.log" 2>&1 ||
+  { cat "$root/initial-install.log" >&2; fail "directory-symlink fixture initial install failed"; }
+external_dir="$root/etc/external-euryphos"
+mv "$root/etc/euryphos" "$external_dir"
+ln -s "$external_dir" "$root/etc/euryphos"
+if run_install "$root" success "" upgrade >"$root/directory-symlink.log" 2>&1; then
+  fail "installer wrote through a symlinked Agent configuration directory"
+fi
+grep -Fq "Agent configuration directory is a symbolic link" "$root/directory-symlink.log" ||
+  fail "symlinked Agent configuration directory was rejected for an unexpected reason"
+[[ -L "$root/etc/euryphos" ]] || fail "installer replaced the symlinked configuration directory"
+[[ ! -e "$external_dir/agent-nats.env" ]] ||
+  fail "installer wrote NATS configuration through the symlinked directory"
+pass "installer rejects a symlinked configuration directory before writing through it"
+
 # Case 2: a NATS/bootstrap failure must stop installation before service start.
 root="$(make_case nats-failure)"
 if run_install "$root" fail "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1; then
