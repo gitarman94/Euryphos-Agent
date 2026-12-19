@@ -24,7 +24,7 @@ SCANNER_VERSION="v2.0.1"
 SCANNER_BIN="${GOBIN}/go-licenses"
 
 echo "Installing pinned candidate ${SCANNER_MODULE}@${SCANNER_VERSION}"
-GOSUMDB="${GOSUMDB:-sum.golang.org}" go install "${SCANNER_MODULE}@${SCANNER_VERSION}"
+GOSUMDB=sum.golang.org go install "${SCANNER_MODULE}@${SCANNER_VERSION}"
 test -x "$SCANNER_BIN"
 go version -m "$SCANNER_BIN" > "${OUTPUT_DIR}/scanner-buildinfo.txt"
 grep -Fq "mod ${SCANNER_MODULE} ${SCANNER_VERSION}" "${OUTPUT_DIR}/scanner-buildinfo.txt"
