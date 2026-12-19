@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -90,6 +91,24 @@ def load_policy(path: Path) -> set[str]:
     return allowed
 
 
+def load_first_party_license(path: Path) -> dict[str, str]:
+    """Record the product's own EPUL separately from third-party license policy."""
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ScanError(f"{path}: first-party license cannot be read as UTF-8: {exc}") from exc
+
+    if "Euryphos Personal Use License" not in text or "EPUL" not in text or "Version 1.0" not in text:
+        raise ScanError(f"{path}: expected the repository's explicit EPUL Version 1.0 text")
+    return {
+        "label": "Euryphos Personal Use License (EPUL) 1.0",
+        "file": path.name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "scope": "first-party product license; not a third-party dependency allowlist entry",
+    }
+
+
 def module_for_package(package_path: str, modules: list[dict[str, Any]]) -> dict[str, Any] | None:
     matches = [
         module for module in modules
@@ -130,13 +149,34 @@ def evaluate(
     reports: list[Path],
     allowed: set[str],
     stderr_warnings: list[dict[str, Any]] | None = None,
+    first_party_license_file: Path | None = None,
 ) -> dict[str, Any]:
     if not reports:
         raise ScanError("no go-licenses reports were supplied")
 
-    licenses_by_module: dict[str, set[str]] = {module["Path"]: set() for module in modules}
+    main_modules = [module for module in modules if module.get("Main")]
+    first_party: dict[str, str] | None = None
+    first_party_module_path: str | None = None
+    first_party_reported_labels: set[str] = set()
+    if first_party_license_file is not None:
+        if len(main_modules) != 1:
+            raise ScanError(
+                "first-party license file was supplied but the module inventory "
+                f"contains {len(main_modules)} main modules"
+            )
+        first_party = load_first_party_license(first_party_license_file)
+        first_party_module_path = main_modules[0]["Path"]
+
+    dependency_modules = [
+        module for module in modules
+        if module["Path"] != first_party_module_path
+    ]
+    licenses_by_module: dict[str, set[str]] = {
+        module["Path"]: set() for module in dependency_modules
+    }
     report_rows = 0
     standard_library_rows = 0
+    first_party_rows = 0
     unmapped_packages: set[str] = set()
 
     for report_path in reports:
@@ -152,10 +192,6 @@ def evaluate(
                 package_path, _license_url, license_name = (value.strip() for value in row)
                 if not package_path:
                     raise ScanError(f"{report_path}:{row_number}: empty package path")
-                if not license_name or license_name.lower() in ("unknown", "unlicensed", "none"):
-                    raise ScanError(
-                        f"{report_path}:{row_number}: missing/unknown license for {package_path}"
-                    )
 
                 module = module_for_package(package_path, modules)
                 if module is None:
@@ -164,6 +200,16 @@ def evaluate(
                         continue
                     unmapped_packages.add(package_path)
                     continue
+
+                if module["Path"] == first_party_module_path:
+                    first_party_rows += 1
+                    first_party_reported_labels.add(license_name or "EMPTY")
+                    continue
+
+                if not license_name or license_name.lower() in ("unknown", "unlicensed", "none"):
+                    raise ScanError(
+                        f"{report_path}:{row_number}: missing/unknown license for {package_path}"
+                    )
 
                 licenses_by_module[module["Path"]].add(license_name)
                 report_rows += 1
@@ -191,10 +237,13 @@ def evaluate(
     inventory = []
     for module in sorted(modules, key=lambda item: item["Path"]):
         replacement = module.get("Replace") or {}
+        is_first_party = module["Path"] == first_party_module_path
         inventory.append({
             "path": module["Path"],
             "version": module.get("Version") or ("workspace" if module.get("Main") else ""),
-            "licenses": sorted(licenses_by_module[module["Path"]]),
+            "licenses": sorted(licenses_by_module.get(module["Path"], set())),
+            "first_party_license": first_party if is_first_party else None,
+            "first_party_scanner_labels": sorted(first_party_reported_labels) if is_first_party else [],
             "main": bool(module.get("Main")),
             "indirect": bool(module.get("Indirect")),
             "replacement": {
@@ -210,7 +259,10 @@ def evaluate(
         "scanner_version": "v2.0.1",
         "status": "candidate-scan-pass-not-authorized",
         "module_count": len(modules),
-        "covered_module_count": len(licenses_by_module),
+        "covered_module_count": len(licenses_by_module) + (1 if first_party is not None else 0),
+        "covered_third_party_module_count": len(licenses_by_module),
+        "first_party_license": first_party,
+        "first_party_report_rows": first_party_rows,
         "licensed_package_rows": report_rows,
         "standard_library_rows": standard_library_rows,
         "stderr_warnings": stderr_warnings or [],
@@ -225,6 +277,7 @@ def main() -> int:
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--report", type=Path, action="append", required=True)
     parser.add_argument("--stderr", type=Path, action="append", default=[])
+    parser.add_argument("--first-party-license-file", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -232,7 +285,7 @@ def main() -> int:
         stderr_warnings = read_stderr_logs(args.stderr)
         modules = load_json_stream(args.modules)
         allowed = load_policy(args.policy)
-        result = evaluate(modules, args.report, allowed, stderr_warnings)
+        result = evaluate(modules, args.report, allowed, stderr_warnings, args.first_party_license_file)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(result, indent=2, sort_keys=True) + "\n",
