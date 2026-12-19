@@ -43,7 +43,13 @@ jobs:
         run: sudo bash scripts/test-installer.sh
 
       - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
+        run: |
+          bash -n scripts/ci-sbom.sh
+          bash -n scripts/evaluate-go-licenses.sh
+          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py
+
+      - name: Test fail-closed go-licenses coverage evaluator
+        run: python3 scripts/test-check-go-licenses-coverage.py
 
       - name: Exercise supply-chain manifest and inventory regressions
         run: bash scripts/test-ci-sbom.sh
@@ -210,6 +216,10 @@ jobs:
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
 
+      - name: Evaluate pinned go-licenses candidate (diagnostic only; DEC-086 gate unchanged)
+        continue-on-error: true
+        run: bash scripts/evaluate-go-licenses.sh
+
       - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
         run: bash scripts/ci-sbom.sh
 
@@ -218,6 +228,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: euryphos-agent-supply-chain
-          path: artifacts/supply-chain/
+          path: |
+            artifacts/supply-chain/
+            artifacts/go-licenses-evaluation/
           if-no-files-found: warn
           retention-days: 90
