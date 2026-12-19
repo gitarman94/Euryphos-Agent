@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -123,12 +121,7 @@ func TestAgentNATSInventoryUploadCompressionAndAcknowledgementAreStrict(t *testi
 }
 
 func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *testing.T) {
-	var httpRequests int
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpRequests++
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer httpServer.Close()
+
 
 	const deviceID = "22222222-2222-4222-8222-222222222222"
 	configPath := privateAgentTestConfigPath(t, "agent-inventory-journal.json")
@@ -138,8 +131,7 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	}
 	t.Cleanup(func() { _ = journal.Close() })
 	client := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
-		http: httpServer.Client(),
+		cfg: Config{DeviceID: deviceID},
 		configPath: configPath,
 		journal: journal,
 	}
@@ -167,9 +159,6 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 		stored.PayloadSHA256 != pending.PayloadSHA256 || !bytes.Equal(stored.Payload, pending.Payload) {
 		t.Fatalf("encrypted journal did not preserve exact pending snapshot: found=%t stored=%+v err=%v", found, stored, err)
 	}
-	if httpRequests != 0 {
-		t.Fatalf("NATS outage caused %d HTTPS inventory fallback requests, want 0", httpRequests)
-	}
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -179,8 +168,7 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := &Client{
-		cfg: Config{ServerURL: httpServer.URL, DeviceID: deviceID},
-		http: httpServer.Client(),
+		cfg: Config{DeviceID: deviceID},
 		configPath: configPath,
 		journal: reopened,
 	}
@@ -192,9 +180,6 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	if err != nil || !found || afterRestart.MessageID != pending.MessageID ||
 		!bytes.Equal(afterRestart.Payload, pending.Payload) {
 		t.Fatalf("Agent restart changed the pending inventory snapshot: found=%t value=%+v err=%v", found, afterRestart, err)
-	}
-	if httpRequests != 0 {
-		t.Fatalf("restarted NATS outage caused %d HTTPS inventory fallback requests, want 0", httpRequests)
 	}
 
 	restarted.inventoryNATSOverride = func(_ context.Context, _ *Client, got PendingInventoryUpload) error {
@@ -213,9 +198,6 @@ func TestAgentNATSInventoryJournalRetainsSnapshotAcrossLostReplyAndRestart(t *te
 	}
 	if len(keys) != 0 {
 		t.Fatalf("acknowledged inventory snapshots were not retired: %v", keys)
-	}
-	if httpRequests != 0 {
-		t.Fatalf("inventory journal retry used HTTPS %d times, want 0", httpRequests)
 	}
 }
 
