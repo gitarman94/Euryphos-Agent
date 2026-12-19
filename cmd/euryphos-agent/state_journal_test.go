@@ -20,7 +20,6 @@ func TestLegacyPendingJobMigratesToEncryptedSQLiteAndSurvivesRestart(t *testing.
 	dir := privateAgentStateTestDir(t)
 	configPath := filepath.Join(dir, "agent.json")
 	legacy := Config{
-		ServerURL: "https://server.example",
 		DeviceID: "device-123",
 		DeviceToken: "device-token-secret",
 		PendingJob: &PendingJob{
@@ -77,14 +76,14 @@ func TestLegacyPendingJobMigratesToEncryptedSQLiteAndSurvivesRestart(t *testing.
 
 func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
 	configPath := filepath.Join(privateAgentStateTestDir(t), "agent.json")
-	if err := saveConfig(configPath, Config{ServerURL: "https://server.example", DeviceID: "device-123", DeviceToken: "token"}); err != nil {
+	if err := saveConfig(configPath, Config{DeviceID: "device-123", DeviceToken: "token"}); err != nil {
 		t.Fatal(err)
 	}
 	journal, err := openAgentStateJournal(configPath)
 	if err != nil { t.Fatal(err) }
 	defer journal.Close()
 	client := &Client{
-		cfg: Config{ServerURL: "https://server.example", DeviceID: "device-123", DeviceToken: "token"},
+		cfg: Config{DeviceID: "device-123", DeviceToken: "token"},
 		configPath: configPath,
 		journal: journal,
 	}
