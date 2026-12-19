@@ -115,10 +115,9 @@ func TestDecodeNATSBootstrapEnrollmentResponseRejectsInvalidResponses(t *testing
 	}
 }
 
-func TestAgentEnrollmentRejectsHTTPSOnlyTransport(t *testing.T) {
+func TestAgentEnrollmentRequiresNATSBootstrapTransport(t *testing.T) {
 	client := &Client{
 		cfg: Config{bootstrapToken: strings.Repeat("b", 64)},
-		http: newHTTPClient(),
 	}
 	err := client.enroll(filepath.Join(t.TempDir(), "agent.json"))
 	if err == nil || !strings.Contains(err.Error(), "NATS WSS bootstrap enrollment is required") {
