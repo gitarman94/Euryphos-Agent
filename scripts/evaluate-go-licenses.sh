@@ -46,24 +46,68 @@ SCANNER_SOURCE="${SCANNER_GOMODCACHE}/github.com/google/go-licenses/v2@${SCANNER
 scan_tree() {
   local name="$1"
   local source="$2"
-  local target="$3"
-  local goos="$4"
-  local goarch="$5"
+  local package_target="$3"
+  local module_target="$4"
+  local report_target="$5"
+  local goos="$6"
+  local goarch="$7"
+  local module_cache="$8"
   local target_dir="${REPORTS_DIR}/${name}/${goos}/${goarch}"
   mkdir -p "$target_dir"
 
   echo "Scanning ${name} for ${goos}/${goarch}"
   (
     cd "$source"
-    GOOS="$goos" GOARCH="$goarch" go list -deps -test -json ./...
-  ) > "${target_dir}/packages.jsonl"
+    if [[ -n "$module_cache" ]]; then
+      GOMODCACHE="$module_cache" GOOS="$goos" GOARCH="$goarch" go list -deps -test -json ./...
+      GOMODCACHE="$module_cache" go list -m -json all
+    else
+      GOOS="$goos" GOARCH="$goarch" go list -deps -test -json ./...
+      go list -m -json all
+    fi
+  ) > "${target_dir}/combined-inventory.jsonl"
+  python3 - "${target_dir}/combined-inventory.jsonl" "$target_dir" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1])
+target = Path(sys.argv[2])
+raw = source.read_text(encoding="utf-8")
+decoder = json.JSONDecoder()
+offset = 0
+packages = []
+modules = []
+while offset < len(raw):
+    while offset < len(raw) and raw[offset].isspace():
+        offset += 1
+    if offset >= len(raw):
+        break
+    item, offset = decoder.raw_decode(raw, offset)
+    if isinstance(item, dict) and "ImportPath" in item:
+        packages.append(item)
+    elif isinstance(item, dict) and "Path" in item:
+        modules.append(item)
+(target / "packages.jsonl").write_text(
+    "".join(json.dumps(item, sort_keys=True) + "\n" for item in packages),
+    encoding="utf-8",
+)
+(target / "modules.jsonl").write_text(
+    "".join(json.dumps(item, sort_keys=True) + "\n" for item in modules),
+    encoding="utf-8",
+)
+PY
 
   (
     cd "$source"
-    GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+    if [[ -n "$module_cache" ]]; then
+      GOMODCACHE="$module_cache" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+    else
+      GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+    fi
   ) > "${target_dir}/licenses.csv" 2> "${target_dir}/go-licenses.stderr"
 
-  printf '%s\n' "$goos/$goarch" >> "$target"
+  printf '%s\\n' "$goos/$goarch" >> "$report_target"
 }
 
 scan_candidate() {
@@ -71,25 +115,31 @@ scan_candidate() {
   local source="$2"
   local raw="${REPORTS_DIR}/${name}"
   local packages_stream="${raw}/all-packages.jsonl"
+  local module_stream="${raw}/all-modules.jsonl"
   local modules="${raw}/modules.jsonl"
   local targets="${raw}/targets.txt"
+  local module_cache=""
+  if [[ "$name" == "go-licenses" ]]; then
+    module_cache="$SCANNER_GOMODCACHE"
+  fi
   mkdir -p "$raw"
   : > "$packages_stream"
+  : > "$module_stream"
   : > "$targets"
 
-  scan_tree "$name" "$source" "$targets" linux amd64
-  scan_tree "$name" "$source" "$targets" windows amd64
-  scan_tree "$name" "$source" "$targets" darwin arm64
+  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" linux amd64 "$module_cache"
+  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" windows amd64 "$module_cache"
+  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" darwin arm64 "$module_cache"
 
-  cat "${raw}/linux/amd64/packages.jsonl" \
-      "${raw}/windows/amd64/packages.jsonl" \
-      "${raw}/darwin/arm64/packages.jsonl" > "$packages_stream"
+  for target in linux/amd64 windows/amd64 darwin/arm64; do
+    cat "${raw}/${target}/packages.jsonl" >> "$packages_stream"
+    cat "${raw}/${target}/modules.jsonl" >> "$module_stream"
+  done
 
   jq -s '
     [
       .[]
-      | select(.Module != null and .Module.Path != null)
-      | .Module
+      | select(.Path != null)
       | {
           Path,
           Version: (.Version // ""),
@@ -102,7 +152,7 @@ scan_candidate() {
     ]
     | unique_by([.Path, .Version])
     | .[]
-  ' "$packages_stream" > "$modules"
+  ' "$module_stream" > "$modules"
 
   local reports=()
   local stderr_logs=()
