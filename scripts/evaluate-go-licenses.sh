@@ -22,16 +22,22 @@ mkdir -p "$GOBIN"
 SCANNER_MODULE="github.com/google/go-licenses/v2"
 SCANNER_VERSION="v2.0.1"
 SCANNER_BIN="${GOBIN}/go-licenses"
+PROJECT_GOMODCACHE="$(go env GOMODCACHE)"
+SCANNER_GOMODCACHE="${tmp}/scanner-module-cache"
+mkdir -p "$SCANNER_GOMODCACHE"
+[[ "$SCANNER_GOMODCACHE" != "$PROJECT_GOMODCACHE" ]] || {
+  echo "candidate scanner module cache must be isolated from the project cache" >&2
+  exit 1
+}
 
-echo "Installing pinned candidate ${SCANNER_MODULE}@${SCANNER_VERSION}"
-GOSUMDB=sum.golang.org go install "${SCANNER_MODULE}@${SCANNER_VERSION}"
+echo "Installing pinned candidate ${SCANNER_MODULE}@${SCANNER_VERSION} into an isolated Go module cache"
+GOMODCACHE="$SCANNER_GOMODCACHE" GOSUMDB=sum.golang.org go install "${SCANNER_MODULE}@${SCANNER_VERSION}"
 test -x "$SCANNER_BIN"
 go version -m "$SCANNER_BIN" > "${OUTPUT_DIR}/scanner-buildinfo.txt"
 grep -Fq "$(printf 'mod\t%s\t%s\t' "$SCANNER_MODULE" "$SCANNER_VERSION")" "${OUTPUT_DIR}/scanner-buildinfo.txt"
 sha256sum "$SCANNER_BIN" > "${OUTPUT_DIR}/scanner-binary.sha256"
 
-GOMODCACHE="$(go env GOMODCACHE)"
-SCANNER_SOURCE="${GOMODCACHE}/github.com/google/go-licenses/v2@${SCANNER_VERSION}"
+SCANNER_SOURCE="${SCANNER_GOMODCACHE}/github.com/google/go-licenses/v2@${SCANNER_VERSION}"
 [[ -f "${SCANNER_SOURCE}/go.mod" ]] || {
   echo "Pinned scanner module source is missing from the module cache" >&2
   exit 1
