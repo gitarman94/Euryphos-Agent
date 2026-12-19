@@ -252,6 +252,11 @@ fi
 grep -Fq "Legacy Server URL/HTTP environment variables are retired" "$root/env-output.log" || fail "retired environment setting was rejected for an unexpected reason"
 pass "retired Server URL CLI and environment configuration fail closed"
 
+# Start from a valid enrolled installation before exercising in-place upgrade migration.
+root="$(make_case legacy-config-migration)"
+run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/initial-install.log" 2>&1 ||
+  { cat "$root/initial-install.log" >&2; fail "legacy migration fixture initial install failed"; }
+
 # Upgrade migrates legacy settings while preserving the device identity and other configuration.
 jq '. + {server_url:"https://legacy.example.test", server_ca_file:"/legacy/ca.pem", agent_api_url:"https://legacy-api.example.test", allow_insecure_http:false}' \
   "$root/etc/euryphos/agent.json" >"$root/etc/euryphos/agent.json.tmp"

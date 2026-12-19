@@ -291,7 +291,6 @@ func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T)
 		_, _ = w.Write([]byte(`{"journal_action":"retire"}`))
 	}))
 	defer server.Close()
-	client.
 	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
 	if err != nil { t.Fatal(err) }
 	if !retired || client.cfg.PendingJob != nil { t.Fatalf("expected server-authorized retirement; retired=%v pending=%#v", retired, client.cfg.PendingJob) }
@@ -308,7 +307,6 @@ func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
 		_, _ = w.Write([]byte(`{"journal_action":"retain"}`))
 	}))
 	defer server.Close()
-	client.
 	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
 	if err != nil { t.Fatal(err) }
 	if retired || client.cfg.PendingJob == nil { t.Fatal("uncertain journal was retired without server authorization") }
@@ -348,8 +346,7 @@ func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
 				_,_=w.Write([]byte(`{"journal_action":"retire_if_not_started"}`))
 			}))
 			defer server.Close()
-			client.
-			retired,err:=client.retirePendingJobAfterServerResolution(context.Background(),pending)
+			retired,err :=client.retirePendingJobAfterServerResolution(context.Background(),pending)
 			if err!=nil {t.Fatal(err)}
 			want:=phase=="received" || phase=="starting"
 			if retired!=want {t.Fatalf("retired=%v want %v for phase %s",retired,want,phase)}
