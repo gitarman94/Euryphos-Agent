@@ -423,3 +423,13 @@ Exact-head push validation [#50481658639](https://github.com/gitarman94/Euryphos
 - Latest retained scanner report is push artifact [17307367194](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481658639/artifacts/17307367194).
 
 No Agent runtime, identity, transport, installer, credential or SSH source changed. DEC-086 remains unchanged, with no package ignores or new license allowances. PR #86 remains draft/open and must not merge until a compliant checksum/SBOM/provenance-verified scanner/toolchain passes or the owner explicitly changes the policy. This does not alter Server P0-A or #22-before-#53 dependency order.
+
+## Agent PR #86 latest artifact-backed result — 2026-12-19
+
+The latest complete documentation-only exact-head validation was run on `55df90c8480cc1912fb1cebad704907804455c57`:
+- Push [#50481972036](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481972036) and PR [#50481976221](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481976221) both passed Go validation and Windows process-tree tests.
+- Both supply-chain jobs failed only at the unchanged DEC-086 license check.
+- Push artifact [17307391813](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481972036/artifacts/17307391813) was downloaded and inspected. Project Grant report: 29 packages / 29 allowed. Govulncheck report: 6 packages / 6 allowed. Syft report: 297 packages / 286 allowed / 11 denied. Grant scanner report: 268 packages / 257 allowed / the same 11 denied. The complete reports, project and tool SPDX graphs, module lists and source release SBOMs are retained in the artifact. The denied set is the ten MPL-2.0 modules and `howett.net/plist@v1.0.1` BSD-2-Clause-Views.
+- Artifact ZIP SHA-256: `27b52546dda31845d775848638dd3c63b9ef8f0247aafccbba7c439d114ebca3`.
+
+The Agent PR #86 source/test implementation remains at `a35f4f8e0d5024b3c004d15f25bcf161c60fa2de`; `55df90c` is handoff-only documentation. No runtime, identity, transport, installer, credential or SSH source changed. The scanner failure remains a policy failure, not an SBOM inventory completeness issue. No license allowance, package ignore, scanner classification change or DEC-086 edit was made. PR #86 remains draft/open and cannot be considered accepted while the required scanner license gate is red.
