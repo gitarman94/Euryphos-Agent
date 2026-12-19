@@ -130,6 +130,7 @@ type Client struct {
 	deviceCertificateRenewalNATSOverride func(context.Context, *Client, []byte) (endpointDeviceCertificateRenewalResponse, error)
 	deviceCertificateRotationNATSOverride func(context.Context, *Client, string, string, string, []byte) (endpointDeviceCertificateRotationAPIResponse, error)
 	deviceCertificateRotationNATSCheck    func(context.Context) error
+	deviceCRLRefreshOverride              func(context.Context) error
 }
 
 // agentVersion is set by release builds with -ldflags. Source builds remain identifiable as dev.
