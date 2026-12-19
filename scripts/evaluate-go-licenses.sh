@@ -46,12 +46,10 @@ SCANNER_SOURCE="${SCANNER_GOMODCACHE}/github.com/google/go-licenses/v2@${SCANNER
 scan_tree() {
   local name="$1"
   local source="$2"
-  local package_target="$3"
-  local module_target="$4"
-  local report_target="$5"
-  local goos="$6"
-  local goarch="$7"
-  local module_cache="$8"
+  local report_target="$3"
+  local goos="$4"
+  local goarch="$5"
+  local module_cache="$6"
   local target_dir="${REPORTS_DIR}/${name}/${goos}/${goarch}"
   mkdir -p "$target_dir"
 
@@ -127,9 +125,9 @@ scan_candidate() {
   : > "$module_stream"
   : > "$targets"
 
-  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" linux amd64 "$module_cache"
-  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" windows amd64 "$module_cache"
-  scan_tree "$name" "$source" "$packages_stream" "$module_stream" "$targets" darwin arm64 "$module_cache"
+  scan_tree "$name" "$source" "$targets" linux amd64 "$module_cache"
+  scan_tree "$name" "$source" "$targets" windows amd64 "$module_cache"
+  scan_tree "$name" "$source" "$targets" darwin arm64 "$module_cache"
 
   for target in linux/amd64 windows/amd64 darwin/arm64; do
     cat "${raw}/${target}/packages.jsonl" >> "$packages_stream"
