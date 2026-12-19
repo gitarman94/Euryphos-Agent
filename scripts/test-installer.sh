@@ -16,7 +16,6 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_ROOT="$(mktemp -d /tmp/euryphos-agent-installer-test.XXXXXX)"
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
 BOOTSTRAP_SECRET="B$(printf 'x%.0s' {1..63})"
-SERVER_URL="https://master.example.test"
 NATS_URL="wss://broker.example.test:443"
 DEPLOYMENT_ID="qualification"
 BROKER_IDENTITY="spiffe://euryphos/qualification/broker-01/nats"
@@ -182,6 +181,7 @@ run_install() {
   local root="$1"
   local mode="$2"
   local token="$3"
+  local action="${4:-install}"
   env \
     PATH="$root/mockbin:$PATH" \
     EURYPHOS_AGENT_TEST_SYSTEMD_DIR="$root/systemd" \
@@ -189,14 +189,20 @@ run_install() {
     EURYPHOS_AGENT_TEST_LOG="$root/agent-invocations.log" \
     EURYPHOS_AGENT_BINARY="$root/mockbin/fake-agent" \
     EURYPHOS_NON_INTERACTIVE=1 \
-    EURYPHOS_SERVER_URL="$SERVER_URL" \
     EURYPHOS_AGENT_NATS_URL="$NATS_URL" \
     EURYPHOS_AGENT_NATS_CA_FILE="$root/ca/broker.pem" \
     EURYPHOS_AGENT_NATS_DEPLOYMENT_ID="$DEPLOYMENT_ID" \
     EURYPHOS_AGENT_NATS_BROKER_IDENTITIES="$BROKER_IDENTITY" \
     EURYPHOS_AGENT_BOOTSTRAP_TOKEN="$token" \
     FAKE_AGENT_MODE="$mode" \
-    bash "$root/source/scripts/install.sh" install --non-interactive
+    bash "$root/source/scripts/install.sh" "$action" --non-interactive
+}
+
+assert_no_legacy_server_config() {
+  local config="$1"
+  if jq -e 'has("server_url") or has("server_ca_file") or has("agent_api_url") or has("allow_insecure_http")' "$config" >/dev/null; then
+    fail "legacy Server URL/HTTP settings remain in $config"
+  fi
 }
 
 assert_no_secret_storage() {
@@ -227,11 +233,35 @@ root="$(make_case clean)"
 run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1 ||
   { cat "$root/output.log" >&2; fail "clean NATS install failed"; }
 jq -e '(.device_id | length > 0) and (.device_token | length > 0)' "$root/etc/euryphos/agent.json" >/dev/null
+assert_no_legacy_server_config "$root/etc/euryphos/agent.json"
 [[ -s "$root/etc/euryphos/agent-device-cert-chain.pem" ]] || fail "clean install did not publish device certificate"
 [[ -f "$root/state/active" && -f "$root/state/enabled" ]] || fail "clean install did not enable/start the service"
 assert_no_secret_storage "$root" "$BOOTSTRAP_SECRET"
 grep -Fq 'nats-bootstrap=yes token-present=1' "$root/agent-invocations.log" || fail "clean install did not invoke explicit NATS bootstrap"
 pass "clean install uses NATS bootstrap and keeps the shared credential out of persistent files"
+
+# Retired Server HTTP flags and environment variables fail closed.
+root="$(make_case retired-cli-option)"
+if env PATH="$root/mockbin:$PATH" bash "$root/source/scripts/install.sh" install --server-url https://master.example.test >"$root/output.log" 2>&1; then
+  fail "installer accepted the retired --server-url option"
+fi
+grep -Fq "Legacy Server URL/HTTP options are retired" "$root/output.log" || fail "retired CLI option was rejected for an unexpected reason"
+if env PATH="$root/mockbin:$PATH" EURYPHOS_SERVER_URL="https://master.example.test" bash "$root/source/scripts/install.sh" install --non-interactive >"$root/env-output.log" 2>&1; then
+  fail "installer accepted the retired EURYPHOS_SERVER_URL environment variable"
+fi
+grep -Fq "Legacy Server URL/HTTP environment variables are retired" "$root/env-output.log" || fail "retired environment setting was rejected for an unexpected reason"
+pass "retired Server URL CLI and environment configuration fail closed"
+
+# Upgrade migrates legacy settings while preserving the device identity and other configuration.
+jq '. + {server_url:"https://legacy.example.test", server_ca_file:"/legacy/ca.pem", agent_api_url:"https://legacy-api.example.test", allow_insecure_http:false}' \
+  "$root/etc/euryphos/agent.json" >"$root/etc/euryphos/agent.json.tmp"
+mv -f "$root/etc/euryphos/agent.json.tmp" "$root/etc/euryphos/agent.json"
+run_install "$root" success "" upgrade >"$root/migration.log" 2>&1 ||
+  { cat "$root/migration.log" >&2; fail "legacy config migration on upgrade failed"; }
+assert_no_legacy_server_config "$root/etc/euryphos/agent.json"
+jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type == "string" and length > 0) and .interval_seconds == 30' "$root/etc/euryphos/agent.json" >/dev/null ||
+  fail "legacy migration lost device identity or unrelated settings"
+pass "upgrade strips legacy transport config while preserving enrolled identity"
 
 # Case 2: a NATS/bootstrap failure must stop installation before service start.
 root="$(make_case nats-failure)"
