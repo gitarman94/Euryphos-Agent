@@ -100,6 +100,10 @@ scan_candidate() {
 
   local reports=()
   local stderr_logs=()
+  local first_party_args=()
+  if [[ "$name" == "agent" ]]; then
+    first_party_args+=(--first-party-license-file "${ROOT}/LICENSE")
+  fi
   for target in linux/amd64 windows/amd64 darwin/arm64; do
     reports+=(--report "${raw}/${target}/licenses.csv")
     stderr_logs+=(--stderr "${raw}/${target}/go-licenses.stderr")
@@ -110,6 +114,7 @@ scan_candidate() {
     --policy "${ROOT}/.github/sbom-license-policy.yaml" \
     "${reports[@]}" \
     "${stderr_logs[@]}" \
+    "${first_party_args[@]}" \
     --output "${raw}/license-inventory.json"
 }
 
