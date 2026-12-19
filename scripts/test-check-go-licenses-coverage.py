@@ -183,15 +183,48 @@ class CoverageTests(unittest.TestCase):
         )
         self.assertEqual(len(MODULE.load_json_stream(path)), 2)
 
+    def test_only_verified_first_party_license_discovery_error_is_separate(self) -> None:
+        license_path = self.root / "LICENSE"
+        license_path.write_text(
+            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            encoding="utf-8",
+        )
+        MODULE.load_first_party_license(license_path)
+        stderr = self.root / "stderr.log"
+        stderr.write_text(
+            'E1219 report.go:148] Error identifying license for "example.com/root/cmd": no license found\\n',
+            encoding="utf-8",
+        )
+        warnings = MODULE.read_stderr_logs([stderr], self.modules, True)
+        self.assertEqual(
+            warnings[0]["classification"],
+            "verified-first-party-license-recorded-separately",
+        )
+
+    def test_third_party_license_discovery_error_still_fails(self) -> None:
+        license_path = self.root / "LICENSE"
+        license_path.write_text(
+            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            encoding="utf-8",
+        )
+        MODULE.load_first_party_license(license_path)
+        stderr = self.root / "stderr.log"
+        stderr.write_text(
+            'E1219 report.go:148] Error identifying license for "example.com/lib/pkg": no license found\\n',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(MODULE.ScanError, "error/fatal"):
+            MODULE.read_stderr_logs([stderr], self.modules, True)
+
     def test_stderr_warnings_are_preserved_but_fatal_errors_fail(self) -> None:
         warning = self.root / "warning.log"
         warning.write_text("W0000 non-Go assembly source could not be inspected\n", encoding="utf-8")
-        result = MODULE.read_stderr_logs([warning])
+        result = MODULE.read_stderr_logs([warning], self.modules, False)
         self.assertEqual(len(result), 1)
         error = self.root / "error.log"
         error.write_text("E0001 failed to resolve license\n", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.ScanError, "error/fatal"):
-            MODULE.read_stderr_logs([error])
+            MODULE.read_stderr_logs([error], self.modules, False)
 
 
 if __name__ == "__main__":
