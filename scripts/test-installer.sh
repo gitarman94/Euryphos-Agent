@@ -297,6 +297,9 @@ run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/initial-install.log" 2>&
   { cat "$root/initial-install.log" >&2; fail "directory-symlink fixture initial install failed"; }
 external_dir="$root/etc/external-euryphos"
 mv "$root/etc/euryphos" "$external_dir"
+# Remove the prior install's settings file so a later appearance proves that
+# the attempted upgrade wrote through the symlinked directory.
+rm -f "$external_dir/agent-nats.env"
 ln -s "$external_dir" "$root/etc/euryphos"
 if run_install "$root" success "" upgrade >"$root/directory-symlink.log" 2>&1; then
   fail "installer wrote through a symlinked Agent configuration directory"
