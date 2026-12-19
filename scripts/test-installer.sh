@@ -242,11 +242,11 @@ pass "clean install uses NATS bootstrap and keeps the shared credential out of p
 
 # Retired Server HTTP flags and environment variables fail closed.
 root="$(make_case retired-cli-option)"
-if env PATH="$root/mockbin:$PATH" bash "$root/source/scripts/install.sh" install --server-url https://master.example.test >"$root/output.log" 2>&1; then
+if env PATH="$root/mockbin:$PATH" EURYPHOS_AGENT_BINARY="$root/mockbin/fake-agent" bash "$root/source/scripts/install.sh" install --server-url https://master.example.test >"$root/output.log" 2>&1; then
   fail "installer accepted the retired --server-url option"
 fi
 grep -Fq "Legacy Server URL/HTTP options are retired" "$root/output.log" || fail "retired CLI option was rejected for an unexpected reason"
-if env PATH="$root/mockbin:$PATH" EURYPHOS_SERVER_URL="https://master.example.test" bash "$root/source/scripts/install.sh" install --non-interactive >"$root/env-output.log" 2>&1; then
+if env PATH="$root/mockbin:$PATH" EURYPHOS_AGENT_BINARY="$root/mockbin/fake-agent" EURYPHOS_SERVER_URL="https://master.example.test" bash "$root/source/scripts/install.sh" install --non-interactive >"$root/env-output.log" 2>&1; then
   fail "installer accepted the retired EURYPHOS_SERVER_URL environment variable"
 fi
 grep -Fq "Legacy Server URL/HTTP environment variables are retired" "$root/env-output.log" || fail "retired environment setting was rejected for an unexpected reason"
