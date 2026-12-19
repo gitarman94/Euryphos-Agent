@@ -272,6 +272,25 @@ jq -e '(.device_id | type == "string" and length > 0) and (.device_token | type 
   fail "legacy migration lost device identity or unrelated settings"
 pass "upgrade strips legacy transport config while preserving enrolled identity"
 
+# Existing configuration must never be followed when it is a symlink.
+root="$(make_case legacy-config-symlink)"
+run_install "$root" success "$BOOTSTRAP_SECRET" >"$root/initial-install.log" 2>&1 ||
+  { cat "$root/initial-install.log" >&2; fail "symlink migration fixture initial install failed"; }
+external_config="$root/etc/euryphos/external-agent.json"
+jq '. + {server_url:"https://legacy.example.test"}' "$root/etc/euryphos/agent.json" >"$external_config"
+chmod 0600 "$external_config"
+rm -f "$root/etc/euryphos/agent.json"
+ln -s "$external_config" "$root/etc/euryphos/agent.json"
+if run_install "$root" success "" upgrade >"$root/symlink-migration.log" 2>&1; then
+  fail "installer followed and rewrote a symlinked Agent configuration"
+fi
+grep -Fq "Existing Agent configuration is a symbolic link" "$root/symlink-migration.log" ||
+  fail "symlinked Agent configuration was rejected for an unexpected reason"
+[[ -L "$root/etc/euryphos/agent.json" ]] || fail "installer replaced the symlinked config path"
+jq -e 'has("server_url")' "$external_config" >/dev/null ||
+  fail "installer modified the external configuration target while rejecting the symlink"
+pass "legacy config migration rejects symlink paths without following or modifying the target"
+
 # Case 2: a NATS/bootstrap failure must stop installation before service start.
 root="$(make_case nats-failure)"
 if run_install "$root" fail "$BOOTSTRAP_SECRET" >"$root/output.log" 2>&1; then
