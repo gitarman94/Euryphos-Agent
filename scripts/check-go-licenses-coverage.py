@@ -125,23 +125,59 @@ def is_standard_library(package_path: str) -> bool:
     return "." not in first
 
 
-def read_stderr_logs(paths: list[Path]) -> list[dict[str, Any]]:
-    """Retain scanner warnings; fail only on explicit error/fatal diagnostics."""
+def read_stderr_logs(
+    paths: list[Path],
+    modules: list[dict[str, Any]],
+    first_party_license_verified: bool,
+) -> list[dict[str, Any]]:
+    """Keep warnings; allow only verified first-party EPUL discovery errors."""
     import re
 
     warnings: list[dict[str, Any]] = []
     failures: list[str] = []
+    first_party_modules = [module for module in modules if module.get("Main")]
+    first_party_path = first_party_modules[0]["Path"] if len(first_party_modules) == 1 else None
+    first_party_error = re.compile(
+        r'Error identifying license for "([^"]+)": no license found'
+    )
+    fatal_error = re.compile(
+        r"(?i)(?:\bERROR\b|\bFATAL\b|^E\d{4}\s|\bunknown license\b|\bfailed to (?:resolve|parse|inspect)\b)"
+    )
+
+    if first_party_license_verified and first_party_path is None:
+        raise ScanError(
+            "a first-party license was verified but the selected module graph "
+            "does not contain exactly one main module"
+        )
+
     for path in paths:
         content = path.read_text(encoding="utf-8", errors="replace")
         for line in content.splitlines():
             if not line.strip():
                 continue
-            if re.search(r"(?i)(?:\bERROR\b|\bFATAL\b|^E\d{4}\s|\bunknown license\b|\bfailed to (?:resolve|parse|inspect)\b)", line):
+
+            match = first_party_error.search(line)
+            if match and first_party_license_verified and first_party_path:
+                package_path = match.group(1)
+                module = module_for_package(package_path, modules)
+                if module is not None and module["Path"] == first_party_path:
+                    warnings.append({
+                        "log": str(path),
+                        "message": line,
+                        "classification": "verified-first-party-license-recorded-separately",
+                    })
+                    continue
+
+            if fatal_error.search(line):
                 failures.append(f"{path}: {line}")
             else:
                 warnings.append({"log": str(path), "message": line})
+
     if failures:
-        raise ScanError("go-licenses emitted error/fatal diagnostics:\n" + "\n".join(failures[:80]))
+        raise ScanError(
+            "go-licenses emitted error/fatal diagnostics:\n"
+            + "\n".join(failures[:80])
+        )
     return warnings
 
 
@@ -283,10 +319,22 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        stderr_warnings = read_stderr_logs(args.stderr)
         modules = load_json_stream(args.modules)
         allowed = load_policy(args.policy)
-        result = evaluate(modules, args.report, allowed, stderr_warnings, args.first_party_license_file)
+        if args.first_party_license_file is not None:
+            load_first_party_license(args.first_party_license_file)
+        stderr_warnings = read_stderr_logs(
+            args.stderr,
+            modules,
+            args.first_party_license_file is not None,
+        )
+        result = evaluate(
+            modules,
+            args.report,
+            allowed,
+            stderr_warnings,
+            args.first_party_license_file,
+        )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(result, indent=2, sort_keys=True) + "\n",
