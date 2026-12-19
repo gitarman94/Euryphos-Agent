@@ -594,7 +594,7 @@ main() {
     esac
   done
 
-  if [[ -n "${EURYPHOS_SERVER_URL:-}${EURYPHOS_SERVER_CA_FILE:-}${EURYPHOS_AGENT_API_URL:-}" ]]; then
+  if [[ -n "${EURYPHOS_SERVER_URL:-}${EURYPHOS_SERVER_CA_FILE:-}${EURYPHOS_AGENT_API_URL:-}${EURYPHOS_ALLOW_INSECURE_HTTP:-}" ]]; then
     die "Legacy Server URL/HTTP environment variables are retired; Agent control and data communication uses authenticated NATS WSS only."
   fi
 
