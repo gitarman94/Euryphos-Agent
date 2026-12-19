@@ -99,8 +99,9 @@ def load_first_party_license(path: Path) -> dict[str, str]:
     except (OSError, UnicodeDecodeError) as exc:
         raise ScanError(f"{path}: first-party license cannot be read as UTF-8: {exc}") from exc
 
-    if "Euryphos Personal Use License" not in text or "EPUL" not in text or "Version 1.0" not in text:
-        raise ScanError(f"{path}: expected the repository's explicit EPUL Version 1.0 text")
+    first_line = text.splitlines()[0].strip() if text.splitlines() else ""
+    if first_line != "Euryphos Personal Use License (EPUL) 1.0":
+        raise ScanError(f"{path}: expected the repository's exact EPUL 1.0 license header")
     return {
         "label": "Euryphos Personal Use License (EPUL) 1.0",
         "file": path.name,
