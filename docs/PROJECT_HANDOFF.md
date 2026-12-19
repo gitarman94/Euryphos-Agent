@@ -378,22 +378,22 @@ The technical inventory and dated checkpoints below are retained as historical c
 
 
 
-## 2026-12-15 — immutable scanner license-evidence provenance
+## DEC-086 dependency license gate — Agent PR #86
 
-A follow-up review of Agent PR #86's `.github/scanner-license-overrides.json` found that source locators were not fully reproducible: nine entries used the moving `master` branch, one pointed to a non-existent generic `LICENSE` path for `filepath-securejoin`, the AWS SDK source file is `LICENSE.txt`, and the `go.podman.io/storage` module had moved from `containers/storage` to `podman-container-tools/container-libs`.
+PR #86 remains open. The authoritative Syft/Grant workflow and `.github/sbom-license-policy.yaml` are unchanged: no added allowlist entries, no package ignores, no tool-license exception. The existing finding is 11 denied scanner-tool dependency versions (10 MPL-2.0 and one BSD-2-Clause-Views); the previously measured product dependency set was 29/29 allowlisted. Keep the authoritative gate fail-closed.
 
-The CI inventory now pins all 35 GitHub-hosted source locators to full 40-character Git commit SHAs. Corrections preserve the detected license expressions and package versions; no Agent DEC-086 allowance or package ignore was added. The source-path corrections are:
-- `github.com/cyphar/filepath-securejoin@v0.7.0`: the exact v0.7.0 commit's `LICENSE.MPL-2.0` (and separate `LICENSE.BSD`) replace the invalid `LICENSE` link; the override remains MPL-2.0.
-- `github.com/aws/aws-sdk-go-v2@v1.47.1`: use the exact v1.47.1 commit's `LICENSE.txt`.
-- `go.podman.io/storage@v1.65.0`: use the monorepo commit that bumps storage to v1.65.0, with module path confirmed in `storage/go.mod`, and link `storage/LICENSE` (Apache-2.0).
-- `modernc.org/libc@v1.79.0` and `modernc.org/memory@v1.12.1`: pin the exact `modernc.org/sqlite` release commit whose `go.mod` declares these dependency versions and whose third-party license inventory names both licenses.
+A diagnostic alternative is being evaluated using pinned `github.com/google/go-licenses/v2@v2.0.1`. It is not approved to replace Syft/Grant. The evaluator:
+- records the repository's custom EPUL 1.0 first-party license and file SHA separately, never as a third-party allowlist entry;
+- allows only the exact first-party `go-licenses` "no license found" diagnostic after verifying the root LICENSE header and mapping the package to the single main module; third-party unknown-license diagnostics remain fatal;
+- compares license results to the complete `go list -m -json all` module graph across Linux, Windows and macOS targets, rather than only imported packages;
+- installs and inspects the candidate in an isolated Go module cache so its source/dependencies cannot pollute the product SBOM; and
+- has regression tests for module coverage, denied/unknown/unmapped licenses, duplicate module paths, strict zero-ignore policy, EPUL handling, and first-party-versus-third-party diagnostic behavior.
 
-`scripts/test-ci-sbom.sh` now requires every GitHub `blob` evidence locator to contain a full commit SHA and includes negative cases proving mutable branch references and short SHAs fail. The single non-GitHub locator remains a version-qualified `pkg.go.dev` reference for `howett.net/plist@v1.0.1`. The local jq regression was executed: full SHA accepted; branch and short-SHA evidence rejected. GitHub Actions on the exact candidate head must still pass before this hardening is considered CI-qualified.
+The first package-tree scan identified the EPUL first-party packages as `Unknown` and emitted non-Go assembly warnings in x/sys/x/crypto. The EPUL is now inventoried separately; assembly warnings are retained in the candidate report. Earlier harness-only failures (Go build-info tab delimiter and output-path expansion) were corrected. The current full-module-graph candidate run has not yet established replacement suitability. Do not interpret a diagnostic candidate step as an authoritative SBOM/license pass.
 
-This is CI license-evidence provenance/test hardening only. Agent runtime, identity, transport, installer, and SSH behavior remain unchanged; Agent remains SSH-free. The Agent scanner-tool dependency license disposition remains unresolved and the overall supply-chain job must remain failed until the strict Agent DEC-086 policy is satisfied by a compliant scanner/toolchain or explicit owner disposition.
+**Next action:** complete exact-head candidate CI and inspect both Agent and scanner dependency inventories against the full module graph and current Syft/Grant findings. Reject the candidate if any third-party module is uncovered, unknown, denied or missing. Then preserve the existing authoritative gate and document the no-go, or prepare a separately reviewed equivalence proposal; do not change DEC-086 without an approved decision.
 
-
-
+**Remaining gates:** independent maintainer review of PR #86; approval of any proposed scanner replacement/equivalence by the security owner; unchanged strict Syft/Grant gate must pass or receive an explicit owner disposition. No release or license-policy exception is implied.
 
 ## 2026-12-15 exact-head verification — immutable evidence regression
 
