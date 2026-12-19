@@ -45,27 +45,7 @@ jobs:
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
       - name: Verify Agent NATS-only transport contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          ! grep -Fq 'ServerURL' cmd/euryphos-agent/main.go
-          ! grep -Fq 'AgentAPIURL' cmd/euryphos-agent/main.go
-          ! grep -Fq 'ServerCAFile' cmd/euryphos-agent/main.go
-          ! grep -Fq 'AllowInsecureHTTP' cmd/euryphos-agent/main.go
-          ! grep -Fq 'net/http' cmd/euryphos-agent/main.go
-          ! grep -Fq 'func (c *Client) request(' cmd/euryphos-agent/main.go
-          ! grep -Fq 'validateServerURL' cmd/euryphos-agent/main.go
-          grep -Fq 'sanitize_existing_agent_config' scripts/install.sh
-          grep -Fq 'Legacy Server URL/HTTP options are retired' scripts/install.sh
-          grep -Fq 'Legacy Server URL/HTTP environment variables are retired' scripts/install.sh
-          grep -Fq 'EURYPHOS_SERVER_URL' scripts/install.sh
-          ! grep -Fq 'server_url:' scripts/install.sh
-          ! grep -Fq 'server_ca_file:' scripts/install.sh
-          ! grep -Fq 'agent_api_url:' scripts/install.sh
-          grep -Fq 'NATS WSS bootstrap enrollment is required' cmd/euryphos-agent/main.go
-          grep -Fq 'requestAgentNATSBootstrap' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'verifyAgentBrokerCertificate' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-agent/nats_transport.go
+        run: bash scripts/check-nats-only-transport.sh
       - name: Check tests
         run: go test ./...
 
