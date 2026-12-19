@@ -116,12 +116,12 @@ def read_stderr_logs(paths: list[Path]) -> list[dict[str, Any]]:
         for line in content.splitlines():
             if not line.strip():
                 continue
-            if re.search(r"(?i)(?:\\bERROR\\b|\\bFATAL\\b|^E\\d{4}\\s|\\bunknown license\\b|\\bfailed to (?:resolve|parse|inspect)\\b)", line):
+            if re.search(r"(?i)(?:\bERROR\b|\bFATAL\b|^E\d{4}\s|\bunknown license\b|\bfailed to (?:resolve|parse|inspect)\b)", line):
                 failures.append(f"{path}: {line}")
             else:
                 warnings.append({"log": str(path), "message": line})
     if failures:
-        raise ScanError("go-licenses emitted error/fatal diagnostics:\\n" + "\\n".join(failures[:80]))
+        raise ScanError("go-licenses emitted error/fatal diagnostics:\n" + "\n".join(failures[:80]))
     return warnings
 
 
