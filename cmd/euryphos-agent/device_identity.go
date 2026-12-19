@@ -304,14 +304,30 @@ func writeProtectedIdentityFileExclusive(path string, data []byte, maxBytes int)
 	return nil
 }
 
+// validateEndpointDeviceIdentityPlatform prevents unsupported platforms from
+// creating a Server-side device record before the Agent can protect its device key.
+func validateEndpointDeviceIdentityPlatform(goos string) error {
+	if goos == "linux" {
+		return nil
+	}
+	if strings.TrimSpace(goos) == "" {
+		goos = "unknown"
+	}
+	return fmt.Errorf(
+		"NATS device-certificate enrollment is currently Linux-only; protected native endpoint private-key storage is not implemented for %s",
+		goos,
+	)
+}
+
 // ensureEndpointDeviceIdentity creates the endpoint key and matching CSR once,
 // or validates the existing pair. It never silently replaces a partial,
 // mismatched or changed identity. The CSR is local only in this milestone.
 func ensureEndpointDeviceIdentity(configPath string, cfg *Config) error {
-	// Windows and macOS require native DPAPI/Keychain-backed private-key
-	// storage before local device identity files are enabled there.
-	if runtime.GOOS != "linux" {
-		return nil
+	// Windows and macOS require native protected private-key storage before
+	// device identity can be created. Fail explicitly rather than allowing a
+	// later NATS authentication attempt with no device identity.
+	if err := validateEndpointDeviceIdentityPlatform(runtime.GOOS); err != nil {
+		return err
 	}
 	if cfg == nil || cfg.DeviceID == "" || cfg.DeviceToken == "" {
 		return errors.New("enrolled device credentials are required before creating a device identity")

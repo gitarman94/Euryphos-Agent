@@ -519,6 +519,12 @@ func main() {
 }
 // enroll enrolls the Agent and stores its issued device identity.
 func (c *Client) enroll(path string) error {
+	return c.enrollForPlatform(path, runtime.GOOS)
+}
+
+// enrollForPlatform keeps platform eligibility testable and rejects unsupported
+// device-key stores before sending a bootstrap request to the Server.
+func (c *Client) enrollForPlatform(path, goos string) error {
 	if c == nil || path == "" || !c.natsBootstrapEnrollment {
 		return errors.New("NATS WSS bootstrap enrollment is required; HTTPS enrollment is not supported")
 	}
@@ -530,12 +536,19 @@ func (c *Client) enroll(path string) error {
 	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	defer func() { bootstrapToken = "" }()
 
+	// Check native device-key support before contacting NATS. Otherwise a
+	// bootstrap could create a Server-side device row that cannot complete
+	// certificate issuance on this platform.
+	if err := validateEndpointDeviceIdentityPlatform(goos); err != nil {
+		return err
+	}
+
 	if err := validateAgentNATSBootstrapCredential(bootstrapToken); err != nil {
 		return fmt.Errorf("EURYPHOS_AGENT_BOOTSTRAP_TOKEN: %w", err)
 	}
 
 	sys := systemInfo()
-	osFamily := runtime.GOOS
+	osFamily := goos
 	if osFamily == "darwin" {
 		osFamily = "macos"
 	}
@@ -561,12 +574,8 @@ func (c *Client) enroll(path string) error {
 	if err := saveConfig(path, c.cfg); err != nil {
 		return fmt.Errorf("device was enrolled and key/CSR were prepared, but identity paths could not be saved: %w", err)
 	}
-	if runtime.GOOS == "linux" {
-		if err := c.ensureNATSBootstrapDeviceCertificate(bootstrapToken); err != nil {
-			return fmt.Errorf("device was enrolled and its local key/CSR were saved, but NATS certificate issuance failed: %w", err)
-		}
-	} else {
-		return errors.New("NATS device certificate issuance requires protected native key storage on this platform")
+	if err := c.ensureNATSBootstrapDeviceCertificate(bootstrapToken); err != nil {
+		return fmt.Errorf("device was enrolled and its local key/CSR were saved, but NATS certificate issuance failed: %w", err)
 	}
 	bootstrapToken = ""
 	fmt.Println("Enrolled as", c.cfg.DeviceID, "(approved)")
