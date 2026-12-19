@@ -333,3 +333,103 @@ The new guard and isolated filesystem/NSS regression live only in the Server rep
 
 Server installer candidate is now 4fe52c10b7dce2972b5ccb3f14dee55521326910. The previous candidate's guard regression failed only because the test expected lowercase "reinstall" while the script diagnostic is capitalized; the isolated inventory/NSS cases had passed. The assertion was corrected and final exact-head Server CI is pending. Agent runtime remains untouched.
 
+## Agent supply-chain license inventory correction — 2026-12-15
+
+A cross-repository review of the previously successful Agent main-branch artifact [#49616282704](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49616282704) found that \`module-license-report.txt\` reported **0 packages scanned** and its SPDX output contained only one directory placeholder. The historical green workflow is invalid evidence of Agent dependency-license enforcement.
+
+The first PR #86 correction staged nested module manifests; Syft did not catalog those manifests. That candidate failed closed with \`expected 356 module packages, found 1\` [#49619012629](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49619012629); the nested staging design was abandoned.
+
+The current PR #86 implementation is limited to CI/supply-chain tooling:
+- Scans the real Agent root Go module graph, generating full SPDX/CycloneDX and a dedicated Go-cataloger SPDX report.
+- Requires exact \`(module path, version)\` equality between the full SPDX's Go modules and the dedicated project Go inventory, and exactly one Agent root package.
+- Excludes only the Agent root package from third-party Grant evaluation and removes its SPDX relationships; the unmodified full product SBOM remains.
+- Builds separate dependency graphs from each checksum-verified Syft and Grant release SBOM, and requires exact \`(module path, version)\` equality between each release SBOM and its cataloged scanner SPDX. Separate scanner graphs avoid conflating different versions of the same module path.
+- Uses local Go module-cache license discovery and reviewed, exact-version scanner license evidence. The Agent DEC-086 allow-list is unchanged; no package ignores were added.
+- Adds regressions for exact project/scanner module-version set parity, same-count substitutions, exact root exclusion and relationship cleanup, and empty/incomplete inventory rejection.
+- Aggregates all Grant outcomes so project, Syft, Grant and govulncheck reports are retained before the job fails.
+
+**Artifact-backed exact-head evidence — Agent PR #86 head \`c99d4cce3f0d679d28f2e3dbf0fa9eaa0416bb62\`:** push workflow [#49622304234](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49622304234) and PR workflow [#49622316957](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49622316957) passed Go validation (including the new inventory regression script and package/build checks) and Windows process-tree tests. Both supply-chain jobs completed the exact inventory checks, generated and retained all 21 report/artifact files, then failed only at strict DEC-086 license policy:
+- Agent product dependencies: **29 packages; 29 allowed, 0 denied**.
+- Syft scanner dependencies: **297 packages; 286 allowed, 11 denied**.
+- Grant scanner dependencies: **268 packages; 257 allowed, 11 denied**.
+- govulncheck binary dependencies: **6 packages; 6 allowed, 0 denied**.
+- Both scanner reports deny the same 11 exact packages: ten MPL-2.0 (\`github.com/anchore/go-version\`, \`github.com/cyphar/filepath-securejoin\`, \`github.com/hashicorp/aws-sdk-go-base/v2\`, \`github.com/hashicorp/errwrap\`, \`github.com/hashicorp/go-cleanhttp\`, \`github.com/hashicorp/go-getter\`, \`github.com/hashicorp/go-multierror\`, \`github.com/hashicorp/go-version\`, \`github.com/hashicorp/golang-lru/v2\`, \`github.com/hashicorp/hcl/v2\`) and one BSD-2-Clause-Views (\`howett.net/plist\`). Those expressions are absent from Agent \`.github/sbom-license-policy.yaml\`; no owner-approved scanner-tool exception is recorded. Do not add them to the allow-list, use package ignores, or call the job green.
+- The downloaded CI artifact \`euryphos-agent-supply-chain.zip\` (artifact ID \`16920175448\`) includes the full SPDX/CycloneDX, project and per-scanner SPDX, all three Grant reports, source module lists, scanner release SBOMs, govulncheck report and attribution. Exact project and per-scanner source-set assertions passed because Grant evaluated all four inventories.
+
+**Disposition:** the original zero-package false green is fixed, and the generated dependency/license inventory is now complete for the project, Syft, Grant and govulncheck. The Agent project runtime dependency policy passes; the overall Agent CI supply-chain gate remains **failed** because 11 scanner-tool transitive dependencies violate the current strict Agent DEC-086 policy. The repository's current owner-approved policy does not authorize those licenses. Keep PR #86 draft/open pending an explicit owner disposition or another compliant scanner/toolchain choice; do not relax policy by implementation. No Agent runtime, identity, transport, installer or SSH behavior changed. Agent remains SSH-free. Server P0-A, Gate 0 host acceptance and Gate 1 remain unchanged.
+
+**Latest exact-head and cross-repository policy reconciliation — 2026-12-15:** The documentation-synchronized PR #86 head `316b2827bb50b92cde566f1b3ac536e8767cfe98` passed `validate` and `windows-process-tree` on both push [#49623210758](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49623210758) and PR [#49623221429](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49623221429); both `supply-chain` jobs failed on the same strict license result. The exact report artifact `16919452333` from the push run was downloaded and inspected: the Agent product graph is 29/29 allowed, govulncheck is 6/6 allowed, Syft is 297 total with 11 denied, and Grant is 268 total with 11 denied. The 11 denied entries are confined to the two scanner-tool dependency graphs, not the Agent product dependency graph.
+
+The current Server `.github/sbom-license-policy.yaml` permits `MPL-2.0` and `BSD-2-Clause-Views`; the Agent `.github/sbom-license-policy.yaml` does not.
+
+**Latest upstream release tags checked on 2026-12-19:** Syft [v1.58.0](https://github.com/anchore/syft/releases/tag/v1.58.0) and Grant [v0.8.1](https://github.com/anchore/grant/releases/tag/v0.8.1) are newer than PR #86's pinned Syft v1.57.2 and Grant v0.7.0. Inspection of each tagged upstream `go.mod` confirms all 11 currently denied scanner dependencies remain present at the denied versions. Upgrading to these tags alone is not a policy-compliant resolution. No source/tool version was changed and no alternate has yet passed full inventory, checksum/provenance, build and license validation. This is a cross-repository policy difference, not authorization to copy the Server allow-list into Agent. Agent DEC-086 remains unchanged and authoritative for Agent. Do not add either license, add package ignores, or count the scanner-tool gate as green. Keep PR #86 draft/open until a compliant scanner/toolchain is demonstrated or the owner explicitly changes the Agent policy/scope. No Agent runtime, identity, transport, installer or SSH code changed.
+
+**Server P0-A is not cleared for operator execution.** The runbook remains DRAFT. Outstanding steps, in order:
+1. Maintainer review/approval of the runbook.
+2. Actual owner-workstation/profile test of browser trust import/removal and Setup restart/reconnect.
+3. Only after those gates, disposable full Debian 13 systemd VM/bare-metal qualification with SELinux Enforcing: clean install, NATS and Master mTLS activation/readiness, first-admin gate, external Agent WSS/TLS TCP 443, rejected bootstrap, retry/rollback, Setup/SSH interruption, restart, reboot and recovery.
+4. Complete Server [#22](https://github.com/gitarman94/Euryphos/issues/22) before Agent [#53](https://github.com/gitarman94/Euryphos/issues/53). Proxmox LXC and Windows are separate qualification classes. Hosted CI, cross-builds and the LXC profile cannot substitute for the primary full-system host result.
+
+**Agent status:** Agent PR [#84](https://github.com/gitarman94/Euryphos-Agent/pull/84) is merged as `465558c92e5340d3d55bdccaa354099d5261fd6b`. Its final head `646f6857188840b0769d11eea9f742db03ff871b` passed push/PR Go validation, supply-chain and Windows process-tree checks [#49585035096](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49585035096), [#49585055600](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49585055600). The merge changed only this handoff document. Agent source remains SSH-free; no Agent runtime, identity, transport or installer code changed. The Agent uses outbound NATS WSS/TLS on TCP 443 and must not receive SSH credentials or trust material.
+
+**PQC Gate 0 remains open; Gate 1 remains blocked.** Do not start external-Agent/public-ingress or Debian host acceptance before the Server P0-A gates above. Preserve the all-TLS hybrid-PQC/no-downgrade policy and do not add Agent HTTPS or SSH fallback.
+
+The technical inventory and dated checkpoints below are retained as historical context. For current dependency order, implementation and evidence, use this checkpoint and the canonical Server backlog/handoff first.
+
+
+
+## 2026-12-15 — immutable scanner license-evidence provenance
+
+A follow-up review of Agent PR #86's `.github/scanner-license-overrides.json` found that source locators were not fully reproducible: nine entries used the moving `master` branch, one pointed to a non-existent generic `LICENSE` path for `filepath-securejoin`, the AWS SDK source file is `LICENSE.txt`, and the `go.podman.io/storage` module had moved from `containers/storage` to `podman-container-tools/container-libs`.
+
+The CI inventory now pins all 35 GitHub-hosted source locators to full 40-character Git commit SHAs. Corrections preserve the detected license expressions and package versions; no Agent DEC-086 allowance or package ignore was added. The source-path corrections are:
+- `github.com/cyphar/filepath-securejoin@v0.7.0`: the exact v0.7.0 commit's `LICENSE.MPL-2.0` (and separate `LICENSE.BSD`) replace the invalid `LICENSE` link; the override remains MPL-2.0.
+- `github.com/aws/aws-sdk-go-v2@v1.47.1`: use the exact v1.47.1 commit's `LICENSE.txt`.
+- `go.podman.io/storage@v1.65.0`: use the monorepo commit that bumps storage to v1.65.0, with module path confirmed in `storage/go.mod`, and link `storage/LICENSE` (Apache-2.0).
+- `modernc.org/libc@v1.79.0` and `modernc.org/memory@v1.12.1`: pin the exact `modernc.org/sqlite` release commit whose `go.mod` declares these dependency versions and whose third-party license inventory names both licenses.
+
+`scripts/test-ci-sbom.sh` now requires every GitHub `blob` evidence locator to contain a full commit SHA and includes negative cases proving mutable branch references and short SHAs fail. The single non-GitHub locator remains a version-qualified `pkg.go.dev` reference for `howett.net/plist@v1.0.1`. The local jq regression was executed: full SHA accepted; branch and short-SHA evidence rejected. GitHub Actions on the exact candidate head must still pass before this hardening is considered CI-qualified.
+
+This is CI license-evidence provenance/test hardening only. Agent runtime, identity, transport, installer, and SSH behavior remain unchanged; Agent remains SSH-free. The Agent scanner-tool dependency license disposition remains unresolved and the overall supply-chain job must remain failed until the strict Agent DEC-086 policy is satisfied by a compliant scanner/toolchain or explicit owner disposition.
+
+
+
+
+## 2026-12-15 exact-head verification — immutable evidence regression
+
+Documentation-synchronized candidate `456ab3620cad7d520b68db2fc3fbb085d34b17f0` was validated on both push [#49648380290](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49648380290) and PR [#49648398051](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49648398051). Both exact-head runs passed `validate` and `windows-process-tree`; the full `validate` job passed the first-install/NATS failure/interrupted-enrollment harness, shell syntax checks, the new SBOM inventory and immutable-source regression (`scripts/test-ci-sbom.sh`), transport security contract, Go tests, pinned-NATS bootstrap, vet, Linux build, Windows/macOS cross-builds and Linux release-package verification.
+
+Both exact-head supply-chain jobs failed only at the strict scanner-tool license checks. The independently downloaded push artifact [16931298491](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49648380290/artifacts/16931298491) confirms Agent product graph 29/29 allowed; govulncheck graph 6/6 allowed; Syft scanner graph 297 packages with 11 denied/286 allowed; Grant scanner graph 268 packages with 11 denied/257 allowed. Syft and Grant report the same ten MPL-2.0 modules and `howett.net/plist@v1.0.1` BSD-2-Clause-Views. This matches the previously inspected list; the full-SHA provenance hardening did not alter license results.
+
+**Disposition unchanged:** no policy allowances or package ignores were added. Keep PR #86 draft/open pending a compliant scanner/toolchain or explicit Agent owner disposition. Product code, runtime, identity, transport, installer and SSH behavior remain unchanged; Agent remains SSH-free. This PR does not unblock Server P0-A, Gate 0 host qualification, or Gate 1.
+
+
+## Agent PR #86 — 2026-12-19 current scanner license gate
+
+PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) source/test head remains `a35f4f8e0d5024b3c004d15f25bcf161c60fa2de`; the current PR branch contains a documentation-only handoff reconciliation on top. Latest source-head supply-chain run [#50479757089](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50479757089) passes Agent Go validation, Linux/Windows/macOS builds, pinned NATS bootstrap and Windows process-tree checks, but correctly fails the strict DEC-086 scanner-license gate. Its retained report artifact is [17306283602](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50479757089/artifacts/17306283602).
+
+The exact project dependency graph passes 29/29 and the govulncheck dependency graph passes 6/6. Syft's scanner graph contains 297 modules with 11 denied; Grant's contains 268 modules with the same 11 denied. The denied set is ten exact MPL-2.0 modules and `howett.net/plist@v1.0.1` with BSD-2-Clause-Views. Inventory parity tests pass; this is not an empty or inconsistent SBOM. The upstream Syft v1.58.0 and Grant v0.8.1 manifests were checked on 2026-12-19; both retain the same denied module versions. No full inventory-, checksum-, provenance-, build- and license-verified alternative scanner/toolchain is available yet.
+
+**Disposition:** preserve the strict Agent DEC-086 allow-list. Do not add license allowances, package ignores, false license reclassification or an incomplete scanner inventory. Keep PR #86 draft/open while the required scanner gate is red. Resolution requires a compliant scanner/toolchain demonstrated through the complete pipeline or explicit owner disposition. Agent runtime, identity, transport, installer and SSH code remain unchanged; Agent remains SSH-free.
+
+## Agent PR #86 documentation reconciliation and exact-head result — 2026-12-19
+
+PR #86's branch handoff was reconciled with current Agent `main` after GitHub reported a non-mergeable documentation conflict. The base/main handoff text is preserved; PR-specific scanner inventory, immutable exact-version source evidence and prior exact-head validation history are retained as separate sections. The resulting branch head `2a2dc56cf3f559adfa4228a1b610ddd5a246bffb` is documentation-only; GitHub reports the PR mergeable/clean.
+
+Exact-head push validation [#50481658639](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481658639) and PR validation [#50481662685](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481662685) completed:
+- Agent `validate` passed on both runs, including Go tests/vet, module inventory regression tests, NATS bootstrap integration and Linux/Windows/macOS cross-builds.
+- `windows-process-tree` passed on both runs.
+- `supply-chain` failed on both runs solely at the strict DEC-086 scanner license checks. The project graph is 29/29 allowed, govulncheck is 6/6 allowed, and Syft/Grant report the same 11 denied scanner modules (ten MPL-2.0 and one BSD-2-Clause-Views).
+- Latest retained scanner report is push artifact [17307367194](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481658639/artifacts/17307367194).
+
+No Agent runtime, identity, transport, installer, credential or SSH source changed. DEC-086 remains unchanged, with no package ignores or new license allowances. PR #86 remains draft/open and must not merge until a compliant checksum/SBOM/provenance-verified scanner/toolchain passes or the owner explicitly changes the policy. This does not alter Server P0-A or #22-before-#53 dependency order.
+
+## Agent PR #86 latest artifact-backed result — 2026-12-19
+
+The latest complete documentation-only exact-head validation was run on `55df90c8480cc1912fb1cebad704907804455c57`:
+- Push [#50481972036](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481972036) and PR [#50481976221](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481976221) both passed Go validation and Windows process-tree tests.
+- Both supply-chain jobs failed only at the unchanged DEC-086 license check.
+- Push artifact [17307391813](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481972036/artifacts/17307391813) was downloaded and inspected. Project Grant report: 29 packages / 29 allowed. Govulncheck report: 6 packages / 6 allowed. Syft report: 297 packages / 286 allowed / 11 denied. Grant scanner report: 268 packages / 257 allowed / the same 11 denied. The complete reports, project and tool SPDX graphs, module lists and source release SBOMs are retained in the artifact. The denied set is the ten MPL-2.0 modules and `howett.net/plist@v1.0.1` BSD-2-Clause-Views.
+- Artifact ZIP SHA-256: `27b52546dda31845d775848638dd3c63b9ef8f0247aafccbba7c439d114ebca3`.
+
+The Agent PR #86 source/test implementation remains at `a35f4f8e0d5024b3c004d15f25bcf161c60fa2de`; `55df90c` is handoff-only documentation. No runtime, identity, transport, installer, credential or SSH source changed. The scanner failure remains a policy failure, not an SBOM inventory completeness issue. No license allowance, package ignore, scanner classification change or DEC-086 edit was made. PR #86 remains draft/open and cannot be considered accepted while the required scanner license gate is red.

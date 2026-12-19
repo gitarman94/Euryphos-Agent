@@ -44,6 +44,9 @@ jobs:
 
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
+
+      - name: Exercise supply-chain manifest and inventory regressions
+        run: bash scripts/test-ci-sbom.sh
       - name: Verify agent transport security contract
         shell: bash
         run: |
