@@ -43,7 +43,7 @@ scan_tree() {
   local target="$3"
   local goos="$4"
   local goarch="$5"
-  local target_dir="${REPORTS_DIR}/${name}/${goos}-${goarch}"
+  local target_dir="${REPORTS_DIR}/${name}/${goos}/${goarch}"
   mkdir -p "$target_dir"
 
   echo "Scanning ${name} for ${goos}/${goarch}"
