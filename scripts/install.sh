@@ -165,7 +165,17 @@ check_source_and_toolchain() {
     die "The source requires Go 1.23 or newer; detected: ${version}."
   ok "Source checkout and Go toolchain: ${version}"
 }
+validate_agent_config_directory() {
+  if [[ -L "$CONFIG_DIR" ]]; then
+    die "Agent configuration directory is a symbolic link; refusing to write through it."
+  fi
+  if [[ -e "$CONFIG_DIR" && ! -d "$CONFIG_DIR" ]]; then
+    die "Agent configuration path is not a directory; refusing to write through it."
+  fi
+}
+
 sanitize_existing_agent_config() {
+  validate_agent_config_directory
   if [[ -L "$CONFIG_FILE" ]]; then
     die "Existing Agent configuration is a symbolic link; refusing to migrate it."
   fi
@@ -445,6 +455,7 @@ uninstall_agent() {
 
 run_install_or_upgrade() {
   local mode="$1" previous_target="" was_active=0 was_enabled=0 release_dir=""
+  validate_agent_config_directory
   detect_prebuilt_binary
   install_build_dependencies
   if [[ "$mode" == "install" ]]; then
