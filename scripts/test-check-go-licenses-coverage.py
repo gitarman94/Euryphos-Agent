@@ -59,6 +59,66 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.ScanError, "known license"):
             MODULE.load_policy(policy)
 
+    def test_first_party_epul_is_recorded_outside_dependency_allowlist(self) -> None:
+        license_path = self.root / "LICENSE"
+        license_path.write_text(
+            "Euryphos Personal Use License (EPUL) 1.0\\n"
+            "Copyright (c) Euryphos contributors.\\n",
+            encoding="utf-8",
+        )
+        self.report.write_text(
+            "example.com/root/cmd,https://example.com/LICENSE,Unknown\\n"
+            "example.com/lib/pkg,https://example.com/LICENSE,MIT\\n"
+            "example.com/lib/sub/pkg,https://example.com/LICENSE,BSD-3-Clause\\n",
+            encoding="utf-8",
+        )
+        result = MODULE.evaluate(
+            self.modules, [self.report],
+            {"MIT", "BSD-3-Clause"},
+            first_party_license_file=license_path,
+        )
+        by_path = {row["path"]: row for row in result["modules"]}
+        self.assertEqual(result["covered_third_party_module_count"], 2)
+        self.assertEqual(by_path["example.com/root"]["licenses"], [])
+        self.assertEqual(
+            by_path["example.com/root"]["first_party_license"]["label"],
+            "Euryphos Personal Use License (EPUL) 1.0",
+        )
+        self.assertEqual(
+            by_path["example.com/root"]["first_party_scanner_labels"],
+            ["Unknown"],
+        )
+        self.assertEqual(
+            by_path["example.com/lib"]["licenses"],
+            ["MIT"],
+        )
+        self.assertNotIn("Euryphos Personal Use License (EPUL) 1.0", result["allowlist"])
+
+    def test_first_party_license_header_is_exact_and_fail_closed(self) -> None:
+        license_path = self.root / "LICENSE"
+        license_path.write_text("Some other license\\n", encoding="utf-8")
+        with self.assertRaisesRegex(MODULE.ScanError, "exact EPUL 1.0"):
+            MODULE.load_first_party_license(license_path)
+
+    def test_first_party_separation_does_not_allow_denied_dependencies(self) -> None:
+        license_path = self.root / "LICENSE"
+        license_path.write_text(
+            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            encoding="utf-8",
+        )
+        self.report.write_text(
+            "example.com/root/cmd,,Unknown\\n"
+            "example.com/lib/pkg,,MPL-2.0\\n"
+            "example.com/lib/sub/pkg,,BSD-3-Clause\\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(MODULE.ScanError, "DEC-086 rejected"):
+            MODULE.evaluate(
+                self.modules, [self.report],
+                {"MIT", "BSD-3-Clause"},
+                first_party_license_file=license_path,
+            )
+
     def test_longest_module_prefix_and_standard_library(self) -> None:
         result = MODULE.evaluate(
             self.modules, [self.report],
