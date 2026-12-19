@@ -62,14 +62,14 @@ class CoverageTests(unittest.TestCase):
     def test_first_party_epul_is_recorded_outside_dependency_allowlist(self) -> None:
         license_path = self.root / "LICENSE"
         license_path.write_text(
-            "Euryphos Personal Use License (EPUL) 1.0\\n"
-            "Copyright (c) Euryphos contributors.\\n",
+            "Euryphos Personal Use License (EPUL) 1.0\n"
+            "Copyright (c) Euryphos contributors.\n",
             encoding="utf-8",
         )
         self.report.write_text(
-            "example.com/root/cmd,https://example.com/LICENSE,Unknown\\n"
-            "example.com/lib/pkg,https://example.com/LICENSE,MIT\\n"
-            "example.com/lib/sub/pkg,https://example.com/LICENSE,BSD-3-Clause\\n",
+            "example.com/root/cmd,https://example.com/LICENSE,Unknown\n"
+            "example.com/lib/pkg,https://example.com/LICENSE,MIT\n"
+            "example.com/lib/sub/pkg,https://example.com/LICENSE,BSD-3-Clause\n",
             encoding="utf-8",
         )
         result = MODULE.evaluate(
@@ -96,20 +96,20 @@ class CoverageTests(unittest.TestCase):
 
     def test_first_party_license_header_is_exact_and_fail_closed(self) -> None:
         license_path = self.root / "LICENSE"
-        license_path.write_text("Some other license\\n", encoding="utf-8")
+        license_path.write_text("Some other license\n", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.ScanError, "exact EPUL 1.0"):
             MODULE.load_first_party_license(license_path)
 
     def test_first_party_separation_does_not_allow_denied_dependencies(self) -> None:
         license_path = self.root / "LICENSE"
         license_path.write_text(
-            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            "Euryphos Personal Use License (EPUL) 1.0\n",
             encoding="utf-8",
         )
         self.report.write_text(
-            "example.com/root/cmd,,Unknown\\n"
-            "example.com/lib/pkg,,MPL-2.0\\n"
-            "example.com/lib/sub/pkg,,BSD-3-Clause\\n",
+            "example.com/root/cmd,,Unknown\n"
+            "example.com/lib/pkg,,MPL-2.0\n"
+            "example.com/lib/sub/pkg,,BSD-3-Clause\n",
             encoding="utf-8",
         )
         with self.assertRaisesRegex(MODULE.ScanError, "DEC-086 rejected"):
@@ -186,13 +186,13 @@ class CoverageTests(unittest.TestCase):
     def test_only_verified_first_party_license_discovery_error_is_separate(self) -> None:
         license_path = self.root / "LICENSE"
         license_path.write_text(
-            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            "Euryphos Personal Use License (EPUL) 1.0\n",
             encoding="utf-8",
         )
         MODULE.load_first_party_license(license_path)
         stderr = self.root / "stderr.log"
         stderr.write_text(
-            'E1219 report.go:148] Error identifying license for "example.com/root/cmd": no license found\\n',
+            'E1219 report.go:148] Error identifying license for "example.com/root/cmd": no license found\n',
             encoding="utf-8",
         )
         warnings = MODULE.read_stderr_logs([stderr], self.modules, True)
@@ -204,13 +204,13 @@ class CoverageTests(unittest.TestCase):
     def test_third_party_license_discovery_error_still_fails(self) -> None:
         license_path = self.root / "LICENSE"
         license_path.write_text(
-            "Euryphos Personal Use License (EPUL) 1.0\\n",
+            "Euryphos Personal Use License (EPUL) 1.0\n",
             encoding="utf-8",
         )
         MODULE.load_first_party_license(license_path)
         stderr = self.root / "stderr.log"
         stderr.write_text(
-            'E1219 report.go:148] Error identifying license for "example.com/lib/pkg": no license found\\n',
+            'E1219 report.go:148] Error identifying license for "example.com/lib/pkg": no license found\n',
             encoding="utf-8",
         )
         with self.assertRaisesRegex(MODULE.ScanError, "error/fatal"):
