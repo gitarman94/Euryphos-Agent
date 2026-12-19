@@ -128,9 +128,8 @@ func validateAgentNATSJobClaimResolutionCorrelation(ack agentNATSJobClaimResolut
 		return errors.New("Agent NATS Job claim-resolution acknowledgement does not match the requested claim")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + request.DeviceID + "/jobs/" + request.JobID + "/claims/" + request.ClaimID,
 			Code: ack.Error,
 		}
 	}
