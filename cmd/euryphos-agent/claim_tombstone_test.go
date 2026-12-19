@@ -43,7 +43,7 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirementOverNATS
 
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token",
+			DeviceID: deviceID, DeviceToken: "test-token",
 			InventoryIntervalSeconds: 3600,
 		},
 		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),

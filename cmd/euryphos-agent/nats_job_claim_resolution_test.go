@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -68,29 +67,20 @@ func TestAgentNATSJobClaimResolutionCorrelationRejectsForeignClaim(t *testing.T)
 	if err:=validateAgentNATSJobClaimResolutionCorrelation(ack,request);err==nil {
 		t.Fatal("negative ACK was treated as a successful journal action")
 	} else {
-		var statusErr *HTTPStatusError
+		var statusErr *NATSStatusError
 		if !errors.As(err,&statusErr)||statusErr.StatusCode!=http.StatusConflict||statusErr.Code!="claim_not_found" {
 			t.Fatalf("negative ACK error=%v",err)
 		}
 	}
 }
 
-func TestAgentClaimResolutionDoesNotFallBackToHTTPSWhenNATSUnavailable(t *testing.T) {
-	var httpRequests int
-	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		httpRequests++;http.Error(w,"Agent claim resolution must not use HTTPS",http.StatusForbidden)
-	}))
-	defer server.Close()
-	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:"22222222-2222-4222-8222-222222222222",DeviceToken:"device-token"},
-		http:server.Client(),
-	}
+func TestAgentClaimResolutionRetainsPendingClaimWhenNATSUnavailable(t *testing.T) {
+	client:=&Client{cfg:Config{DeviceID:"22222222-2222-4222-8222-222222222222"}}
 	_,err:=client.resolveJobClaimNATS(context.Background(),
 		"33333333-3333-4333-8333-333333333333","44444444-4444-4444-8444-444444444444")
 	if err==nil||!strings.Contains(err.Error(),"remains retained for NATS retry") {
 		t.Fatalf("claim-resolution error=%v; want retained NATS retry",err)
 	}
-	if httpRequests!=0 { t.Fatalf("claim resolution used HTTPS %d times",httpRequests) }
 }
 
 func TestAgentClaimResolutionOverrideReceivesExactClaimIdentity(t *testing.T) {
