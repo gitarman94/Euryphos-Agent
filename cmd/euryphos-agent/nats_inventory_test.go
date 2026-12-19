@@ -72,7 +72,7 @@ func TestAgentNATSInventoryUploadCompressionAndAcknowledgementAreStrict(t *testi
 		ObservedAt: pending.ObservedAt,
 		PayloadSHA256: pending.PayloadSHA256,
 		Accepted: true,
-		HTTPStatus: http.StatusAccepted,
+		HTTPStatus: 202,
 		Status: "recorded",
 	}
 	ackPayload, err := json.Marshal(ack)
