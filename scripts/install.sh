@@ -166,6 +166,12 @@ check_source_and_toolchain() {
   ok "Source checkout and Go toolchain: ${version}"
 }
 sanitize_existing_agent_config() {
+  if [[ -L "$CONFIG_FILE" ]]; then
+    die "Existing Agent configuration is a symbolic link; refusing to migrate it."
+  fi
+  if [[ -e "$CONFIG_FILE" && ! -f "$CONFIG_FILE" ]]; then
+    die "Existing Agent configuration is not a regular file; refusing to migrate it."
+  fi
   [[ -f "$CONFIG_FILE" ]] || return 0
   jq -e 'type == "object"' "$CONFIG_FILE" >/dev/null 2>&1 ||
     die "Existing agent configuration is not a JSON object; refusing to rewrite it."
