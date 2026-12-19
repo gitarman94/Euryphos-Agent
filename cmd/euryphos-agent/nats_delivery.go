@@ -362,9 +362,8 @@ func (c *Client) sendPendingJobResultNATS(ctx context.Context, pending *PendingJ
 		return errors.New("NATS job result acknowledgement correlation does not match the pending claim")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
 		}
 	}
 	return nil
@@ -515,9 +514,8 @@ func validateAgentNATSJobStartedAck(ack agentNATSJobStartedAck, pending *Pending
 		return errors.New("NATS Job-start acknowledgement correlation does not match the pending claim")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path:       "/api/v1/devices/" + deviceID + "/jobs/" + pending.ID + "/result",
 			Code:       ack.Error,
 		}
 	}
@@ -775,9 +773,8 @@ func (c *Client) claimNextJobNATS(ctx context.Context) (*PendingJob, error) {
 			}
 			return nil, nil
 		}
-		return nil, &HTTPStatusError{
+		return nil, &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/claim",
 			Code: ack.Error,
 		}
 	}
@@ -1028,9 +1025,8 @@ func (c *Client) sendPendingJobProgressNATS(ctx context.Context, pending *Pendin
 		return errors.New("NATS job progress acknowledgement correlation does not match the active claim")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/progress",
 		}
 	}
 	if ack.Status != "progress_recorded" && ack.Status != "duplicate_ignored" {
@@ -1158,9 +1154,8 @@ func (c *Client) sendJobAcceptanceNATS(ctx context.Context, pending *PendingJob)
 		return errors.New("NATS durable Job acceptance acknowledgement does not match the persisted claim receipt")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/accept",
 			Code: ack.Error,
 		}
 	}
@@ -1302,9 +1297,8 @@ func (c *Client) sendDeviceHeartbeatNATS(ctx context.Context, data map[string]an
 		return errors.New("NATS device heartbeat acknowledgement correlation does not match the request")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/heartbeat",
 			Code: ack.Error,
 		}
 	}
@@ -1419,9 +1413,8 @@ func (c *Client) sendJobHeartbeatNATS(ctx context.Context, pending *PendingJob, 
 		return errors.New("NATS job heartbeat acknowledgement correlation does not match the active claim")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + c.cfg.DeviceID + "/jobs/" + pending.ID + "/result",
 		}
 	}
 	return nil

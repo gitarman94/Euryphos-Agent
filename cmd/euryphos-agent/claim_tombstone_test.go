@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,23 +28,14 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirementOverNATS
 	}
 
 	journalAction := "retain"
-	claimCalls, claimHTTPSCalls := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/claims/") {
-			claimHTTPSCalls++
-			http.Error(w, "claim resolution must use NATS", http.StatusGone)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
+	claimCalls := 0
 
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL, DeviceID: deviceID, DeviceToken: "test-token",
+			DeviceID: deviceID, DeviceToken: "test-token",
 			InventoryIntervalSeconds: 3600,
 		},
-		http: server.Client(), journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
+		journal: journal, nextInventoryAt: time.Now().Add(time.Hour),
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobClaimResolutionNATSOverride: func(_ context.Context, _ *Client, gotJobID, gotClaimID string) (string, error) {
 			if gotJobID != jobID || gotClaimID != claimID {
@@ -67,9 +56,6 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirementOverNATS
 	if claimCalls != 0 {
 		t.Fatalf("ordinary NATS claims were requested before tombstone reconciliation: calls=%d", claimCalls)
 	}
-	if claimHTTPSCalls != 0 {
-		t.Fatalf("claim resolution used HTTPS %d times", claimHTTPSCalls)
-	}
 	var stored ClaimTombstone
 	found, err := journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
 	if err != nil || !found {
@@ -82,9 +68,6 @@ func TestCancellationTombstonesBlockNewJobsUntilServerConfirmsRetirementOverNATS
 	}
 	if claimCalls != 1 {
 		t.Fatalf("ordinary NATS claim was not requested after reconciliation: calls=%d", claimCalls)
-	}
-	if claimHTTPSCalls != 0 {
-		t.Fatalf("claim resolution used HTTPS %d times", claimHTTPSCalls)
 	}
 	found, err = journal.GetJSON(claimTombstoneKey(jobID, claimID), &stored)
 	if err != nil {

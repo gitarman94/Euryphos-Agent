@@ -49,8 +49,7 @@ func TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly(t *testing.T) {
 	defer server.Close()
 	pending:=&PendingJob{ID:"job-running",ClaimID:"12345678-1234-4234-8234-123456789abc",Phase:"executing"}
 	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
-		http:server.Client(),
+		cfg:Config{DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
 		deviceHeartbeatNATSOverride:func(context.Context,map[string]any)error{
 			atomic.AddInt32(&deviceHeartbeats,1);return nil
 		},
@@ -75,8 +74,7 @@ func TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly(t *testing.T) {
 func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	configPath:=filepath.Join(t.TempDir(),"agent.json")
 	claimID:="12345678-1234-4234-8234-123456789abc"
-	cfg:=Config{
-		ServerURL:"http://127.0.0.1",DeviceID:"33333333-3333-4333-8333-333333333333",
+	cfg:=Config{DeviceID:"33333333-3333-4333-8333-333333333333",
 		DeviceToken:"device-test-token",IntervalSeconds:30,InventoryIntervalSeconds:900,
 		PendingJob:&PendingJob{ID:"22222222-2222-4222-8222-222222222222",ClaimID:claimID,Action:"service.control",Attempt:1,Phase:"starting"},
 	}
@@ -86,9 +84,8 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		httpRequests++;http.Error(w,"Agent Job delivery must not use HTTPS",http.StatusForbidden)
 	}));defer server.Close()
-	cfg.ServerURL=server.URL
 	client:=&Client{
-		cfg:cfg,http:server.Client(),configPath:configPath,
+		cfg:cfg,configPath:configPath,
 		deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob)error{statuses=append(statuses,"started");return nil},
 		jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
@@ -105,8 +102,7 @@ func TestCycleResumesStartingJobWithoutExecutingAction(t *testing.T) {
 func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	configPath:=filepath.Join(t.TempDir(),"agent.json")
 	claimID:="12345678-1234-4234-8234-123456789abc"
-	cfg:=Config{
-		ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",
+	cfg:=Config{DeviceID:"device-test",DeviceToken:"device-test-token",
 		IntervalSeconds:30,InventoryIntervalSeconds:900,
 		PendingJob:&PendingJob{ID:"job-interrupted",ClaimID:claimID,Action:"service.control",Attempt:1,Phase:"executing"},
 	}
@@ -115,10 +111,9 @@ func TestCycleReportsInterruptedJobWithoutReexecuting(t *testing.T) {
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		httpRequests++;http.Error(w,"Agent Job delivery must not use HTTPS",http.StatusForbidden)
 	}));defer server.Close()
-	cfg.ServerURL=server.URL
 	resultCalls:=0
 	client:=&Client{
-		cfg:cfg,http:server.Client(),configPath:configPath,
+		cfg:cfg,configPath:configPath,
 		deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 		jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
 			resultCalls++
@@ -151,7 +146,6 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 		Payload: map[string]any{},
 	}
 	cfg := Config{
-		ServerURL: "http://127.0.0.1",
 		DeviceID: "11111111-1111-4111-8111-111111111111",
 		DeviceToken: "11111111-1111-4111-8111-111111111111-token",
 		IntervalSeconds: 30,
@@ -194,9 +188,8 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	cfg.ServerURL = server.URL
 	client := &Client{
-		cfg: cfg, http: server.Client(), configPath: configPath,
+		cfg: cfg, configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
 		jobStartedNATSOverride: func(context.Context, *Client, *PendingJob) error { return nil },
 		inventoryNATSOverride: func(ctx context.Context, _ *Client, _ PendingInventoryUpload) error {
@@ -238,8 +231,7 @@ func TestRunClaimedJobDeadlinePersistsIndeterminateOutcome(t *testing.T) {
 func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	configPath:=filepath.Join(t.TempDir(),"agent.json")
 	claimID:="12345678-1234-4234-8234-123456789abc"
-	cfg:=Config{
-		ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",
+	cfg:=Config{DeviceID:"device-test",DeviceToken:"device-test-token",
 		IntervalSeconds:30,InventoryIntervalSeconds:900,
 		PendingJob:&PendingJob{
 			ID:"job-report-retry",ClaimID:claimID,Action:"service.control",Attempt:2,
@@ -253,10 +245,9 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		httpRequests++;http.Error(w,"Agent Job delivery must not use HTTPS",http.StatusForbidden)
 	}));defer server.Close()
-	cfg.ServerURL=server.URL
 	makeClient:=func(config Config)*Client{
 		return &Client{
-			cfg:config,http:server.Client(),configPath:configPath,
+			cfg:config,configPath:configPath,
 			deviceHeartbeatNATSOverride:acceptTestDeviceHeartbeat,
 			jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
 				resultCalls++
@@ -291,7 +282,7 @@ func TestCycleRetriesPersistedResultWithoutReexecuting(t *testing.T) {
 func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T) {
 	pending := &PendingJob{ID:"job-a", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"reporting"}
 	client := &Client{
-		cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
+		cfg:Config{ DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
 		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) { return "retire", nil },
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -300,8 +291,6 @@ func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T)
 		_, _ = w.Write([]byte(`{"journal_action":"retire"}`))
 	}))
 	defer server.Close()
-	client.cfg.ServerURL = server.URL
-	client.http = server.Client()
 	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
 	if err != nil { t.Fatal(err) }
 	if !retired || client.cfg.PendingJob != nil { t.Fatalf("expected server-authorized retirement; retired=%v pending=%#v", retired, client.cfg.PendingJob) }
@@ -310,7 +299,7 @@ func TestPendingJobJournalRetiresOnlyAfterExplicitServerResolution(t *testing.T)
 func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
 	pending := &PendingJob{ID:"job-b", ClaimID:"12345678-1234-4234-8234-123456789abc", Phase:"executing"}
 	client := &Client{
-		cfg:Config{ServerURL:"http://127.0.0.1", DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
+		cfg:Config{ DeviceID:"device-test", DeviceToken:"device-test-token", PendingJob:pending},
 		jobClaimResolutionNATSOverride: func(context.Context, *Client, string, string) (string, error) { return "retain", nil },
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -318,8 +307,6 @@ func TestPendingJobJournalIsPreservedWithoutServerResolution(t *testing.T) {
 		_, _ = w.Write([]byte(`{"journal_action":"retain"}`))
 	}))
 	defer server.Close()
-	client.cfg.ServerURL = server.URL
-	client.http = server.Client()
 	retired, err := client.retirePendingJobAfterServerResolution(context.Background(), pending)
 	if err != nil { t.Fatal(err) }
 	if retired || client.cfg.PendingJob == nil { t.Fatal("uncertain journal was retired without server authorization") }
@@ -332,11 +319,10 @@ func TestReportPendingJobNATSConflictDoesNotUseHTTPSClaimResolution(t *testing.T
 		httpRequests++;http.Error(w,"Agent claim resolution must not use HTTPS",http.StatusForbidden)
 	}));defer server.Close()
 	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-test-token",PendingJob:pending},
-		http:server.Client(),
+		cfg:Config{DeviceID:"33333333-3333-4333-8333-333333333333",DeviceToken:"device-test-token",PendingJob:pending},
 		jobResultNATSOverride:func(_ context.Context,_ *Client,_ *PendingJob)error{
 			resultCalls++
-			return &HTTPStatusError{StatusCode:http.StatusConflict,Path:"NATS job result"}
+			return &NATSStatusError{StatusCode:http.StatusConflict}
 		},
 	}
 	err:=client.reportPendingJob(context.Background())
@@ -352,7 +338,7 @@ func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
 		t.Run(phase,func(t *testing.T){
 			pending:=&PendingJob{ID:"job-lease",ClaimID:"12345678-1234-4234-8234-123456789abc",Phase:phase}
 			client:=&Client{
-				cfg:Config{ServerURL:"http://127.0.0.1",DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
+				cfg:Config{DeviceID:"device-test",DeviceToken:"device-test-token",PendingJob:pending},
 				jobClaimResolutionNATSOverride:func(context.Context,*Client,string,string)(string,error){return "retire_if_not_started",nil},
 			}
 			server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
@@ -360,8 +346,7 @@ func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
 				_,_=w.Write([]byte(`{"journal_action":"retire_if_not_started"}`))
 			}))
 			defer server.Close()
-			client.cfg.ServerURL=server.URL;client.http=server.Client()
-			retired,err:=client.retirePendingJobAfterServerResolution(context.Background(),pending)
+			retired,err :=client.retirePendingJobAfterServerResolution(context.Background(),pending)
 			if err!=nil {t.Fatal(err)}
 			want:=phase=="received" || phase=="starting"
 			if retired!=want {t.Fatalf("retired=%v want %v for phase %s",retired,want,phase)}
@@ -371,25 +356,26 @@ func TestReceiveLeaseRetirementRequiresUnstartedPhase(t *testing.T) {
 
 func TestServiceControlFailureIsReportedOverNATS(t *testing.T) {
 	var result *PendingJob
-	httpRequests:=0
-	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		httpRequests++;http.Error(w,"Agent Job result must not use HTTPS",http.StatusForbidden)
-	}));defer server.Close()
-	client:=&Client{
-		cfg:Config{ServerURL:server.URL,DeviceID:"device-test",DeviceToken:"device-test-token"},
-		http:server.Client(),
-		jobResultNATSOverride:func(_ context.Context,_ *Client,p *PendingJob)error{
-			copy:=*p;result=&copy;return nil
+	client := &Client{
+		cfg: Config{DeviceID: "device-test", DeviceToken: "device-test-token"},
+		jobResultNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			copy := *pending
+			result = &copy
+			return nil
 		},
 	}
-	if err:=client.execute(context.Background(),"job-service","12345678-1234-4234-8234-123456789abc","service.control",map[string]any{
-		"service_name":"../invalid","operation":"start",
-	});err!=nil{t.Fatalf("report rejected service control Job over NATS: %v",err)}
-	if result==nil||result.Status!="failed"||result.Error!="service_control_failed"||
-		result.ClaimID!="12345678-1234-4234-8234-123456789abc"{
-		t.Fatalf("unsafe service request was not reported as a typed NATS failure: %+v",result)
+	if err := client.execute(context.Background(), "job-service", "12345678-1234-4234-8234-123456789abc", "service.control", map[string]any{
+		"service_name": "../invalid", "operation": "start",
+	}); err != nil {
+		t.Fatalf("report rejected service control Job over NATS: %v", err)
 	}
-	if httpRequests!=0||client.cfg.PendingJob!=nil{t.Fatalf("HTTPS requests=%d pending=%+v",httpRequests,client.cfg.PendingJob)}
+	if result == nil || result.Status != "failed" || result.Error != "service_control_failed" ||
+		result.ClaimID != "12345678-1234-4234-8234-123456789abc" {
+		t.Fatalf("unsafe service request was not reported as a typed NATS failure: %+v", result)
+	}
+	if client.cfg.PendingJob != nil {
+		t.Fatalf("unsafe service request unexpectedly persisted pending work: %+v", client.cfg.PendingJob)
+	}
 }
 
 func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
@@ -399,73 +385,41 @@ func TestInventoryRefreshJobUploadsAllCategoriesBeforeSuccess(t *testing.T) {
 	reportedBeforeUpload := false
 	configPath := filepath.Join(t.TempDir(), "agent.json")
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer 33333333-3333-4333-8333-333333333333-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/heartbeat":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/next":
-			t.Error("job claim acquisition unexpectedly used HTTPS")
-			http.Error(w, "HTTPS job polling is disabled", http.StatusGone)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/jobs/22222222-2222-4222-8222-222222222222/accept":
-			var in struct {
-				ClaimID string `json:"claim_id"`
-				AcceptanceID string `json:"acceptance_id"`
-				AcceptedAt string `json:"accepted_at"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-				t.Errorf("decode durable acceptance: %v", err)
-				http.Error(w, "invalid acceptance", http.StatusBadRequest)
-				return
-			}
-			if in.ClaimID != "12345678-1234-4234-8234-123456789abc" || in.AcceptanceID == "" || in.AcceptedAt == "" {
-				t.Errorf("invalid durable acceptance: %#v", in)
-			}
-			configBytes, err := os.ReadFile(configPath)
-			if err != nil {
-				t.Errorf("Agent acceptance was not persisted before Server request: %v", err)
-			} else {
-				var saved Config
-				if err := json.Unmarshal(configBytes, &saved); err != nil {
-					t.Errorf("decode durable acceptance journal: %v", err)
-				} else if saved.PendingJob == nil || saved.PendingJob.Phase != "received" ||
-					saved.PendingJob.AcceptanceID != in.AcceptanceID || saved.PendingJob.AcceptedAt != in.AcceptedAt {
-					t.Errorf("Agent did not persist exact acceptance before sending it: %#v", saved.PendingJob)
-				}
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status": "accepted", "acceptance_id": in.AcceptanceID, "accepted_at": in.AcceptedAt,
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/33333333-3333-4333-8333-333333333333/inventory":
-			t.Error("inventory upload unexpectedly used HTTPS")
-			http.Error(w, "HTTPS inventory is disabled", http.StatusGone)
-		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/jobs/") &&
-			(strings.HasSuffix(r.URL.Path, "/progress") || strings.HasSuffix(r.URL.Path, "/result")):
-			t.Errorf("Agent Job progress/result unexpectedly used HTTPS: %s", r.URL.Path)
-			http.Error(w, "Job delivery must use NATS", http.StatusGone)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
 
 	client := &Client{
 		cfg: Config{
-			ServerURL: server.URL,
 			DeviceID: "33333333-3333-4333-8333-333333333333",
 			DeviceToken: "33333333-3333-4333-8333-333333333333-token",
 			IntervalSeconds: 30,
 			InventoryIntervalSeconds: 900,
 		},
-		http: server.Client(),
 		configPath: configPath,
 		deviceHeartbeatNATSOverride: acceptTestDeviceHeartbeat,
-		jobAcceptanceNATSOverride: acceptJobAcceptanceOverHTTPSForTest,
+
+		jobAcceptanceNATSOverride: func(_ context.Context, _ *Client, pending *PendingJob) error {
+			if pending == nil || pending.ClaimID != "12345678-1234-4234-8234-123456789abc" ||
+				pending.AcceptanceID == "" || pending.AcceptedAt == "" {
+				t.Errorf("invalid durable NATS acceptance: %#v", pending)
+				return errors.New("invalid NATS acceptance")
+			}
+			configBytes, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Errorf("Agent acceptance was not persisted before NATS request: %v", err)
+				return err
+			}
+			var saved Config
+			if err := json.Unmarshal(configBytes, &saved); err != nil {
+				t.Errorf("decode durable acceptance journal: %v", err)
+				return err
+			}
+			if saved.PendingJob == nil || saved.PendingJob.Phase != "received" ||
+				saved.PendingJob.AcceptanceID != pending.AcceptanceID ||
+				saved.PendingJob.AcceptedAt != pending.AcceptedAt {
+				t.Errorf("Agent did not persist exact acceptance before NATS request: %#v", saved.PendingJob)
+				return errors.New("acceptance was not durably persisted")
+			}
+			return nil
+		},
 		jobClaimNATSOverride: func(_ context.Context, _ *Client) (*PendingJob, error) {
 			return &PendingJob{
 				ID: "22222222-2222-4222-8222-222222222222",

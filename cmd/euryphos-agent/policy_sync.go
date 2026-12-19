@@ -238,9 +238,8 @@ func (c *Client) syncPoliciesNATS(ctx context.Context) error {
 		return errors.New("Agent NATS Policy sync response correlation does not match the request")
 	}
 	if !snapshot.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: snapshot.HTTPStatus,
-			Path:       "/api/v1/policy-sync",
 			Code:       snapshot.Error,
 		}
 	}
