@@ -24,7 +24,8 @@ pass() {
   fail "required Agent source or installer files are missing"
 
 mapfile -d '' production_go_files < <(
-  find "$AGENT_SOURCE" -type f -name '*.go' ! -name '*_test.go' -print0
+  find "$REPO_ROOT" -type f -name '*.go' ! -name '*_test.go' \
+    ! -path "$REPO_ROOT/.git/*" ! -path "$REPO_ROOT/vendor/*" -print0
 )
 (( ${#production_go_files[@]} > 0 )) || fail "no production Agent Go source files were found"
 
