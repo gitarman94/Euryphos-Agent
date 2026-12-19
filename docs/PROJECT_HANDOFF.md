@@ -411,3 +411,15 @@ PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) source/test head 
 The exact project dependency graph passes 29/29 and the govulncheck dependency graph passes 6/6. Syft's scanner graph contains 297 modules with 11 denied; Grant's contains 268 modules with the same 11 denied. The denied set is ten exact MPL-2.0 modules and `howett.net/plist@v1.0.1` with BSD-2-Clause-Views. Inventory parity tests pass; this is not an empty or inconsistent SBOM. The upstream Syft v1.58.0 and Grant v0.8.1 manifests were checked on 2026-12-19; both retain the same denied module versions. No full inventory-, checksum-, provenance-, build- and license-verified alternative scanner/toolchain is available yet.
 
 **Disposition:** preserve the strict Agent DEC-086 allow-list. Do not add license allowances, package ignores, false license reclassification or an incomplete scanner inventory. Keep PR #86 draft/open while the required scanner gate is red. Resolution requires a compliant scanner/toolchain demonstrated through the complete pipeline or explicit owner disposition. Agent runtime, identity, transport, installer and SSH code remain unchanged; Agent remains SSH-free.
+
+## Agent PR #86 documentation reconciliation and exact-head result — 2026-12-19
+
+PR #86's branch handoff was reconciled with current Agent `main` after GitHub reported a non-mergeable documentation conflict. The base/main handoff text is preserved; PR-specific scanner inventory, immutable exact-version source evidence and prior exact-head validation history are retained as separate sections. The resulting branch head `2a2dc56cf3f559adfa4228a1b610ddd5a246bffb` is documentation-only; GitHub reports the PR mergeable/clean.
+
+Exact-head push validation [#50481658639](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481658639) and PR validation [#50481662685](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481662685) completed:
+- Agent `validate` passed on both runs, including Go tests/vet, module inventory regression tests, NATS bootstrap integration and Linux/Windows/macOS cross-builds.
+- `windows-process-tree` passed on both runs.
+- `supply-chain` failed on both runs solely at the strict DEC-086 scanner license checks. The project graph is 29/29 allowed, govulncheck is 6/6 allowed, and Syft/Grant report the same 11 denied scanner modules (ten MPL-2.0 and one BSD-2-Clause-Views).
+- Latest retained scanner report is push artifact [17307367194](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50481658639/artifacts/17307367194).
+
+No Agent runtime, identity, transport, installer, credential or SSH source changed. DEC-086 remains unchanged, with no package ignores or new license allowances. PR #86 remains draft/open and must not merge until a compliant checksum/SBOM/provenance-verified scanner/toolchain passes or the owner explicitly changes the policy. This does not alter Server P0-A or #22-before-#53 dependency order.
