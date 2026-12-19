@@ -50,6 +50,8 @@ assert_no_match() {
 # insecure-HTTP configuration surface, or construct an HTTP client/request.
 assert_no_match   "retired Agent HTTPS configuration and request symbols"   '(^|[^[:alnum:]_])(ServerURL|AgentAPIURL|ServerCAFile|AllowInsecureHTTP|validateServerURL|newHTTPClient|newHTTPClientWithRoots|newHTTPClientWithCAFile|newDeviceMTLSHTTPClient|requestBase)([^[:alnum:]_]|$)'   "${production_go_files[@]}"
 
+assert_no_match   "net/http imports in production Agent code" '"net/http"'   "${production_go_files[@]}"
+
 assert_no_match   "outbound HTTP client/request APIs"   'http\.(Client|NewRequest|NewRequestWithContext|DefaultClient|Post|PostForm|Get|Head|Put|Delete)([^[:alnum:]_]|$)'   "${production_go_files[@]}"
 
 # A legacy setting may be recognized only to reject it or remove it during
