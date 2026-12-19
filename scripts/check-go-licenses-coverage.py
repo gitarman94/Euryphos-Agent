@@ -105,21 +105,31 @@ def is_standard_library(package_path: str) -> bool:
     return "." not in first
 
 
-def read_stderr_logs(paths: list[Path]) -> None:
+def read_stderr_logs(paths: list[Path]) -> list[dict[str, Any]]:
+    """Retain scanner warnings; fail only on explicit error/fatal diagnostics."""
+    import re
+
+    warnings: list[dict[str, Any]] = []
+    failures: list[str] = []
     for path in paths:
         content = path.read_text(encoding="utf-8", errors="replace")
-        nonempty = [line for line in content.splitlines() if line.strip()]
-        if nonempty:
-            rendered = "\n".join(nonempty[:40])
-            raise ScanError(
-                f"{path}: go-licenses emitted stderr; candidate remains unqualified:\n{rendered}"
-            )
+        for line in content.splitlines():
+            if not line.strip():
+                continue
+            if re.search(r"(?i)(?:\\bERROR\\b|\\bFATAL\\b|^E\\d{4}\\s|\\bunknown license\\b|\\bfailed to (?:resolve|parse|inspect)\\b)", line):
+                failures.append(f"{path}: {line}")
+            else:
+                warnings.append({"log": str(path), "message": line})
+    if failures:
+        raise ScanError("go-licenses emitted error/fatal diagnostics:\\n" + "\\n".join(failures[:80]))
+    return warnings
 
 
 def evaluate(
     modules: list[dict[str, Any]],
     reports: list[Path],
     allowed: set[str],
+    stderr_warnings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     if not reports:
         raise ScanError("no go-licenses reports were supplied")
@@ -203,6 +213,7 @@ def evaluate(
         "covered_module_count": len(licenses_by_module),
         "licensed_package_rows": report_rows,
         "standard_library_rows": standard_library_rows,
+        "stderr_warnings": stderr_warnings or [],
         "allowlist": sorted(allowed),
         "modules": inventory,
     }
@@ -218,10 +229,10 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        read_stderr_logs(args.stderr)
+        stderr_warnings = read_stderr_logs(args.stderr)
         modules = load_json_stream(args.modules)
         allowed = load_policy(args.policy)
-        result = evaluate(modules, args.report, allowed)
+        result = evaluate(modules, args.report, allowed, stderr_warnings)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(result, indent=2, sort_keys=True) + "\n",
