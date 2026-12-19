@@ -39,21 +39,21 @@ class CoverageTests(unittest.TestCase):
     def test_policy_requires_known_licenses_and_no_ignores(self) -> None:
         policy = self.root / "policy.yaml"
         policy.write_text(
-            "allow:\\n  - Apache-2.0\\n  - MIT\\n"
-            "require-license: true\\nrequire-known-license: true\\nignore-packages: []\\n",
+            "allow:\n  - Apache-2.0\n  - MIT\n"
+            "require-license: true\nrequire-known-license: true\nignore-packages: []\n",
             encoding="utf-8",
         )
         self.assertEqual(MODULE.load_policy(policy), {"Apache-2.0", "MIT"})
         policy.write_text(
-            "allow:\\n  - MIT\\n"
-            "require-license: true\\nrequire-known-license: true\\nignore-packages: [example.com/ignored]\\n",
+            "allow:\n  - MIT\n"
+            "require-license: true\nrequire-known-license: true\nignore-packages: [example.com/ignored]\n",
             encoding="utf-8",
         )
         with self.assertRaisesRegex(MODULE.ScanError, "ignores are not permitted"):
             MODULE.load_policy(policy)
         policy.write_text(
-            "allow:\\n  - MIT\\n"
-            "require-license: true\\nrequire-known-license: false\\nignore-packages: []\\n",
+            "allow:\n  - MIT\n"
+            "require-license: true\nrequire-known-license: false\nignore-packages: []\n",
             encoding="utf-8",
         )
         with self.assertRaisesRegex(MODULE.ScanError, "known license"):
