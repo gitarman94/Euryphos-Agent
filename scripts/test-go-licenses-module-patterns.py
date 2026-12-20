@@ -20,7 +20,7 @@ class ModulePatternTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             inventory = Path(td) / "modules.jsonl"
             inventory.write_text(
-                "".join(json.dumps(record) + "\\n" for record in records),
+                "".join(json.dumps(record) + "\n" for record in records),
                 encoding="utf-8",
             )
             return MODULE.read_modules(inventory)
@@ -71,8 +71,8 @@ class ModulePatternTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             inventory = Path(td) / "modules.jsonl"
             inventory.write_text(
-                json.dumps({"Path": "example.com/z", "Version": "v1.0.0"}) + "\\n"
-                + json.dumps({"Path": "example.com/root", "Version": "", "Main": True}) + "\\n"
+                json.dumps({"Path": "example.com/z", "Version": "v1.0.0"}) + "\n"
+                + json.dumps({"Path": "example.com/root", "Version": "", "Main": True}) + "\n"
                 + json.dumps({"Path": "example.com/a", "Version": "v2.0.0"}),
                 encoding="utf-8",
             )
