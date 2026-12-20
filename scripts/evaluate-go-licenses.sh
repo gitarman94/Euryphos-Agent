@@ -14,8 +14,29 @@ command -v go >/dev/null || { echo "go is required" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/euryphos-go-licenses.XXXXXXXX")"
+cleanup_tmp() {
+  local status=$?
+  local cleanup_error=0
+  local cache="${tmp}/scanner-module-cache"
+  trap - EXIT
+
+  # Go's module cache deliberately makes extracted module directories read-only.
+  # Restore write permission on directories only, inside this script's private
+  # mktemp tree, so rm can unlink their contents without changing source files.
+  if [[ -d "$cache" && ! -L "$cache" ]]; then
+    find "$cache" -type d -exec chmod u+rwx {} + || cleanup_error=1
+  fi
+  if [[ -d "$tmp" && ! -L "$tmp" ]]; then
+    rm -rf -- "$tmp" || cleanup_error=1
+  fi
+  if [[ "$cleanup_error" -ne 0 ]]; then
+    echo "WARNING: could not completely remove the isolated go-licenses temporary cache" >&2
+    [[ "$status" -ne 0 ]] || status=1
+  fi
+  return "$status"
+}
+trap cleanup_tmp EXIT
 export GOBIN="$TOOLS_DIR/bin"
 mkdir -p "$GOBIN"
 
