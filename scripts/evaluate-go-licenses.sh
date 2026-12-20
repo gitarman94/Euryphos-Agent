@@ -5,7 +5,25 @@
 set -Eeuo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-OUTPUT_DIR="${OUTPUT_DIR:-${ROOT}/artifacts/go-licenses-evaluation}"
+OUTPUT_DIR="${OUTPUT_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/euryphos-go-licenses-evaluation}"
+# Keep candidate binaries/reports outside the source tree. The product SBOM
+# scans the repository directory; placing a scanner binary under ROOT would
+# silently add the scanner and its own dependencies to the Agent product SBOM.
+ROOT_REAL="$(realpath -m "$ROOT")"
+OUTPUT_DIR="$(realpath -m "$OUTPUT_DIR")"
+case "$OUTPUT_DIR/" in
+  "$ROOT_REAL/"*)
+    echo "go-licenses evaluation output must be outside the repository source tree" >&2
+    exit 1
+    ;;
+esac
+case "$ROOT_REAL/" in
+  "$OUTPUT_DIR/"*)
+    echo "go-licenses evaluation output must not contain the repository source tree" >&2
+    exit 1
+    ;;
+esac
+
 TOOLS_DIR="${OUTPUT_DIR}/tools"
 REPORTS_DIR="${OUTPUT_DIR}/reports"
 mkdir -p "$TOOLS_DIR" "$REPORTS_DIR"
