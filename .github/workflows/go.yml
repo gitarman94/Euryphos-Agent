@@ -47,10 +47,13 @@ jobs:
           bash -n scripts/ci-sbom.sh
           bash -n scripts/evaluate-go-licenses.sh
           bash -n scripts/test-evaluate-go-licenses-isolation.sh
-          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py
+          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py scripts/go-licenses-module-patterns.py scripts/test-go-licenses-module-patterns.py
 
       - name: Test fail-closed go-licenses coverage evaluator
         run: python3 scripts/test-check-go-licenses-coverage.py
+
+      - name: Test full-module go-licenses package pattern generation
+        run: python3 scripts/test-go-licenses-module-patterns.py
 
       - name: Exercise supply-chain manifest and inventory regressions
         run: bash scripts/test-ci-sbom.sh

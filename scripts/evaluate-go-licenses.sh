@@ -135,12 +135,24 @@ while offset < len(raw):
 )
 PY
 
+  python3 "${ROOT}/scripts/go-licenses-module-patterns.py" \
+    --modules "${target_dir}/modules.jsonl" \
+    --output "${target_dir}/module-package-patterns.txt"
+  mapfile -t module_patterns < "${target_dir}/module-package-patterns.txt"
+  if [[ "${#module_patterns[@]}" -eq 0 ]]; then
+    echo "Selected module graph generated no go-licenses package patterns for ${name} (${goos}/${goarch})" >&2
+    exit 1
+  fi
+
+  # ./... covers the current project's own packages. Explicit module patterns
+  # also load every package tree in every selected dependency module, including
+  # indirect/test/tool modules not imported by the Agent's production package.
   (
     cd "$source"
     if [[ -n "$module_cache" ]]; then
-      GOMODCACHE="$module_cache" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+      GOMODCACHE="$module_cache" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./... "${module_patterns[@]}"
     else
-      GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+      GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./... "${module_patterns[@]}"
     fi
   ) > "${target_dir}/licenses.csv" 2> "${target_dir}/go-licenses.stderr"
 
