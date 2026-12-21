@@ -171,9 +171,6 @@ Check file paths against current main before relying on this map.
 
 Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
 
-
-Regression tests are required with every change. Do not claim a test boundary higher than the evidence obtained.
-
 ## Owner-approved Certificate Recovery Safe Mode requirement
 
 The Agent must not be permanently orphaned when its device certificate expires or is confirmed revoked. It enters persistent Safe Mode, loses normal management authority and retains only an independently authenticated, narrowly scoped recovery channel. The failed/revoked certificate cannot be the sole credential for recovery.
