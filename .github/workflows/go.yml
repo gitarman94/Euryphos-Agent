@@ -43,7 +43,20 @@ jobs:
         run: sudo bash scripts/test-installer.sh
 
       - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
+        run: |
+          bash -n scripts/ci-sbom.sh
+          bash -n scripts/evaluate-go-licenses.sh
+          bash -n scripts/test-evaluate-go-licenses-isolation.sh
+          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py scripts/go-licenses-module-patterns.py scripts/test-go-licenses-module-patterns.py
+
+      - name: Test fail-closed go-licenses coverage evaluator
+        run: python3 scripts/test-check-go-licenses-coverage.py
+
+      - name: Test full-module go-licenses package pattern generation
+        run: python3 scripts/test-go-licenses-module-patterns.py
+
+      - name: Exercise supply-chain manifest and inventory regressions
+        run: bash scripts/test-ci-sbom.sh
       - name: Verify agent transport security contract
         shell: bash
         run: |
@@ -204,8 +217,23 @@ jobs:
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
 
-      - name: Check supply-chain script syntax
-        run: bash -n scripts/ci-sbom.sh
+      - name: Check supply-chain script and candidate syntax
+        run: |
+          bash -n scripts/ci-sbom.sh
+          bash -n scripts/evaluate-go-licenses.sh
+          python3 -m py_compile scripts/check-go-licenses-coverage.py scripts/test-check-go-licenses-coverage.py
+
+      - name: Test fail-closed go-licenses coverage evaluator
+        run: python3 scripts/test-check-go-licenses-coverage.py
+
+      - name: Test go-licenses diagnostic output isolation
+        run: bash scripts/test-evaluate-go-licenses-isolation.sh
+
+      - name: Evaluate pinned go-licenses candidate (diagnostic only; DEC-086 gate unchanged)
+        continue-on-error: true
+        env:
+          OUTPUT_DIR: ${{ runner.temp }}/euryphos-go-licenses-evaluation
+        run: bash scripts/evaluate-go-licenses.sh
 
       - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
         run: bash scripts/ci-sbom.sh
@@ -216,5 +244,14 @@ jobs:
         with:
           name: euryphos-agent-supply-chain
           path: artifacts/supply-chain/
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Retain go-licenses diagnostic candidate reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-go-licenses-evaluation
+          path: ${{ runner.temp }}/euryphos-go-licenses-evaluation/
           if-no-files-found: warn
           retention-days: 90
