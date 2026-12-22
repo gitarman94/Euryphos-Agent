@@ -1,0 +1,12 @@
+{
+    "scope":  "agent-baseline",
+    "baseSHA":  "23658c320f33d19acd055c323b9b533d9aa73e99",
+    "overlayPaths":  [
+
+                     ],
+    "excludedPrivateDocumentation":  [
+
+                                     ],
+    "transferSHA256":  "4f926d540b560d7ce314c8379089f3967f71f7cb6a0dab30930bc9e1fcb785eb",
+    "acceptedPackage":  false
+}
