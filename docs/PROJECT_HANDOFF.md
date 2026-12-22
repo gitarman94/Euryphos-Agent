@@ -6,13 +6,37 @@ queue: Server docs/IMPLEMENTATION_BACKLOG.md; Server AGENTS.md applies.
 
 ## Single next action
 
-Obtain explicit scanner-license disposition or approval/review of a complete
-isolated metadata-scanning design with exact module/version inventory. Do not
-relax DEC-086, omit packages, tidy dependencies or infer acceptance from older
-main CI. Native executor/publication are no longer blockers.
+Obtain independent review of the validated current-main CRL pair Server #196 /
+Agent #89 before separately authorized integration; then reconcile serialization/runtime/
+heartbeat candidates. Scanner work still requires explicit license disposition
+or approval/review of a complete exact-module/version alternative. Do not relax
+DEC-086, omit packages, tidy dependencies or infer acceptance from older main CI.
 
 ## Exact source / validation
 
+- Agent #89 `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`, Server #196
+  `b75e6b7413416cd3cdb7975ab573b32c35330bf3`, both draft/open. Agent push
+  51101283273 passes; [paired native run 51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219)
+  passes: all 13 command exits zero, four new CRL tests x10, both focused/full
+  suites and vet, four dedicated pinned-NATS tests without skips on Linux amd64 /
+  Go 1.27.5. Ordinary suites skip fixture-dependent NATS/OpenSSH/host tests;
+  this does not qualify hosts. Missing/future/signature-invalid consumer tests
+  use surviving NATS-named support, not retired HTTP fixtures. Zero existing
+  test removals (Server 737 -> 739, Agent 194 -> 195); receipt/restart tests and
+  module files unchanged. Shared natsclient x10/vet passes locally; Linux test
+  binaries cross-compile only. Windows CA/heartbeat failures remain separate.
+  No Agent runtime/age/session/license change or acceptance of prior candidates.
+  Source/evidence: `C:\Users\mlcopela\AppData\Local\Temp\1\euryphos-crl-consumers-20261222`.
+  [Artifact 17566206500](https://github.com/gitarman94/Euryphos/actions/runs/51101299219/artifacts/17566206500)
+  downloaded; 108 evidence hashes, package/unpacked manifests and unchanged-source
+  checks verified. ZIP SHA-256
+  `de9f7b6926d3cd4b002f54906add44160c058aa02411d5468b8ef25e46afcf39`;
+  inner Agent tar `27d31af0c8c1197dee544a3cb8ba49667b5c3fd7ad5e229f8a396163156e8ffb`.
+  Expires 2027-01-21T15:54:50Z. **TEST CANDIDATE ONLY, NOT POLICY ACCEPTED,
+  NOT A RELEASE.** Actual unpacked binary exercised by Server lifecycle tests.
+  All 24 Server / 6 Agent exact-head checks pass; independent reviews absent.
+  Durable evidence: [Agent #89](https://github.com/gitarman94/Euryphos-Agent/pull/89#issuecomment-7957828770)
+  and [Server #196](https://github.com/gitarman94/Euryphos/pull/196#issuecomment-7957828251).
 - Main unchanged `23658c320f33d19acd055c323b9b533d9aa73e99`; #86 draft/open
   `0b7dd9741caf5547f2fc70eb64e50f69c0c93adc` still four successful/two failed
   checks. Original scanner/runtime worktrees and untracked implementation files
