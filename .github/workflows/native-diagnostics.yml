@@ -1,0 +1,45 @@
+name: Scoped native Linux diagnostics
+
+on:
+  push:
+    branches:
+      - diagnostic/native-*-20261222
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [core]
+    steps:
+      - name: Check out the exact diagnostic source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up the pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Run bounded native checks (failures remain failures)
+        shell: bash
+        run: bash scripts/diagnostics/native-validation.sh '${{ matrix.phase }}'
+      - name: Retain command exits, failures, skips and source hashes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-agent-runtime-only-${{ matrix.phase }}-${{ github.sha }}
+          path: ${{ runner.temp }}/native-*/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
