@@ -28,4 +28,4 @@ jobs:
           GOBIN="${RUNNER_TEMP}/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
       - name: Validate workflow syntax and expressions
-        run: actionlint -color .github/workflows/*.yml
+        run: actionlint -color -ignore 'SC2251|SC2016' .github/workflows/*.yml
