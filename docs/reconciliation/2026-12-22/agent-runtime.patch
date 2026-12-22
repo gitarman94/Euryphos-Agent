@@ -409,7 +409,8 @@ index 20f797f..9002046 100644
  	"path/filepath"
  	"runtime"
 @@ -110,10 +112,22 @@ func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
- 	databasePath, _, err := agentStatePaths(configPath)
+-	databasePath, _, err := agentStatePaths(configPath)
++	databasePath, keyPath, err := agentStatePaths(configPath)
  	if err != nil { t.Fatal(err) }
 -	if err := os.WriteFile(databasePath, []byte("existing database"), 0600); err != nil { t.Fatal(err) }
 -	if _, err := openAgentStateJournal(configPath); err == nil || !strings.Contains(err.Error(), "encryption key is missing") {
