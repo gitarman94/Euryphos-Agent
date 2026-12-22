@@ -6,14 +6,31 @@ queue: Server docs/IMPLEMENTATION_BACKLOG.md; Server AGENTS.md applies.
 
 ## Single next action
 
-Obtain independent review of the validated current-main CRL pair Server #196 /
-Agent #89 before separately authorized integration; then reconcile serialization/runtime/
-heartbeat candidates. Scanner work still requires explicit license disposition
+Obtain independent review in dependency order: unchanged Server #196 / Agent #89,
+then stacked Server #197, before separately authorized integration. Runtime/heartbeat
+scopes remain separate. Scanner work still requires explicit license disposition
 or approval/review of a complete exact-module/version alternative. Do not relax
 DEC-086, omit packages, tidy dependencies or infer acceptance from older main CI.
 
 ## Exact source / validation
 
+- Server-only serialization draft #197 `3997625ae059817fc6aa6c8944d90c77be50994a`
+  is stacked on unchanged #196 and pins unchanged Agent #89. Protected CRL lock/tests
+  and revoked-Master new-session regression retain the current receipt/restart
+  lifecycle and #194/#87 boundaries. Exact-pair native run
+  [51108012615](https://github.com/gitarman94/Euryphos/actions/runs/51108012615)
+  passes: all 14 commands zero, six protected-store tests x10, four consumer tests
+  x10, both focused/full suites/vet and four live tests plus Master new-session
+  subtest without skips. Ordinary fixture/host skips are not qualification.
+  Artifact 17567647621 verified against ZIP digest, 114 evidence hashes,
+  package/unpacked manifests and unchanged-source records. ZIP SHA-256
+  `f23470f693fc7c73481860f2320549e327a0e479d686ca7d38e2460e01d3b38b`;
+  inner Agent tar `da91271cb5efff958c8bfe88fdfca1430db53a18d6ff32ce2de53e83a7afc3df`.
+  Linux amd64/Go 1.27.5; expires 2027-01-21T16:23:42Z. **TEST CANDIDATE ONLY,
+  NOT POLICY ACCEPTED, NOT A RELEASE.** No Agent product, module, freshness or
+  established-session policy changes. Prior docs run 51103570414 passed at
+  `2d16209a29d8a27dbe2608047f3d6acaeb9b9d12`.
+  Durable [paired evidence](https://github.com/gitarman94/Euryphos-Agent/pull/89#issuecomment-7958675269).
 - Agent #89 `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`, Server #196
   `b75e6b7413416cd3cdb7975ab573b32c35330bf3`, both draft/open. Agent push
   51101283273 passes; [paired native run 51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219)
