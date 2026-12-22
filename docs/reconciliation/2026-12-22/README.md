@@ -22,3 +22,16 @@ The runtime patch is an earlier scoped candidate. The current Agent [PR #90](htt
 - The machine-specific absolute paths from the source transfer have been redacted in the preserved audit record.
 
 See [RECONCILIATION.md](RECONCILIATION.md), [VALIDATION-AUDIT.json](VALIDATION-AUDIT.json), and the per-scope result/hash records. The patches do not change license policy, transport architecture, identity or release state.
+
+
+## Preserved validation artifacts
+
+- `VALIDATION-AUDIT-SUMMARY.md`: outcome matrix and limits.
+- `validation-runtime.json`, `validation-heartbeat.json`, `validation-combined.json`, `validation-overlap.json`: per-copy structured validation audit, including failed tests and skips.
+- `evidence-combined-RESULT.json`, `evidence-heartbeat-RESULT.json`, `evidence-overlap-RESULT.json`: concise outcomes.
+- Corresponding `evidence-*-SHA256.json`: checksums for the original run evidence files.
+- `ORIGINAL-CANDIDATE-HASHES.json`: hashes of the nine transferred source files with machine-specific absolute paths removed.
+- `TRANSFER-VALIDATION.json`: transfer-level validation/approval record.
+- `agent-runtime.patch` and `agent-heartbeat.patch`: original separate source patches.
+
+The raw Git metadata, duplicate full repository checkouts, and CRLF-only copies were not imported as source because they are not product changes and contain machine-specific paths. Their substantive changed files are represented by the exact patches and candidate source hashes above.
