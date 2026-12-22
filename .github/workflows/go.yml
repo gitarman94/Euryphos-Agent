@@ -188,6 +188,9 @@ jobs:
       - name: Test Windows Force Cancel process-tree termination
         run: go test ./cmd/euryphos-agent -run 'TestRunManagedProcess.*(ForceCancel|NaturalExit).*' -count=1 -v
 
+      - name: Test Windows broker trust DACLs and missing state key
+        run: go test ./cmd/euryphos-agent -run '^(TestBrokerCA|TestNewAgentNATSTLSConfig|TestAgentNATSTLS|TestLoadDedicatedBrokerCA|TestAgentStateDatabaseWithoutKey)' -count=1 -v
+
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45
