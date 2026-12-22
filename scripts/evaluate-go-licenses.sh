@@ -176,14 +176,21 @@ scan_tree() {
   local dependency_report="${target_dir}/dependency-licenses.csv"
   local project_stderr="${target_dir}/project-go-licenses.stderr"
   local dependency_stderr="${target_dir}/dependency-go-licenses.stderr"
+  local project_scan_args=()
+  # Agent test imports are part of the product's policy inventory. The scanner
+  # tool itself is an evaluation tool: inventory its production packages and
+  # selected dependencies, not its own upstream test tree.
+  if [[ "$name" == "agent" ]]; then
+    project_scan_args+=(--include_tests)
+  fi
   : > "$project_report"
   : > "$project_stderr"
   (
     cd "$source"
     if [[ -n "$module_cache" ]]; then
-      GOMODCACHE="$module_cache" GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+      GOMODCACHE="$module_cache" GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report "${project_scan_args[@]}" ./...
     else
-      GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
+      GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report "${project_scan_args[@]}" ./...
     fi
   ) > "$project_report" 2> "$project_stderr"
   (
