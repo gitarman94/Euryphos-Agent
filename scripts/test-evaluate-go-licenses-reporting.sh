@@ -121,10 +121,11 @@ SH
 chmod +x "$TEST_TOOLS/"*
 
 run_evaluation() {
-  set +e
-  OUTPUT_DIR="$output" bash "$fixture/scripts/evaluate-go-licenses.sh" > "$log" 2>&1
-  status=$?
-  set -e
+  if OUTPUT_DIR="$output" bash "$fixture/scripts/evaluate-go-licenses.sh" > "$log" 2>&1; then
+    status=0
+  else
+    status=$?
+  fi
 }
 
 for failure in module package patterns scanner scanner-self coverage empty-coverage none; do
