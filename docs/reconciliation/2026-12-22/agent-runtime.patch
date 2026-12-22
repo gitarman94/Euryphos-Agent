@@ -1,0 +1,431 @@
+diff --git a/.github/workflows/go.yml b/.github/workflows/go.yml
+index a145c0d..f590c4c 100644
+--- a/.github/workflows/go.yml
++++ b/.github/workflows/go.yml
+@@ -188,6 +188,9 @@ jobs:
+       - name: Test Windows Force Cancel process-tree termination
+         run: go test ./cmd/euryphos-agent -run 'TestRunManagedProcess.*(ForceCancel|NaturalExit).*' -count=1 -v
+ 
++      - name: Test Windows broker trust DACLs and missing state key
++        run: go test ./cmd/euryphos-agent -run '^(TestBrokerCA|TestNewAgentNATSTLSConfig|TestAgentNATSTLS|TestLoadDedicatedBrokerCA|TestAgentStateDatabaseWithoutKey)' -count=1 -v
++
+   supply-chain:
+     runs-on: ubuntu-latest
+     timeout-minutes: 45
+diff --git a/cmd/euryphos-agent/broker_ca_permissions_unix.go b/cmd/euryphos-agent/broker_ca_permissions_unix.go
+new file mode 100644
+index 0000000..a9ef7fb
+--- /dev/null
++++ b/cmd/euryphos-agent/broker_ca_permissions_unix.go
+@@ -0,0 +1,15 @@
++//go:build !windows
++
++package main
++
++import (
++	"errors"
++	"os"
++)
++
++func validateBrokerCAFilePermissions(_ *os.File, info os.FileInfo) error {
++	if info.Mode().Perm()&0022 != 0 {
++		return errors.New("dedicated NATS broker CA bundle must not be group-writable or world-writable")
++	}
++	return nil
++}
+diff --git a/cmd/euryphos-agent/broker_ca_permissions_unix_test.go b/cmd/euryphos-agent/broker_ca_permissions_unix_test.go
+new file mode 100644
+index 0000000..276969b
+--- /dev/null
++++ b/cmd/euryphos-agent/broker_ca_permissions_unix_test.go
+@@ -0,0 +1,29 @@
++//go:build !windows
++
++package main
++
++import (
++	"os"
++	"testing"
++)
++
++func makeBrokerCATestFileUntrusted(t *testing.T, path string) {
++	t.Helper()
++	if err := os.Chmod(path, 0666); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestBrokerCAFileUnixPermissions(t *testing.T) {
++	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
++	path := writeBrokerCAFile(t, fixture.rootPEM)
++	for _, mode := range []os.FileMode{0600, 0644, 0620, 0602, 0666} {
++		if err := os.Chmod(path, mode); err != nil {
++			t.Fatal(err)
++		}
++		_, err := loadDedicatedBrokerCAPool(path)
++		if accepted := mode.Perm()&0022 == 0; (err == nil) != accepted {
++			t.Fatalf("mode %o acceptance = %v, want %v: %v", mode, err == nil, accepted, err)
++		}
++	}
++}
+diff --git a/cmd/euryphos-agent/broker_ca_permissions_windows.go b/cmd/euryphos-agent/broker_ca_permissions_windows.go
+new file mode 100644
+index 0000000..e2fecf3
+--- /dev/null
++++ b/cmd/euryphos-agent/broker_ca_permissions_windows.go
+@@ -0,0 +1,82 @@
++//go:build windows
++
++package main
++
++import (
++	"errors"
++	"fmt"
++	"os"
++	"runtime"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++func validateBrokerCAFilePermissions(file *os.File, _ os.FileInfo) error {
++	// Inspect the opened object, not its path, so a rename cannot substitute a
++	// different descriptor between the identity check and the certificate read.
++	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT,
++		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		return fmt.Errorf("inspect dedicated NATS broker CA security descriptor: %w", err)
++	}
++	user, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		return fmt.Errorf("identify dedicated NATS broker CA reader: %w", err)
++	}
++	return validateBrokerCASecurityDescriptor(sd, user.User.Sid)
++}
++
++func validateBrokerCASecurityDescriptor(sd *windows.SECURITY_DESCRIPTOR, identity *windows.SID) error {
++	if sd == nil || !sd.IsValid() || identity == nil || !identity.IsValid() {
++		return errors.New("dedicated NATS broker CA security descriptor or reader identity is invalid")
++	}
++	// ACE SID pointers refer into sd's Go-owned backing allocation.
++	defer runtime.KeepAlive(sd)
++	trusted := func(sid *windows.SID) bool {
++		return sid != nil && sid.IsValid() && (windows.EqualSid(sid, identity) ||
++			sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid))
++	}
++	owner, _, err := sd.Owner()
++	if err != nil || !trusted(owner) {
++		return errors.New("dedicated NATS broker CA bundle has an untrusted owner")
++	}
++	dacl, _, err := sd.DACL()
++	if err != nil || dacl == nil {
++		return errors.New("dedicated NATS broker CA bundle requires a non-null DACL")
++	}
++	const mutation = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA |
++		windows.FILE_WRITE_ATTRIBUTES | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER |
++		windows.GENERIC_WRITE | windows.GENERIC_ALL | windows.MAXIMUM_ALLOWED
++	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
++		var ace *windows.ACCESS_ALLOWED_ACE
++		if err := windows.GetAce(dacl, i, &ace); err != nil || ace == nil {
++			return errors.New("dedicated NATS broker CA DACL cannot be inspected")
++		}
++		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
++			continue
++		}
++		switch ace.Header.AceType {
++		case windows.ACCESS_DENIED_ACE_TYPE:
++			// A denial cannot grant mutation. Do not use deny ordering or group
++			// membership to excuse any untrusted allow entry below.
++			continue
++		case windows.ACCESS_ALLOWED_ACE_TYPE:
++			if ace.Header.AceSize < uint16(unsafe.Offsetof(ace.SidStart))+8 {
++				return errors.New("dedicated NATS broker CA DACL contains a malformed allow entry")
++			}
++			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
++			if !sid.IsValid() || uint32(sid.Len())+uint32(unsafe.Offsetof(ace.SidStart)) > uint32(ace.Header.AceSize) {
++				return errors.New("dedicated NATS broker CA DACL contains an invalid SID")
++			}
++			if uint32(ace.Mask)&mutation != 0 && !trusted(sid) {
++				return errors.New("dedicated NATS broker CA bundle grants untrusted write or control access")
++			}
++		default:
++			// Object-specific/conditional ACEs require additional semantics;
++			// reject rather than accidentally treating them as read-only.
++			return errors.New("dedicated NATS broker CA DACL contains an unsupported ACE type")
++		}
++	}
++	return nil
++}
+diff --git a/cmd/euryphos-agent/broker_ca_permissions_windows_test.go b/cmd/euryphos-agent/broker_ca_permissions_windows_test.go
+new file mode 100644
+index 0000000..93e0415
+--- /dev/null
++++ b/cmd/euryphos-agent/broker_ca_permissions_windows_test.go
+@@ -0,0 +1,183 @@
++//go:build windows
++
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"golang.org/x/sys/windows"
++)
++
++func brokerCATestIdentity(t *testing.T) *windows.SID {
++	t.Helper()
++	user, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return user.User.Sid
++}
++
++func TestBrokerCASecurityDescriptor(t *testing.T) {
++	identity := brokerCATestIdentity(t)
++	base := "O:" + identity.String() + "D:P(A;;FA;;;" + identity.String() + ")(A;;FA;;;SY)(A;;FA;;;BA)"
++	cases := []struct {
++		name, sddl string
++		accept     bool
++	}{
++		{"trusted writers", base, true},
++		{"public read", base + "(A;;FR;;;WD)", true},
++		{"SYSTEM owner", "O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", true},
++		{"Administrators owner", "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", true},
++		{"inherited trusted write", base + "(A;ID;FW;;;SY)", true},
++		{"explicit public write", base + "(A;;FW;;;WD)", false},
++		{"inherited public write", base + "(A;ID;FW;;;WD)", false},
++		{"authenticated users write", base + "(A;;FW;;;AU)", false},
++		{"users append", base + "(A;;0x4;;;BU)", false},
++		{"write attributes", base + "(A;;0x100;;;WD)", false},
++		{"write extended attributes", base + "(A;;0x10;;;WD)", false},
++		{"delete", base + "(A;;SD;;;WD)", false},
++		{"write DACL", base + "(A;;WD;;;WD)", false},
++		{"write owner", base + "(A;;WO;;;WD)", false},
++		{"generic write", base + "(A;;GW;;;WD)", false},
++		{"generic all", base + "(A;;GA;;;WD)", false},
++		{"deny does not excuse allow", base + "(D;;FW;;;WD)(A;;FW;;;WD)", false},
++		{"untrusted owner", "O:WDD:P(A;;FA;;;SY)", false},
++		{"null DACL", "O:" + identity.String() + "D:NO_ACCESS_CONTROL", false},
++		{"missing DACL", "O:" + identity.String(), false},
++		{"unknown conditional allow", base + "(XA;;FW;;;WD;(@User.fake == 1))", false},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			sd, err := windows.SecurityDescriptorFromString(tc.sddl)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err := validateBrokerCASecurityDescriptor(sd, identity); (err == nil) != tc.accept {
++				t.Fatalf("descriptor acceptance = %v, want %v: %v", err == nil, tc.accept, err)
++			}
++		})
++	}
++	if err := validateBrokerCASecurityDescriptor(nil, identity); err == nil {
++		t.Fatal("missing descriptor accepted")
++	}
++	sd, err := windows.SecurityDescriptorFromString(base)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := validateBrokerCASecurityDescriptor(sd, nil); err == nil {
++		t.Fatal("missing reader identity accepted")
++	}
++}
++
++func setBrokerCATestDACL(t *testing.T, path, sddl string) {
++	t.Helper()
++	original, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	originalDACL, _, err := original.DACL()
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
++			windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, originalDACL, nil); err != nil {
++			t.Errorf("restore temporary test DACL: %v", err)
++		}
++	})
++	sd, err := windows.SecurityDescriptorFromString(sddl)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dacl, _, err := sd.DACL()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
++		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func makeBrokerCATestFileUntrusted(t *testing.T, path string) {
++	t.Helper()
++	setBrokerCATestDACL(t, path, "D:P(A;;FA;;;"+brokerCATestIdentity(t).String()+")(A;;FA;;;SY)(A;;FA;;;BA)(A;;FW;;;WD)")
++}
++
++func TestBrokerCAFileRejectsActualUntrustedDACL(t *testing.T) {
++	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
++	identity := brokerCATestIdentity(t).String()
++	for _, inherited := range []bool{false, true} {
++		name := "explicit"
++		if inherited {
++			name = "inherited"
++		}
++		t.Run(name, func(t *testing.T) {
++			dir := t.TempDir()
++			path := filepath.Join(dir, "broker-ca.pem")
++			if inherited {
++				setBrokerCATestDACL(t, dir, "D:P(A;OICI;FA;;;"+identity+")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FW;;;WD)")
++			}
++			if err := os.WriteFile(path, fixture.rootPEM, 0600); err != nil {
++				t.Fatal(err)
++			}
++			if !inherited {
++				setBrokerCATestDACL(t, path, "D:P(A;;FA;;;"+identity+")(A;;FA;;;SY)(A;;FA;;;BA)(A;;WD;;;WD)")
++			}
++			if _, err := loadDedicatedBrokerCAPool(path); err == nil || !strings.Contains(err.Error(), "untrusted write or control access") {
++				t.Fatalf("unsafe %s file DACL was not rejected: %v", name, err)
++			}
++		})
++	}
++}
++
++func TestBrokerCAFilePermissionsUseOpenedHandle(t *testing.T) {
++	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
++	trustedPath := writeBrokerCAFile(t, fixture.rootPEM)
++	untrustedPath := writeBrokerCAFile(t, fixture.rootPEM)
++	identity := brokerCATestIdentity(t).String()
++	setBrokerCATestDACL(t, trustedPath, "D:P(A;;FA;;;"+identity+")(A;;FA;;;SY)(A;;FA;;;BA)")
++	makeBrokerCATestFileUntrusted(t, untrustedPath)
++	for _, tc := range []struct {
++		name, openedPath, reportedPath string
++		accept                         bool
++	}{
++		{"trusted handle with untrusted name", trustedPath, untrustedPath, true},
++		{"untrusted handle with trusted name", untrustedPath, trustedPath, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			original, err := os.Open(tc.openedPath)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer original.Close()
++			var handle windows.Handle
++			process := windows.CurrentProcess()
++			if err := windows.DuplicateHandle(process, windows.Handle(original.Fd()), process, &handle, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
++				t.Fatal(err)
++			}
++			// A file's reported name is not its security identity. Give the
++			// duplicate an opposite-trust name to detect path-based inspection.
++			file := os.NewFile(uintptr(handle), tc.reportedPath)
++			if file == nil {
++				_ = windows.CloseHandle(handle)
++				t.Fatal("wrap duplicated broker CA handle")
++			}
++			defer file.Close()
++			info, err := file.Stat()
++			if err != nil {
++				t.Fatal(err)
++			}
++			err = validateBrokerCAFilePermissions(file, info)
++			if (err == nil) != tc.accept {
++				t.Fatalf("opened-handle acceptance = %v, want %v: %v", err == nil, tc.accept, err)
++			}
++			if !tc.accept && !strings.Contains(err.Error(), "untrusted write or control access") {
++				t.Fatalf("expected untrusted DACL rejection, got %v", err)
++			}
++		})
++	}
++}
+diff --git a/cmd/euryphos-agent/nats_transport.go b/cmd/euryphos-agent/nats_transport.go
+index cf503ed..6d37e4f 100644
+--- a/cmd/euryphos-agent/nats_transport.go
++++ b/cmd/euryphos-agent/nats_transport.go
+@@ -188,9 +188,6 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
+ 		linkInfo.Size() <= 0 || linkInfo.Size() > maxBrokerTrustBundleBytes {
+ 		return nil, errors.New("dedicated NATS broker CA bundle must be a bounded regular non-symlink file")
+ 	}
+-	if linkInfo.Mode().Perm()&0022 != 0 {
+-		return nil, errors.New("dedicated NATS broker CA bundle must not be group-writable or world-writable")
+-	}
+ 	file, err := os.Open(path)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("open dedicated NATS broker CA bundle: %w", err)
+@@ -203,6 +200,9 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
+ 	if !os.SameFile(linkInfo, openedInfo) {
+ 		return nil, errors.New("dedicated NATS broker CA bundle changed while being opened")
+ 	}
++	if err := validateBrokerCAFilePermissions(file, openedInfo); err != nil {
++		return nil, err
++	}
+ 	data, err := io.ReadAll(io.LimitReader(file, maxBrokerTrustBundleBytes+1))
+ 	if err != nil {
+ 		return nil, fmt.Errorf("read dedicated NATS broker CA bundle: %w", err)
+diff --git a/cmd/euryphos-agent/nats_transport_test.go b/cmd/euryphos-agent/nats_transport_test.go
+index 6039bad..1cae4d6 100644
+--- a/cmd/euryphos-agent/nats_transport_test.go
++++ b/cmd/euryphos-agent/nats_transport_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"net"
+ 	"os"
++	"runtime"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -442,9 +443,9 @@ func TestAgentNATSInboxSuffixRequiresSessionAndRequestTokens(t *testing.T) {
+ func TestLoadDedicatedBrokerCAPoolRejectsWritableAndNonCAFiles(t *testing.T) {
+ 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
+ 	writable := writeBrokerCAFile(t, fixture.rootPEM)
+-	if err := os.Chmod(writable, 0666); err != nil {
+-		t.Fatal(err)
+-	}
++	if runtime.GOOS == "windows" {
++		makeBrokerCATestFileUntrusted(t, writable)
++	} else if err := os.Chmod(writable, 0666); err != nil { t.Fatal(err) }
+ 	if _, err := loadDedicatedBrokerCAPool(writable); err == nil {
+ 		t.Fatal("world-writable dedicated broker trust bundle was accepted")
+ 	}
+diff --git a/cmd/euryphos-agent/state_journal_test.go b/cmd/euryphos-agent/state_journal_test.go
+index 20f797f..9002046 100644
+--- a/cmd/euryphos-agent/state_journal_test.go
++++ b/cmd/euryphos-agent/state_journal_test.go
+@@ -1,7 +1,9 @@
+ package main
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
++	"errors"
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
+@@ -110,10 +112,22 @@ func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
+ 	databasePath, _, err := agentStatePaths(configPath)
+ 	if err != nil { t.Fatal(err) }
+-	if err := os.WriteFile(databasePath, []byte("existing database"), 0600); err != nil { t.Fatal(err) }
+-	if _, err := openAgentStateJournal(configPath); err == nil || !strings.Contains(err.Error(), "encryption key is missing") {
++	original := []byte("existing database")
++	if err := os.WriteFile(databasePath, original, 0600); err != nil { t.Fatal(err) }
++	expected := "encryption key is missing"
++	if runtime.GOOS == "windows" { expected = "DPAPI key is missing" }
++	journal, err := openAgentStateJournal(configPath)
++	if journal != nil { _ = journal.Close(); t.Fatal("missing state key returned a journal") }
++	if err == nil || !strings.Contains(err.Error(), expected) || !strings.Contains(err.Error(), "refusing to replace the key") {
+ 		t.Fatalf("missing state key did not fail closed: %v", err)
+ 	}
++	if _, err := os.Lstat(keyPath); !errors.Is(err, os.ErrNotExist) { t.Fatalf("replacement state key was created or inaccessible: %v", err) }
++	current, err := os.ReadFile(databasePath)
++	if err != nil { t.Fatal(err) }
++	if !bytes.Equal(original, current) { t.Fatal("existing state database was modified without its key") }
++	entries, err := os.ReadDir(filepath.Dir(databasePath))
++	if err != nil { t.Fatal(err) }
++	if len(entries) != 1 || entries[0].Name() != filepath.Base(databasePath) { t.Fatalf("unexpected state files created: %v", entries) }
