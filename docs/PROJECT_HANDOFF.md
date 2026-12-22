@@ -358,3 +358,14 @@ The new guard and isolated filesystem/NSS regression live only in the Server rep
 
 Server installer candidate is now 4fe52c10b7dce2972b5ccb3f14dee55521326910. The previous candidate's guard regression failed only because the test expected lowercase "reinstall" while the script diagnostic is capitalized; the isolated inventory/NSS cases had passed. The assertion was corrected and final exact-head Server CI is pending. Agent runtime remains untouched.
 
+
+
+## 2026-12-22 Agent source consolidation and OS build model
+
+`Euryphos-Agent` is the single canonical Agent codebase. The separate `Euryphos-Agent-Windows` directory in the incoming ZIP is a Windows-oriented worktree snapshot, not a second product repository. Its unique broker-CA security implementation is already consolidated in Agent PR [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90), on the shared Agent source branch. Do not create a second Windows module/repository or overlay that older worktree over the current Agent source: its scanner scripts and workflow are older than the current Agent branch and would revert newer scanner work.
+
+The product implementation remains common Go source. Build-tagged files are used only where native operating-system APIs differ. For this increment, the common NATS CA loader validates the opened file object and calls a platform adapter: Unix verifies service-identity/root ownership and rejects group/world-writable mode bits; Windows verifies the opened handle's owner and DACL, rejecting untrusted explicit/inherited mutation grants and unsupported ACE forms. The shared Agent transport, local state journal and job lifecycle are not forked by OS. Target builds should be selected with `GOOS`/`GOARCH`; release artifacts may be expanded per OS/architecture without duplicating the Agent implementation.
+
+PR #90 also adds native Windows tests for owner/DACL policy, inherited ACLs, path-versus-handle trust, and missing DPAPI state-key non-mutation, alongside Unix owner/mode checks. Its previously recorded exact-head 6/6 pass is for the prior source head `eebe63c4cf4b148136888aaf69b114a12226a507`; documentation additions require fresh exact-head validation before reporting the updated PR as green. Independent review remains required.
+
+This consolidation does not implement Windows device-certificate identity or certificate-authenticated NATS sessions. Those remain a separate Gate 2 dependency. A successful cross-build or these filesystem-security tests do not establish Windows runtime parity or host qualification.
