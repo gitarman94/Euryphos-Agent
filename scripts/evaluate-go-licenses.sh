@@ -167,17 +167,35 @@ scan_tree() {
     exit 1
   fi
 
-  # ./... covers the current project's own packages. Explicit module patterns
-  # also load every package tree in every selected dependency module, including
-  # indirect/test/tool modules not imported by the Agent's production package.
+  # Include tests for the project being evaluated, but not for every
+  # transitive dependency module. Upstream dependency test imports are not part
+  # of the consuming project's selected package graph and can force go-licenses
+  # to request go.mod changes under -mod=readonly. Evaluate all selected
+  # dependency-module packages separately without their upstream tests.
+  local project_report="${target_dir}/project-licenses.csv"
+  local dependency_report="${target_dir}/dependency-licenses.csv"
+  local project_stderr="${target_dir}/project-go-licenses.stderr"
+  local dependency_stderr="${target_dir}/dependency-go-licenses.stderr"
+  : > "$project_report"
+  : > "$project_stderr"
   (
     cd "$source"
     if [[ -n "$module_cache" ]]; then
-      GOMODCACHE="$module_cache" GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./... "${module_patterns[@]}"
+      GOMODCACHE="$module_cache" GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
     else
-      GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./... "${module_patterns[@]}"
+      GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report --include_tests ./...
     fi
-  ) > "${target_dir}/licenses.csv" 2> "${target_dir}/go-licenses.stderr"
+  ) > "$project_report" 2> "$project_stderr"
+  (
+    cd "$source"
+    if [[ -n "$module_cache" ]]; then
+      GOMODCACHE="$module_cache" GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report "${module_patterns[@]}"
+    else
+      GOFLAGS="${GOFLAGS:-} -mod=readonly" GOOS="$goos" GOARCH="$goarch" "$SCANNER_BIN" report "${module_patterns[@]}"
+    fi
+  ) > "$dependency_report" 2> "$dependency_stderr"
+  cat "$project_stderr" "$dependency_stderr" > "${target_dir}/go-licenses.stderr"
+  cat "$project_report" "$dependency_report" | LC_ALL=C sort -u > "${target_dir}/licenses.csv"
 
   printf '%s\n' "$goos/$goarch" >> "$report_target"
 }
