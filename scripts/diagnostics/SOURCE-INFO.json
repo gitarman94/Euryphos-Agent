@@ -1,0 +1,20 @@
+{
+    "scope":  "agent-combined",
+    "baseSHA":  "23658c320f33d19acd055c323b9b533d9aa73e99",
+    "overlayPaths":  [
+                         ".github/workflows/go.yml",
+                         "cmd/euryphos-agent/broker_ca_permissions_unix.go",
+                         "cmd/euryphos-agent/broker_ca_permissions_unix_test.go",
+                         "cmd/euryphos-agent/broker_ca_permissions_windows.go",
+                         "cmd/euryphos-agent/broker_ca_permissions_windows_test.go",
+                         "cmd/euryphos-agent/cycle_test.go",
+                         "cmd/euryphos-agent/nats_transport.go",
+                         "cmd/euryphos-agent/nats_transport_test.go",
+                         "cmd/euryphos-agent/state_journal_test.go"
+                     ],
+    "excludedPrivateDocumentation":  [
+
+                                     ],
+    "transferSHA256":  "4f926d540b560d7ce314c8379089f3967f71f7cb6a0dab30930bc9e1fcb785eb",
+    "acceptedPackage":  false
+}
