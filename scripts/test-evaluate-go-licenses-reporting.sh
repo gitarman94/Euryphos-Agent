@@ -68,16 +68,21 @@ set -Eeuo pipefail
 [[ "$GOFLAGS" == *-mod=readonly* ]] || exit 92
 name=go-licenses
 [[ "$PWD" != "$TEST_SOURCE" ]] || name=agent
-printf '%s %s scanner\n' "$name" "$GOOS" >> "$TEST_CALLS"
+if [[ " $* " == *" --include_tests "* ]]; then
+  [[ "$name" == agent ]] || exit 93
+  printf '%s %s/%s project-tests\\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
+else
+  printf '%s %s/%s dependency-modules\\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
+fi
 if [[ "$TEST_FAILURE" == scanner && "$name" == agent && "$GOOS" == linux ]]; then
   echo 'simulated scanner package-load failure' >&2
   exit 24
 fi
 if [[ "$TEST_FAILURE" == scanner-self && "$name" == go-licenses && "$GOOS" == darwin ]]; then
-  echo 'simulated scanner self-inventory failure' >&2
+  echo 'simulated scanner dependency-load failure' >&2
   exit 25
 fi
-printf 'example.com/dependency/pkg,,MIT\n'
+printf 'example.com/dependency/pkg,,MIT\\n'
 SH
 
 cat > "$TEST_TOOLS/python3" <<'SH'
