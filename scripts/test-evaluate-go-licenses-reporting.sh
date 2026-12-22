@@ -223,10 +223,12 @@ for failure in module package patterns scanner scanner-self coverage empty-cover
       grep -Fq 'Candidate go-licenses exit status: 0' "$output/evaluation-summary.txt"
       [[ "$(wc -l < "$output/reports/agent/targets.txt")" -eq 3 ]]
       for target_os in linux windows darwin; do
-        grep -Fxq "agent ${target_os}/amd64 project-tests" "$TEST_CALLS"
-        grep -Fxq "agent ${target_os}/amd64 dependency-modules" "$TEST_CALLS"
-        grep -Fxq "go-licenses ${target_os}/amd64 dependency-modules" "$TEST_CALLS"
-        if grep -Fxq "go-licenses ${target_os}/amd64 project-tests" "$TEST_CALLS"; then
+        target_arch=amd64
+        [[ "$target_os" != darwin ]] || target_arch=arm64
+        grep -Fxq "agent ${target_os}/${target_arch} project-tests" "$TEST_CALLS"
+        grep -Fxq "agent ${target_os}/${target_arch} dependency-modules" "$TEST_CALLS"
+        grep -Fxq "go-licenses ${target_os}/${target_arch} dependency-modules" "$TEST_CALLS"
+        if grep -Fxq "go-licenses ${target_os}/${target_arch} project-tests" "$TEST_CALLS"; then
           echo "Scanner's own test packages must not be part of its dependency audit" >&2
           exit 1
         fi
