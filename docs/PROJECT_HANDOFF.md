@@ -26,26 +26,26 @@ are the canonical cross-repository continuation references.
   vet and four dedicated pinned-NATS tests without skips. Existing receipt and
   restart coverage remains. No freshness or established-session policy change.
 - **Broker CA owner/DACL validation — Agent #90:** exact head
-  `6f2869397dc75ca891d4387dd446461d51b835c0`. It validates the opened Windows
-  file handle's owner/DACL, retains Unix group/world-writable rejection, and
-  fails closed on untrusted explicit/inherited write/control ACEs, null/missing
-  DACLs, malformed/unsupported ACEs and missing-reader identity. Tests include
-  SYSTEM/Administrators owner positives, no state-key/database mutation and
-  duplicated-handle/opposite-name cases. Earlier native Linux runtime-only run
-  [51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572)
-  and combined run
-  [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723)
-  passed the runtime implementation and Unix mode checks. The expanded Windows
-  tests were added after those runs; #90 exact-head Windows/Go/supply-chain
-  checks must pass, followed by independent Windows owner/DACL security review.
+  `eebe63c4cf4b148136888aaf69b114a12226a507`. Unix requires the CA bundle to
+  be owned by root or the effective Agent UID, rejects unverifiable owner
+  metadata, and retains group/world-writable rejection. Windows validates the
+  opened file handle's owner/DACL and rejects untrusted explicit/inherited
+  write/control ACEs, null/missing DACLs, malformed/unsupported ACEs and
+  missing-reader identity. Tests include SYSTEM/Administrators owner positives,
+  no state-key/database mutation and duplicated-handle/opposite-name cases.
+  Exact-head #90 passed all 6/6 checks, including Go tests, real pinned-NATS,
+  vet, Linux/Windows/macOS builds, package assembly, Windows DACL/missing-key
+  regression, process-tree and supply-chain:
+  [run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063).
+  Independent security review and #87 semantic overlap review remain required.
 - **Heartbeat completion test — Agent #91:** exact head
   `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. Test-only change waits for two
   delivered device/running-claim heartbeats with a bounded timeout, retains
   identity/sequence/NATS-only/no-HTTP assertions and joins the worker before
-  inspecting state. Native Linux x100/full-suite/vet passed in
-  [51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086)
-  and combined run 51093203723. Exact-head #91 checks and test-maintainer review
-  remain required.
+  inspecting state. Native Linux x100/full-suite/vet passed; all 6/6 exact-head
+  checks passed, including pinned-NATS, vet, builds/package, process-tree and
+  supply-chain [run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992).
+  Test-maintainer review and #87 semantic overlap review remain required.
 
 ## Downstream overlap and scanner boundary
 
