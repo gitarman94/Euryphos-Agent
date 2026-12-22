@@ -25,19 +25,22 @@ are the canonical cross-repository continuation references.
   passed on Linux amd64 / Go 1.27.5: focused CRL cases x10, both full suites,
   vet and four dedicated pinned-NATS tests without skips. Existing receipt and
   restart coverage remains. No freshness or established-session policy change.
-- **Broker CA owner/DACL validation — Agent #90:** exact head
-  `eebe63c4cf4b148136888aaf69b114a12226a507`. Unix requires the CA bundle to
-  be owned by root or the effective Agent UID, rejects unverifiable owner
-  metadata, and retains group/world-writable rejection. Windows validates the
-  opened file handle's owner/DACL and rejects untrusted explicit/inherited
-  write/control ACEs, null/missing DACLs, malformed/unsupported ACEs and
-  missing-reader identity. Tests include SYSTEM/Administrators owner positives,
-  no state-key/database mutation and duplicated-handle/opposite-name cases.
-  Exact-head #90 passed all 6/6 checks, including Go tests, real pinned-NATS,
-  vet, Linux/Windows/macOS builds, package assembly, Windows DACL/missing-key
-  regression, process-tree and supply-chain:
+- **Broker CA owner/DACL validation — Agent #90:** canonical shared-code
+  implementation. The previous source head
+  `eebe63c4cf4b148136888aaf69b114a12226a507` passed all 6/6 checks, including
+  Go tests, real pinned-NATS, vet, Linux/Windows/macOS builds, package
+  assembly, Windows DACL/missing-key regression, process-tree and supply-chain:
   [run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063).
-  Independent security review and #87 semantic overlap review remain required.
+  The current head is `0239653895c11f421901c11c08808fcabdbb7b10`; it adds the
+  README's one-codebase OS build rule and pinned actionlint workflow. Fresh
+  exact-head push run [51196465992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196465992)
+  and actionlint run
+  [51196465986](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196465986)
+  are pending. The preceding docs-only head already passed actionlint and the
+  native Windows security job (including broker-CA DACL and missing-DPAPI-key
+  tests) on both push and PR runs; fresh checks are still required for this
+  current head. Independent security review and #87 semantic overlap review
+  remain required.
 - **Heartbeat completion test — Agent #91:** exact head
   `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. Test-only change waits for two
   delivered device/running-claim heartbeats with a bounded timeout, retains
@@ -70,3 +73,33 @@ issue #53 remain outstanding. Complete #22 before #53. Server issue #107 still
 requires owner decisions for CRL freshness and established-session revocation.
 Gate 0 remains OPEN; Gate 1 remains BLOCKED. No release, host acceptance or
 production readiness is claimed by PR checks or diagnostic runs.
+
+
+## Single cross-platform Agent source model — 2026-12-22
+
+`Euryphos-Agent` is the canonical Agent codebase. The `Euryphos-Agent-Windows`
+directory in the supplied ZIP is an OS-oriented worktree snapshot, not a
+separate product repository or a second Agent implementation. Its unique
+broker-CA security work has been consolidated in shared Agent PR
+[#90](https://github.com/gitarman94/Euryphos-Agent/pull/90). The duplicate
+PR [#95](https://github.com/gitarman94/Euryphos-Agent/pull/95) was closed
+unmerged because #90 already contains this work plus additional Unix owner
+verification and stronger Windows handle/DACL tests.
+
+There is one Go module, one command tree and one shared runtime. Common
+transport, authorization, job lifecycle and state-journal logic are not forked
+by operating system. Build tags are limited to thin wrappers around genuinely
+OS-specific APIs: Unix file-owner/mode metadata and Windows opened-handle
+security descriptors/ACLs, alongside other pre-existing platform primitives.
+Build artifacts for each intended OS/architecture should be selected from the
+same source tree via `GOOS`/`GOARCH`; expanding the release matrix does not
+justify separate product source trees. macOS remains outside the current
+product target.
+
+PR #90 validates Unix root/effective-service-UID ownership and mode bits, and
+Windows current-service/SYSTEM/Administrators ownership plus untrusted
+explicit/inherited mutation ACEs. Native Windows tests cover opened-handle
+versus reported-path substitution and missing DPAPI key non-mutation. These
+tests do not implement Windows device-certificate identity or
+certificate-authenticated NATS sessions; those remain a separate Gate 2
+dependency. Cross-builds are compilation evidence, not host qualification.
