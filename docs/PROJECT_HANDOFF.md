@@ -1,4 +1,4 @@
-# Euryphos-Agent â€” Continuation Handoff
+# Euryphos-Agent - Continuation Handoff
 
 **Snapshot:** 2026-12-22. Diagnostic publication and GitHub Ubuntu execution
 authorized; no merge, release, deployment or policy change. Canonical ordered
@@ -37,7 +37,7 @@ main CI. Native executor/publication are no longer blockers.
 - Server CRL diagnostic `379b2bb1d06bb7fc78c0bc215285dafd722ebc7e` passes
   six CRL tests x10/full/vet on 51094470001; does not qualify Agent supply chain.
 
-## Downloadable package â€” NOT POLICY ACCEPTED / NOT A RELEASE
+## Downloadable package - NOT POLICY ACCEPTED / NOT A RELEASE
 
 [Run 51093424009](https://github.com/gitarman94/Euryphos/actions/runs/51093424009),
 [artifact 17562116450](https://github.com/gitarman94/Euryphos/actions/runs/51093424009/artifacts/17562116450):
