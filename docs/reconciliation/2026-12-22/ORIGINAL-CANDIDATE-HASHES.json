@@ -1,0 +1,11 @@
+[
+  {"path":"Euryphos-Agent-Runtime/.github/workflows/go.yml","sha256":"d2b49480b202d2a07b24b56918c9548d7ef765f81fe007e8bc83b6d2a47d7c48"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/broker_ca_permissions_unix.go","sha256":"26e6b42fc6c490ff70b4a1853ea257f336e24454429fec95eba29852cb898704"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/broker_ca_permissions_unix_test.go","sha256":"63ada290bae3c47827dcedf0bc8caf6c0d3af21918996bfe5979d7d8c15e7"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/broker_ca_permissions_windows.go","sha256":"dbb884b45dad1c435a4623d75594291c9a045d90462119a74433c424a59ec7c7"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/broker_ca_permissions_windows_test.go","sha256":"5d3eec7f1d53247e960016ef3e100d074ad0dc90e8f39c11ab2aeec62592832e"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/nats_transport.go","sha256":"2065678910938be17a1b630ba90e69fa53ea38718ddf983eec0fa147b1cf9b32"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/nats_transport_test.go","sha256":"aff4aa2bee8e7385d2562a87e6cd7129b0894e5f81257b2d934a90aab7b80b15"},
+  {"path":"Euryphos-Agent-Runtime/cmd/euryphos-agent/state_journal_test.go","sha256":"071bc9ffb1eca03bb7f9504afd55449e094f887f08016b7847054d543f098677"},
+  {"path":"Euryphos-Agent-Heartbeat/cmd/euryphos-agent/cycle_test.go","sha256":"3b70483f660bf6bc10348947cfb0134ffbf667757cacbb237494fd2559aa2cd2"}
+]
