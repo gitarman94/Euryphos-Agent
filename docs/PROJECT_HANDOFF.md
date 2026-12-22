@@ -358,3 +358,14 @@ The new guard and isolated filesystem/NSS regression live only in the Server rep
 
 Server installer candidate is now 4fe52c10b7dce2972b5ccb3f14dee55521326910. The previous candidate's guard regression failed only because the test expected lowercase "reinstall" while the script diagnostic is capitalized; the isolated inventory/NSS cases had passed. The assertion was corrected and final exact-head Server CI is pending. Agent runtime remains untouched.
 
+
+
+## 2026-12-22 unified Agent platform security integration
+
+Windows implementation work is being folded into this repository's single shared Agent codebase. Do not create or maintain a separate Windows Agent repository, module, feature implementation or release branch. Linux and Windows are build/test targets selected by `GOOS`/`GOARCH`; platform-specific source files are limited to small adapters for operating-system APIs. Shared NATS transport, job handling, authorization and runtime behavior remain in common source. macOS remains deferred; an existing cross-build is not a supported-platform claim.
+
+The Windows continuation from the supplied archive adds opened-handle security validation for the dedicated NATS broker CA bundle. The common loader now verifies that the opened file is the same object observed by `Lstat`, then calls a platform adapter on that opened handle and its `FileInfo`. Unix rejects group/world-writable mode bits. Windows inspects the opened file's owner and DACL, accepts write/control grants only for the current service identity, LocalSystem or built-in Administrators, and rejects an untrusted owner, null/missing DACL, untrusted mutation grants or ACE types it cannot safely interpret. Tests cover Unix permission modes, Windows SDDL cases, and actual explicit/inherited untrusted Windows DACLs.
+
+The missing-state-key regression now verifies more than an error: it checks the platform-specific Unix/DPAPI failure, confirms no replacement key or journal is created, and confirms the existing database bytes remain unchanged. The native Windows workflow runs the targeted ACL and state-preservation tests in addition to the existing process-tree test.
+
+This is a code consolidation, not Windows/Linux runtime parity. Windows device-certificate identity and certificate-authenticated NATS sessions remain a separate Gate 2 dependency; this change does not implement or claim them. Local Windows Go 1.27.5 focused security tests, vet and full-suite results were recorded in the originating worktree, but the original raw logs were not part of the GitHub transfer. The new exact-head GitHub workflow is the durable validation gate for this integration. Native Linux tests must also pass; no source change relaxes DEC-086, transport policy or product security requirements. Independent security review is required before merge.

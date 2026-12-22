@@ -61,13 +61,15 @@ The Agent maintains its device identity, connects outbound to the assigned NATS 
 | Windows 10+ and Windows Server 2016+ | Initial Agent foundations; service lifecycle is a platform qualification priority |
 | macOS | Outside the current platform target |
 
+The Agent is one Go module, one command tree and one shared runtime implementation. CI and release jobs select operating-system/architecture targets with the Go build matrix; there are no per-OS Agent forks or duplicated feature implementations. Build-tagged files are limited to operating-system primitives that genuinely differ, such as service management, process control, protected key storage and filesystem security. Shared transport, authorization, job lifecycle and policy logic remain in the common source. Native platform tests validate those adapters; a cross-build alone is not runtime qualification.
+
 ## Supply-chain validation
 
 CI generates SPDX JSON and CycloneDX JSON SBOMs with pinned FOSS Syft, checks dependency licenses with pinned FOSS Grant, and runs govulncheck. Reports are retained as workflow artifacts. License checks fail closed on missing or unapproved licenses; vulnerability findings are currently report-only pending baseline review. This CI tooling is not installed on managed endpoints.
 
 ## Build from source
 
-Requires Go 1.27.0 or later; the repository pins toolchain Go 1.27.4 for the required hybrid PQC TLS groups.
+Requires Go 1.27.0 or later; the repository pins toolchain Go 1.27.5 for the required hybrid PQC TLS groups.
 
 ~~~bash
 git clone https://github.com/gitarman94/Euryphos-Agent.git

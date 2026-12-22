@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -110,10 +112,41 @@ func TestPersistConfigStoresAndRetiresPendingJobInSQLite(t *testing.T) {
 
 func TestAgentStateDatabaseWithoutKeyFailsClosed(t *testing.T) {
 	configPath := filepath.Join(privateAgentStateTestDir(t), "agent.json")
-	databasePath, _, err := agentStatePaths(configPath)
-	if err != nil { t.Fatal(err) }
-	if err := os.WriteFile(databasePath, []byte("existing database"), 0600); err != nil { t.Fatal(err) }
-	if _, err := openAgentStateJournal(configPath); err == nil || !strings.Contains(err.Error(), "encryption key is missing") {
+	databasePath, keyPath, err := agentStatePaths(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("existing database")
+	if err := os.WriteFile(databasePath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expected := "encryption key is missing"
+	if runtime.GOOS == "windows" {
+		expected = "DPAPI key is missing"
+	}
+	journal, err := openAgentStateJournal(configPath)
+	if journal != nil {
+		_ = journal.Close()
+		t.Fatal("missing state key returned a journal")
+	}
+	if err == nil || !strings.Contains(err.Error(), expected) || !strings.Contains(err.Error(), "refusing to replace the key") {
 		t.Fatalf("missing state key did not fail closed: %v", err)
+	}
+	if _, err := os.Lstat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replacement state key was created or inaccessible: %v", err)
+	}
+	current, err := os.ReadFile(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, current) {
+		t.Fatal("existing state database was modified without its key")
+	}
+	entries, err := os.ReadDir(filepath.Dir(databasePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(databasePath) {
+		t.Fatalf("unexpected state files created: %v", entries)
 	}
 }
