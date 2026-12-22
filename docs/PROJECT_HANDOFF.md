@@ -1,5 +1,29 @@
 # Euryphos-Agent — Continuation Handoff
 
+## Active CRL regression continuation — 2026-12-22
+
+Main baseline: Agent `23658c320f33d19acd055c323b9b533d9aa73e99`;
+Server `3afa20d6990912974ea238c84631ff9496ef8629`. The isolated
+`fix/crl-consumer-regressions-20261222` pair ports the missing Server #181 /
+Agent #78 regressions without importing their stale bases. Reusable authority
+support and new broker callback negatives live in `nats_crl_test.go`, independent
+of the transitional HTTP fixture. Existing revoked, receipt and restart tests
+remain intact. No runtime, dependency, license, freshness or session-policy change.
+
+**Single next action:** validate/review this exact-source pair on native Linux,
+including ten repetitions of the CRL consumers, both readonly suites/vet and
+checksum-pinned NATS integration; record results on the paired PRs and Server
+#107. Windows locally reproduces the separately tracked CA permission and
+heartbeat failures; it cannot execute Linux-only device-mTLS tests. Existing
+runtime/heartbeat diagnostics are not incorporated or accepted by this branch.
+
+Keep W1/W2 -> Server #22 acceptance -> accepted Agent package + A1 -> A5 ->
+independent source review -> production approval. Actual owner hosts, W2 procedure
+approval, scanner-license disposition (#86), independent reviews and #107
+freshness/established-session decisions remain external dependencies. Gate 0 OPEN;
+Gate 1 BLOCKED. No merge, release, installation or host acceptance is authorized.
+The earlier snapshots below are historical; refresh live GitHub before continuing.
+
 **Snapshot:** 2026-12-21  
 **Repository:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
