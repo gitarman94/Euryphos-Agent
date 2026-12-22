@@ -1,0 +1,31 @@
+name: Agent workflow lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-lint-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Install pinned actionlint
+        run: |
+          GOBIN="${RUNNER_TEMP}/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+      - name: Validate workflow syntax and expressions
+        run: actionlint -color .github/workflows/*.yml
