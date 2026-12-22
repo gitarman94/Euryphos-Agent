@@ -203,7 +203,7 @@ for failure in module package patterns scanner scanner-self coverage empty-cover
       ;;
     scanner)
       grep -Fq $'linux/amd64\t24' "$output/reports/agent/scan-status.tsv"
-      grep -Fq 'simulated scanner package-load failure' "$output/reports/agent/linux/amd64/go-licenses.stderr"
+      grep -Fq 'simulated scanner package-load failure' "$output/reports/agent/linux/amd64/project-go-licenses.stderr"
       if grep -Fq 'reports/agent/modules.jsonl' "$TEST_CALLS"; then exit 1; fi
       ;;
     patterns)
