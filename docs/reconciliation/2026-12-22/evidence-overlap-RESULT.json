@@ -1,0 +1,10 @@
+{
+    "sourceUnchanged": true,
+    "heartbeatFailures": 0,
+    "failed": [],
+    "heartbeatPasses": 100,
+    "scope": "overlap",
+    "limitations": "Linux vet/cross-compilation only; not native Linux or host acceptance.",
+    "heartbeatSkips": 0,
+    "packagePasses": 1
+  }
