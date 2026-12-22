@@ -5,6 +5,17 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/euryphos-go-licenses-output-test.XXXXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
 
+# Rejection must precede even the first Go command.
+mkdir "$TMP/bin"
+export TEST_CALLS="$TMP/go-called"
+cat > "$TMP/bin/go" <<'SH'
+#!/usr/bin/env bash
+printf 'unexpected Go execution\n' >> "$TEST_CALLS"
+exit 99
+SH
+chmod +x "$TMP/bin/go"
+export PATH="$TMP/bin:$PATH"
+
 expect_rejected() {
   local unsafe_output="$1"
   local label="$2"
@@ -28,5 +39,15 @@ expect_rejected "$ROOT/.euryphos-go-licenses-test-$$" "repository child"
 # with the source checkout; reject that direction as well.
 expect_rejected "$(dirname -- "$ROOT")" "repository parent"
 
+mkdir "$TMP/populated" "$TMP/hidden-only"
+printf 'preserve prior evidence\n' > "$TMP/populated/license-inventory.json"
+cp "$TMP/populated/license-inventory.json" "$TMP/original"
+printf 'hidden evidence\n' > "$TMP/hidden-only/.previous-run"
+expect_rejected "$TMP/populated" "populated directory"
+expect_rejected "$TMP/hidden-only" "hidden-only directory"
+expect_rejected "$TMP/original" "regular file"
+cmp "$TMP/original" "$TMP/populated/license-inventory.json"
+[[ "$(find "$TMP/populated" -mindepth 1 | wc -l)" -eq 1 ]]
+test ! -e "$TEST_CALLS"
 test ! -e "$ROOT/.euryphos-go-licenses-test-$$"
-echo "PASS: go-licenses diagnostic output cannot overlap the repository source tree"
+echo "PASS: diagnostic output rejects source overlap and populated paths before tool execution"

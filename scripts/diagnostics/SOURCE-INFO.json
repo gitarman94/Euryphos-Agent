@@ -1,0 +1,15 @@
+{
+    "scope":  "scanner",
+    "baseSHA":  "0b7dd9741caf5547f2fc70eb64e50f69c0c93adc",
+    "overlayPaths":  [
+                         ".github/workflows/go.yml",
+                         "scripts/evaluate-go-licenses.sh",
+                         "scripts/test-evaluate-go-licenses-isolation.sh",
+                         "scripts/test-evaluate-go-licenses-reporting.sh"
+                     ],
+    "excludedPrivateDocumentation":  [
+                                         "docs/PROJECT_HANDOFF.md"
+                                     ],
+    "transferSHA256":  "4f926d540b560d7ce314c8379089f3967f71f7cb6a0dab30930bc9e1fcb785eb",
+    "acceptedPackage":  false
+}
