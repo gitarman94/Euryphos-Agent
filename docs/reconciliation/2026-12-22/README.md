@@ -15,13 +15,13 @@ The runtime patch is an earlier scoped candidate. The current Agent [PR #90](htt
 
 - The transfer's Windows/amd64 validation used Go 1.27.5 and readonly/offline modules.
 - Combined and #87-overlap Windows focused/full/vet checks passed; heartbeat repetition passed 100/100.
-- Linux-target vet and test-binary cross-compilation passed, but those are not native Linux execution.
+- The Windows audit is separate from four native Linux amd64 fixture runs recorded in `AGENT-PROJECT-HANDOFF-TRANSFER.md`: baseline run 51093120057, runtime-only 51093165572, heartbeat-only 51093184086, and combined 51093203723. The handoff records focused/full/vet and heartbeat x100 passing for each fixture.
 - Platform/fixture-dependent CRL, renewal and live-NATS scenarios were skipped in ordinary Windows suites. This does not qualify those scenarios.
-- Native Linux focused/full/vet and paired pinned-NATS/package validation remained outstanding in the transfer.
+- A separate combined Agent package candidate run 51093424009 / artifact 17562116450 records Server lifecycle/rotation and both Agent pinned-NATS tests passing without live-run skips against NATS 2.15.3. This is unsigned diagnostic output, not a policy-approved release, installed-host acceptance or independent review; verify its source and archive hashes before reuse.
 - Local Windows owner/DACL review and independent source review remain outstanding.
 - The machine-specific absolute paths from the source transfer have been redacted in the preserved audit record.
 
-See [RECONCILIATION.md](RECONCILIATION.md), [VALIDATION-AUDIT.json](VALIDATION-AUDIT.json), and the per-scope result/hash records. The patches do not change license policy, transport architecture, identity or release state.
+See [RECONCILIATION.md](RECONCILIATION.md), [AGENT-PROJECT-HANDOFF-TRANSFER.md](AGENT-PROJECT-HANDOFF-TRANSFER.md), [VALIDATION-AUDIT.json](VALIDATION-AUDIT.json), and the per-scope result/hash records. The patches do not change license policy, transport architecture, identity or release state.
 
 
 ## Preserved validation artifacts
@@ -35,3 +35,16 @@ See [RECONCILIATION.md](RECONCILIATION.md), [VALIDATION-AUDIT.json](VALIDATION-A
 - `agent-runtime.patch` and `agent-heartbeat.patch`: original separate source patches.
 
 The raw Git metadata, duplicate full repository checkouts, and CRLF-only copies were not imported as source because they are not product changes and contain machine-specific paths. Their substantive changed files are represented by the exact patches and candidate source hashes above.
+
+
+## Preservation boundary — important
+
+This PR retains the original separate runtime/heartbeat patches and structured
+summaries/hashes, plus the original Agent-specific handoff. It is **not** a
+byte-for-byte publication of the entire transfer ZIP. Raw per-test event streams,
+all full stdout/stderr logs, the original top-level live-state JSON records,
+the complete session-artifact manifest, and the PowerShell fixture/validation
+tools are not yet present in this PR. Their omission is explicit so a passing
+summary is not mistaken for the complete source evidence set. The ZIP's
+source variants and exact changed docs are reconciled in the Server PR #195
+records; no duplicate Git metadata or machine-specific local paths are imported.
