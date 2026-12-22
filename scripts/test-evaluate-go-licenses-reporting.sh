@@ -225,7 +225,11 @@ for failure in module package patterns scanner scanner-self coverage empty-cover
       for target_os in linux windows darwin; do
         target_arch=amd64
         [[ "$target_os" != darwin ]] || target_arch=arm64
-        grep -Fxq "agent ${target_os}/${target_arch} project-tests" "$TEST_CALLS"
+        grep -Fxq "agent ${target_os}/${target_arch} project-tests" "$TEST_CALLS" || {
+          echo "Missing Agent project test scan for ${target_os}/${target_arch}; scanner calls were:" >&2
+          cat "$TEST_CALLS" >&2
+          exit 1
+        }
         grep -Fxq "agent ${target_os}/${target_arch} dependency-modules" "$TEST_CALLS"
         grep -Fxq "go-licenses ${target_os}/${target_arch} dependency-modules" "$TEST_CALLS"
         if grep -Fxq "go-licenses ${target_os}/${target_arch} project-tests" "$TEST_CALLS"; then
