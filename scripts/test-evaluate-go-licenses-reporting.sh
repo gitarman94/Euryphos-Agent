@@ -164,6 +164,8 @@ for failure in module package patterns scanner scanner-self coverage empty-cover
         test -s "$output/reports/$name/$target/combined-inventory.jsonl"
         test -s "$output/reports/$name/$target/module-package-patterns.txt"
         test -s "$output/reports/$name/$target/licenses.csv"
+        test -f "$output/reports/$name/$target/project-licenses.csv"
+        test -f "$output/reports/$name/$target/dependency-licenses.csv"
         test -f "$output/reports/$name/$target/go-licenses.stderr"
       fi
       if [[ "$failure" != module || "$name" != agent || "$target" != linux/amd64 ]]; then
@@ -218,6 +220,15 @@ for failure in module package patterns scanner scanner-self coverage empty-cover
       grep -Fq 'Candidate agent exit status: 0' "$output/evaluation-summary.txt"
       grep -Fq 'Candidate go-licenses exit status: 0' "$output/evaluation-summary.txt"
       [[ "$(wc -l < "$output/reports/agent/targets.txt")" -eq 3 ]]
+      for target_os in linux windows darwin; do
+        grep -Fxq "agent ${target_os}/amd64 project-tests" "$TEST_CALLS"
+        grep -Fxq "agent ${target_os}/amd64 dependency-modules" "$TEST_CALLS"
+        grep -Fxq "go-licenses ${target_os}/amd64 dependency-modules" "$TEST_CALLS"
+        if grep -Fxq "go-licenses ${target_os}/amd64 project-tests" "$TEST_CALLS"; then
+          echo "Scanner's own test packages must not be part of its dependency audit" >&2
+          exit 1
+        fi
+      done
       ;;
   esac
 done
