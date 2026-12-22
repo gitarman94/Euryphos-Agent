@@ -37,6 +37,8 @@ See [RECONCILIATION.md](RECONCILIATION.md), [AGENT-PROJECT-HANDOFF-TRANSFER.md](
 The raw Git metadata, duplicate full repository checkouts, and CRLF-only copies were not imported as source because they are not product changes and contain machine-specific paths. Their substantive changed files are represented by the exact patches and candidate source hashes above.
 
 
+See [PRESERVATION-GAP-REGISTER.md](PRESERVATION-GAP-REGISTER.md) for the exact current list of uploaded items and omissions.
+
 ## Preservation boundary — important
 
 This PR retains the original separate runtime/heartbeat patches and structured
