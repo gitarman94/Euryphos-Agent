@@ -48,6 +48,7 @@ jobs:
         run: bash scripts/check-nats-only-transport.sh
       - name: Check tests
         run: go test ./...
+      # Repeats the native Linux heartbeat regression to catch intermittent timing and stop-order issues.
       - name: Repeat NATS running-claim heartbeat regression 100 times
         run: go test ./cmd/euryphos-agent -run TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly -count=100 -timeout=2m
 
