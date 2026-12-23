@@ -203,6 +203,15 @@ if ! cmp -s "$ARTIFACT_DIR/expected-module-versions.tsv" "$ARTIFACT_DIR/discover
   exit 1
 fi
 
+awk -F '\t' '$4 == 0 { print $1 }' "$MODULE_SOURCE_MAP" | sort -u > "$ARTIFACT_DIR/expected-unlicensed-module-ids.txt"
+jq -r '.packages[] | select(.licenseConcluded == "NOASSERTION") | (.sourceInfo | capture("/(?<id>[0-9a-f]{20})/go\\.mod$").id)' \
+  "$ARTIFACT_DIR/go-module-sources.spdx.json" | sort -u > "$ARTIFACT_DIR/discovered-unlicensed-module-ids.txt"
+if ! cmp -s "$ARTIFACT_DIR/expected-unlicensed-module-ids.txt" "$ARTIFACT_DIR/discovered-unlicensed-module-ids.txt"; then
+  echo "Syft unlicensed package IDs do not match modules without root-level license evidence" >&2
+  diff -u "$ARTIFACT_DIR/expected-unlicensed-module-ids.txt" "$ARTIFACT_DIR/discovered-unlicensed-module-ids.txt" || true
+  exit 1
+fi
+
 set +e
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 grant_status=$?
