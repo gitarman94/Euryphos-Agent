@@ -368,7 +368,7 @@ func inspectAgentNATSTLSConnection(connection *nats.Conn, allowedIdentities []st
 
 func logAgentNATSTLSSummary(event string, summary agentNATSTLSSummary) {
 	fmt.Fprintf(os.Stderr,
-		"Euryphos Agent NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%q\\n",
+		"Euryphos Agent NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%q\n",
 		event, summary.TLSVersion, summary.KeyExchange, summary.CipherSuite, summary.PeerIdentity,
 	)
 }
