@@ -489,6 +489,15 @@ func connectAgentNATS(
 	ctx context.Context,
 	config AgentNATSConfig,
 	bootstrapToken string,
+	extraOptions ...nats.Option,
+) (*nats.Conn, string, error) {
+	return connectAgentNATSWithReconnect(ctx, config, bootstrapToken, nil, extraOptions...)
+}
+
+func connectAgentNATSWithReconnect(
+	ctx context.Context,
+	config AgentNATSConfig,
+	bootstrapToken string,
 	onReconnect func(error),
 	extraOptions ...nats.Option,
 ) (*nats.Conn, string, error) {
@@ -591,7 +600,7 @@ func requestAgentNATSBootstrap(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	connection, inboxPrefix, err := connectAgentNATS(ctx, config, bootstrapToken, nil)
+	connection, inboxPrefix, err := connectAgentNATS(ctx, config, bootstrapToken)
 	if err != nil {
 		return nil, err
 	}
@@ -732,7 +741,7 @@ func (r *agentNATSRuntime) run() {
 			default:
 			}
 		}
-		connection, _, connectErr := connectAgentNATS(
+		connection, _, connectErr := connectAgentNATSWithReconnect(
 			connectCtx, config, "",
 			func(reconnectErr error) {
 				if reconnectErr != nil {
