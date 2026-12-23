@@ -1,3 +1,20 @@
+# Current continuation checkpoint — 2026-12-23
+
+This checkpoint supersedes older dated CI observations below where the repository state has changed. Server `docs/IMPLEMENTATION_BACKLOG.md` and Server `docs/PROJECT_HANDOFF.md` remain the canonical cross-repository execution order.
+
+## Current validation surfaces
+
+- Agent PR [#96](https://github.com/gitarman94/Euryphos-Agent/pull/96) is a draft validation-only integration of #87 NATS-only transport retirement, #90 broker-CA owner/DACL hardening and #91 deterministic heartbeat regression. Current candidate head: `ccd9533985433c5f95841610fe0e95ca3f3eb765`. It includes the explicit native Linux 100-iteration heartbeat regression step; exact-head checks are still in progress. Do not merge this validation-only PR.
+- Agent PR [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) fixes a false-green in the existing supply-chain workflow. The prior artifact for #96 run [#51303353121](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353121), artifact [#17648588990](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353121/artifacts/17648588990), recorded 356 module source-map rows but only one SPDX package and 356 files; Grant reported zero packages and zero licenses while the job succeeded. The source cause was double-escaped newlines in generated `go.mod` files. PR #97 writes actual line breaks, validates every generated manifest, asserts Syft discovers every mapped Go module, retains Grant's exit status, and still runs govulncheck before failing on a license-policy denial. Current PR #97 head: `ff73d5685f9e588d9fc2d0be8f11df00ea884d13`. Checks are pending.
+- Agent PR [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) remains diagnostic-only and stacked on #86. Its exact-head validate and Windows process-tree jobs pass, but the pinned go-licenses scans are incomplete under readonly module enforcement and the strict Syft/Grant DEC-086 gate denies 11 scanner dependencies (10 MPL-2.0, one BSD-2-Clause-Views). No license policy, allowlist, ignore or dependency exception is approved.
+- Independent source/security review of #90 and independent test review of #91 remain outstanding. Their isolated CI and native Linux fixtures do not constitute external review. The #87 Windows overlap audit includes 30 skips; skips are not passes. PR #96 is intended to provide integrated exact-tree evidence; it still needs its current exact-head workflows and review.
+
+## Supply-chain scan integrity finding
+
+The previous `scripts/ci-sbom.sh` created 356 per-module staging directories but emitted literal `\\n` text in each generated `go.mod`, not newline delimiters. Syft therefore did not recognize the intended Go module packages. The previous SPDX report had one directory package and 356 file records, and Grant's report showed `Packages [0 packages]` and `Scanned for license compliance [0 packages]`. A green result from that empty scan must not be treated as Go dependency license compliance.
+
+PR #97 corrects the manifest format and adds two fail-closed guards: one checks that each staged manifest contains the exact module and Go-version lines; the second checks that Syft recognized the same number of Go modules as are recorded in `module-source-map.tsv`. It also writes `grant-exit-status.txt` and preserves govulncheck output even when Grant denies a package. Do not alter the DEC-086 policy to obtain a green result. The corrected scan is expected to expose the existing denied dependencies, and any such failure must remain visible pending an approved license disposition.
+
 # Euryphos-Agent — Continuation Handoff
 
 **Snapshot:** 2026-12-21  
