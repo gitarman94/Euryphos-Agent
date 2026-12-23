@@ -96,6 +96,10 @@ LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
 MODULE_SOURCE_MAP="$ARTIFACT_DIR/module-source-map.tsv"
 : > "$MODULE_SOURCE_MAP"
 mkdir -p "$LICENSE_SCAN_DIR"
+
+# Use one isolated synthetic main module per real module/version pair. Each
+# go.mod requires exactly that dependency so Syft emits one versioned package
+# without loading source packages or resolving a second dependency graph.
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
   module_json="$(go mod download -json "$module_version")"
@@ -110,34 +114,18 @@ while IFS= read -r module_version; do
   module_path="$(printf '%s' "$module_version" | sed 's/@[^@]*$//')"
   module_version_only="$(printf '%s' "$module_version" | sed 's/^.*@//')"
 
-  # A minimal manifest lets Syft associate only this release's root license
-  # files with the exact module path. It is generated from the pinned module
-  # graph because legacy modules may not ship a root go.mod.
-  printf 'module %s\n\ngo 1.27.0\n' "$module_path" > "$target_dir/go.mod"
-  if ! grep -Fxq "module $module_path" "$target_dir/go.mod" ||
-     ! grep -Fxq "go 1.27.0" "$target_dir/go.mod"; then
-    echo "Generated go.mod manifest is invalid for $module_version" >&2
+  printf '%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" >> "$MODULE_SOURCE_MAP"
+  printf 'module example.com/euryphos-license-scan/%s\n\ngo 1.27.0\n\nrequire (\n\t%s %s\n)\n' \
+    "$target_name" "$module_path" "$module_version_only" > "$target_dir/go.mod"
+
+  if ! go mod edit -json "$target_dir/go.mod" | jq -e \
+    --arg module "$module_path" --arg version "$module_version_only" \
+    '.Require | length == 1 and .[0].Path == $module and .[0].Version == $version' >/dev/null; then
+    echo "Generated Go module scan manifest is invalid for $module_version" >&2
     exit 1
   fi
-
-  # Scan the module's own license evidence, not its embedded test fixtures,
-  # examples, vendored projects or unrelated nested package manifests. The
-  # full module/version graph remains in all-modules.txt and the release SBOM.
-  shopt -s nullglob nocaseglob
-  for evidence in "$module_dir"/LICENSE "$module_dir"/LICENSE.* \
-                  "$module_dir"/COPYING "$module_dir"/COPYING.* \
-                  "$module_dir"/NOTICE "$module_dir"/NOTICE.* \
-                  "$module_dir"/PATENTS "$module_dir"/PATENTS.*; do
-    [[ -f "$evidence" ]] && cp "$evidence" "$target_dir/"
-  done
-  shopt -u nullglob nocaseglob
-
-  printf '%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" >> "$MODULE_SOURCE_MAP"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
-# Syft identifies each staged Go module from its go.mod and attaches detected
-# root-level license files. Restore the exact module version from the pinned
-# source map; Syft cannot infer a module's released version from go.mod alone.
 jq -Rn '
   reduce inputs as $line ({};
     ($line | split("\t")) as $parts |
@@ -145,15 +133,21 @@ jq -Rn '
   )
 ' "$MODULE_SOURCE_MAP" > "$ARTIFACT_DIR/module-source-map.json"
 
-syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-agent.spdx.json"
-syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
-syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+# Resolve license text only from the exact module versions in Go's local
+# module cache. Remote license lookup remains disabled.
+cat > "$TOOLS_DIR/syft-config.yaml" <<EOF
+golang:
+  search-local-mod-cache-licenses: true
+  local-mod-cache-dir: "$(go env GOMODCACHE)"
+  use-packages-lib: false
+EOF
+
+syft "dir:$LICENSE_SCAN_DIR" --config "$TOOLS_DIR/syft-config.yaml" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 
 expected_modules="$(wc -l < "$MODULE_SOURCE_MAP" | tr -d '[:space:]')"
 discovered_modules="$(jq '[.packages[] | select((.sourceInfo // "") | contains("acquired package info from go module information:"))] | length' "$ARTIFACT_DIR/go-module-sources.spdx.json")"
 if [[ "$discovered_modules" != "$expected_modules" ]]; then
-  echo "Syft discovered $discovered_modules of $expected_modules staged Go module manifests" >&2
+  echo "Syft discovered $discovered_modules of $expected_modules pinned Go module manifests" >&2
   exit 1
 fi
 
@@ -165,13 +159,22 @@ jq --slurpfile module_map "$ARTIFACT_DIR/module-source-map.json" '
       .versionInfo = $module.version |
       .externalRefs |= map(
         if .referenceCategory == "PACKAGE-MANAGER" and (.referenceLocator | startswith("pkg:golang/")) then
-          .referenceLocator = (.referenceLocator + "@" + $module.version)
+          .referenceLocator = (if (.referenceLocator | contains("@")) then .referenceLocator else .referenceLocator + "@" + $module.version end)
         else . end
       )
     else . end
   )
 ' "$ARTIFACT_DIR/go-module-sources.spdx.json" > "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json"
 mv "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json" "$ARTIFACT_DIR/go-module-sources.spdx.json"
+
+cut -f2,3 "$MODULE_SOURCE_MAP" | sort -u > "$ARTIFACT_DIR/expected-module-versions.tsv"
+jq -r '.packages[] | select((.sourceInfo // "") | contains("acquired package info from go module information:")) | [.name, .versionInfo] | @tsv' \
+  "$ARTIFACT_DIR/go-module-sources.spdx.json" | sort -u > "$ARTIFACT_DIR/discovered-module-versions.tsv"
+if ! cmp -s "$ARTIFACT_DIR/expected-module-versions.tsv" "$ARTIFACT_DIR/discovered-module-versions.tsv"; then
+  echo "Syft Go module package names/versions do not match the pinned source map" >&2
+  diff -u "$ARTIFACT_DIR/expected-module-versions.tsv" "$ARTIFACT_DIR/discovered-module-versions.tsv" || true
+  exit 1
+fi
 
 set +e
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
