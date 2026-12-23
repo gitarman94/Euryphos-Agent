@@ -113,7 +113,12 @@ while IFS= read -r module_version; do
   # A minimal manifest lets Syft associate only this release's root license
   # files with the exact module path. It is generated from the pinned module
   # graph because legacy modules may not ship a root go.mod.
-  printf 'module %s\\n\\ngo 1.27.0\\n' "$module_path" > "$target_dir/go.mod"
+  printf 'module %s\n\ngo 1.27.0\n' "$module_path" > "$target_dir/go.mod"
+  if ! grep -Fxq "module $module_path" "$target_dir/go.mod" ||
+     ! grep -Fxq "go 1.27.0" "$target_dir/go.mod"; then
+    echo "Generated go.mod manifest is invalid for $module_version" >&2
+    exit 1
+  fi
 
   # Scan the module's own license evidence, not its embedded test fixtures,
   # examples, vendored projects or unrelated nested package manifests. The
@@ -145,6 +150,13 @@ syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-agent.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 
+expected_modules="$(wc -l < "$MODULE_SOURCE_MAP" | tr -d '[:space:]')"
+discovered_modules="$(jq '[.packages[] | select((.sourceInfo // "") | contains("acquired package info from go module information:"))] | length' "$ARTIFACT_DIR/go-module-sources.spdx.json")"
+if [[ "$discovered_modules" != "$expected_modules" ]]; then
+  echo "Syft discovered $discovered_modules of $expected_modules staged Go module manifests" >&2
+  exit 1
+fi
+
 jq --slurpfile module_map "$ARTIFACT_DIR/module-source-map.json" '
   .packages |= map(
     if ((.sourceInfo // "") | contains("acquired package info from go module information:")) then
@@ -161,7 +173,11 @@ jq --slurpfile module_map "$ARTIFACT_DIR/module-source-map.json" '
 ' "$ARTIFACT_DIR/go-module-sources.spdx.json" > "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json"
 mv "$ARTIFACT_DIR/go-module-sources.versioned.spdx.json" "$ARTIFACT_DIR/go-module-sources.spdx.json"
 
+set +e
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
+grant_status=$?
+set -e
+printf '%s\n' "$grant_status" > "$ARTIFACT_DIR/grant-exit-status.txt"
 
 # govulncheck returns 3 when vulnerabilities are found. Retain those findings
 # as a report while still failing on scanner execution errors.
@@ -173,6 +189,10 @@ printf '%s\n' "$govulncheck_status" > "$ARTIFACT_DIR/govulncheck-exit-status.txt
 if [[ "$govulncheck_status" -ne 0 && "$govulncheck_status" -ne 3 ]]; then
   echo "govulncheck failed with status $govulncheck_status" >&2
   exit "$govulncheck_status"
+fi
+if [[ "$grant_status" -ne 0 ]]; then
+  echo "Grant license policy check failed with status $grant_status" >&2
+  exit "$grant_status"
 fi
 
 printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
