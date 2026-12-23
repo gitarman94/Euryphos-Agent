@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -199,9 +198,6 @@ func (c *Client) installEndpointDeviceReplacementIdentity(stagedKey, stagedChain
 	if err := validateEndpointDeviceCertificate(c.cfg.DeviceID, installedKey, installedChain, time.Now().UTC()); err != nil {
 		return fmt.Errorf("validate installed replacement endpoint identity: %w", err)
 	}
-	if c.agentHTTP != nil {
-		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
-	}
 	return nil
 }
 
@@ -289,9 +285,6 @@ func (c *Client) restoreEndpointDevicePreviousIdentity(metadata endpointDeviceCe
 	}
 	if err := writeProtectedIdentityFileAtomicReplace(c.cfg.DeviceCertificateFile, backupChain, maxEndpointDeviceCertificateBytes); err != nil {
 		return fmt.Errorf("restore previous endpoint certificate: %w", err)
-	}
-	if c.agentHTTP != nil {
-		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
 	}
 	return nil
 }
@@ -456,8 +449,8 @@ func (c *Client) reconcileEndpointDeviceCertificateRotation(ctx context.Context)
 	}
 	if metadata.ActivationState == "" || metadata.ActivationState == "staged" {
 		var refreshErr error
-		if c.serverCRLRefreshOverride != nil {
-			refreshErr = c.serverCRLRefreshOverride(ctx)
+		if c.deviceCRLRefreshOverride != nil {
+			refreshErr = c.deviceCRLRefreshOverride(ctx)
 		} else {
 			refreshErr = c.refreshServerCertificateRevocationList(ctx)
 		}

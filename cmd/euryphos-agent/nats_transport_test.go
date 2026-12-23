@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -442,9 +443,9 @@ func TestAgentNATSInboxSuffixRequiresSessionAndRequestTokens(t *testing.T) {
 func TestLoadDedicatedBrokerCAPoolRejectsWritableAndNonCAFiles(t *testing.T) {
 	fixture := newAgentBrokerFixture(t, testAgentBrokerName, testAgentBrokerURI)
 	writable := writeBrokerCAFile(t, fixture.rootPEM)
-	if err := os.Chmod(writable, 0666); err != nil {
-		t.Fatal(err)
-	}
+	if runtime.GOOS == "windows" {
+		makeBrokerCATestFileUntrusted(t, writable)
+	} else if err := os.Chmod(writable, 0666); err != nil { t.Fatal(err) }
 	if _, err := loadDedicatedBrokerCAPool(writable); err == nil {
 		t.Fatal("world-writable dedicated broker trust bundle was accepted")
 	}

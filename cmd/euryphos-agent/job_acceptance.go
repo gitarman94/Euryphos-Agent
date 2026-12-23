@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 )
 
@@ -62,8 +61,8 @@ func (c *Client) acknowledgeDurableJobAcceptance(ctx context.Context, pending *P
 }
 // discardPendingJobAfterServerExpiry discards an unaccepted job only after the Server confirms expiry.
 func (c *Client) discardPendingJobAfterServerExpiry(pending *PendingJob, cause error) (bool, error) {
-	var statusErr *HTTPStatusError
-	if !errors.As(cause, &statusErr) || statusErr.StatusCode != http.StatusGone || statusErr.Code != "delivery_expired" {
+	var statusErr *NATSStatusError
+	if !errors.As(cause, &statusErr) || statusErr.StatusCode != 410 || statusErr.Code != "delivery_expired" {
 		return false, nil
 	}
 	if c == nil || pending == nil || c.cfg.PendingJob == nil ||

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"time"
 )
 
@@ -169,9 +168,6 @@ func (c *Client) refreshServerCertificateRevocationList(ctx context.Context) err
 		}
 	} else if err := writeProtectedIdentityFileExclusive(crlPath, crlPEM, maxEndpointDeviceServerCRLBytes); err != nil {
 		return fmt.Errorf("persist initial signed Server CRL: %w", err)
-	}
-	if changed && c.agentHTTP != nil {
-		if transport, ok := c.agentHTTP.Transport.(*http.Transport); ok { transport.CloseIdleConnections() }
 	}
 	if changed { c.natsRuntime.reconnectForCRLUpdate() }
 	c.lastServerCRLRefresh = now

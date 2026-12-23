@@ -44,67 +44,8 @@ jobs:
 
       - name: Check supply-chain script syntax
         run: bash -n scripts/ci-sbom.sh
-      - name: Verify agent transport security contract
-        shell: bash
-        run: |
-          ! grep -Fq -- '--allow-http' scripts/install.sh
-          ! grep -Fq 'EURYPHOS_ALLOW_INSECURE_HTTP' scripts/install.sh
-          grep -Fq 'validate_existing_config_transport' scripts/install.sh
-          grep -Fq 'validateServerURL(cfg.ServerURL, cfg.AllowInsecureHTTP)' cmd/euryphos-agent/main.go
-          grep -Fq 'unencrypted HTTP is not supported' cmd/euryphos-agent/main.go
-          grep -Fq 'must start with https://' scripts/install.sh
-          grep -Fq 'http.ErrUseLastResponse' cmd/euryphos-agent/main.go
-          grep -Fq -- '--server-ca-file PATH' scripts/install.sh
-          grep -Fq 'EURYPHOS_SERVER_CA_FILE' scripts/install.sh
-          grep -Fq 'server_ca_file: $server_ca_file' scripts/install.sh
-          grep -Fq -- '--agent-api-url URL' scripts/install.sh
-          grep -Fq 'EURYPHOS_AGENT_API_URL' scripts/install.sh
-          grep -Fq 'agent_api_url: $agent_api_url' scripts/install.sh
-          grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' scripts/install.sh
-          grep -Fq 'EURYPHOS_AGENT_BOOTSTRAP_TOKEN' cmd/euryphos-agent/main.go
-          grep -Fq 'func (c *Client) stageEndpointDeviceCertificateRenewal' cmd/euryphos-agent/device_certificate_renewal.go
-          grep -Fq 'device_certificate_renewal_not_due' cmd/euryphos-agent/device_certificate_renewal.go
-          grep -Fq 'TestStageEndpointDeviceCertificateRenewalPersistsAndRecoversIdempotently' cmd/euryphos-agent/device_certificate_renewal_test.go
-          grep -Fq 'deviceCertificateRotationNATSOverride' cmd/euryphos-agent/device_certificate_renewal_test.go
-          grep -Fq 'requestEndpointDeviceCertificateRotationNATS' cmd/euryphos-agent/device_certificate_activation.go
-          ! grep -Fq 'requestEndpointDeviceCertificateRotation(' cmd/euryphos-agent/device_certificate_activation.go
-          ! grep -Fq 'AgentAPIURL' cmd/euryphos-agent/device_certificate_activation.go
-          ! grep -Eq '30 \* 24|90 \* 24' cmd/euryphos-agent/device_certificate_renewal.go
-          grep -Fq 'pending.Status = "indeterminate"' cmd/euryphos-agent/main.go
-          grep -Fq 'state = "indeterminate"' cmd/euryphos-agent/main.go
-          grep -Fq 'TestRunClaimedJobDeadlinePersistsIndeterminateOutcome' cmd/euryphos-agent/cycle_test.go
-          grep -Fq -- '--enroll-once --nats-bootstrap' scripts/install.sh
-          grep -Fq 'resumeNATSBootstrapCertificate' cmd/euryphos-agent/main.go
-          grep -Fq 'NATS WSS bootstrap enrollment is required' cmd/euryphos-agent/main.go
-          ! grep -Fq '"/api/v1/enrollment"' cmd/euryphos-agent/main.go
-          grep -Fq 'Existing device identity retained; NATS certificate recovery will validate the saved certificate' scripts/install.sh
-          grep -Fq 'pending NATS certificate issuance will be resumed' scripts/install.sh
-          grep -Fq 'NATS_ENV_FILE="${CONFIG_DIR}/agent-nats.env"' scripts/install.sh
-          grep -Fq 'EnvironmentFile=/etc/euryphos/agent-nats.env' deploy/euryphos-agent.service
-          grep -Fq 'EURYPHOS_AGENT_NATS_URL' scripts/install.sh
-          grep -Fq 'Production NATS WSS URL must use TCP port 443.' scripts/install.sh
-          grep -Fq 'non-443 production WSS endpoint rejected' scripts/test-installer.sh
-          grep -Fq 'EURYPHOS_AGENT_NATS_CA_FILE' scripts/install.sh
-          grep -Fq 'EURYPHOS_AGENT_NATS_DEPLOYMENT_ID' scripts/install.sh
-          grep -Fq 'EURYPHOS_AGENT_NATS_BROKER_IDENTITIES' scripts/install.sh
-          ! sed -n '/^configure_nats_transport()/,/^configure_dedicated_agent_api_url()/p' scripts/install.sh | grep -Fq 'BOOTSTRAP_TOKEN'
-          ! grep -Fq -- '--bootstrap-token' scripts/install.sh
-          ! grep -Eq 'EURYPHOS_ENROLLMENT_(USERNAME|PASSWORD)' scripts/install.sh cmd/euryphos-agent/main.go
-          grep -Fq 'github.com/nats-io/nats.go v1.48.0' go.mod
-          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'InsecureSkipVerify: false' cmd/euryphos-agent/nats_transport.go
-          ! grep -Fq 'InsecureSkipVerify: true' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'verifyAgentBrokerCertificate' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'loadDedicatedBrokerCAPool' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'nats.SetCustomDialer' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'nats.CustomInboxPrefix(prefix)' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'agentNATSInboxPermission' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'agentNATSBootstrapSubject = "euryphos.v1.bootstrap.enroll"' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'func requestAgentNATSBootstrap' cmd/euryphos-agent/nats_transport.go
-          grep -Fq 'TestAgentNATSBootstrapCredentialValidation' cmd/euryphos-agent/nats_transport_test.go
-          grep -Fq 'TestAgentNATSTLSHandshakeVerifiesDNSAndNegotiatesHybridPQC' cmd/euryphos-agent/nats_transport_test.go
-          grep -Fq 'TestAgentNATSInboxIsPerSessionAndNarrowlyScoped' cmd/euryphos-agent/nats_transport_test.go
-          grep -Fq 'TestAgentNATSBootstrapEnrollmentAgainstPinnedServer' cmd/euryphos-agent/nats_enrollment_integration_test.go
+      - name: Verify Agent NATS-only transport contract
+        run: bash scripts/check-nats-only-transport.sh
       - name: Check tests
         run: go test ./...
 
@@ -187,6 +128,9 @@ jobs:
           cache: true
       - name: Test Windows Force Cancel process-tree termination
         run: go test ./cmd/euryphos-agent -run 'TestRunManagedProcess.*(ForceCancel|NaturalExit).*' -count=1 -v
+
+      - name: Test Windows broker trust DACLs and missing state key
+        run: go test ./cmd/euryphos-agent -run '^(TestBrokerCA|TestNewAgentNATSTLSConfig|TestAgentNATSTLS|TestLoadDedicatedBrokerCA|TestAgentStateDatabaseWithoutKey)' -count=1 -v
 
   supply-chain:
     runs-on: ubuntu-latest

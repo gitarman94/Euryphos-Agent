@@ -188,9 +188,6 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
 		linkInfo.Size() <= 0 || linkInfo.Size() > maxBrokerTrustBundleBytes {
 		return nil, errors.New("dedicated NATS broker CA bundle must be a bounded regular non-symlink file")
 	}
-	if linkInfo.Mode().Perm()&0022 != 0 {
-		return nil, errors.New("dedicated NATS broker CA bundle must not be group-writable or world-writable")
-	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open dedicated NATS broker CA bundle: %w", err)
@@ -202,6 +199,9 @@ func loadDedicatedBrokerCAPool(path string) (*x509.CertPool, error) {
 	}
 	if !os.SameFile(linkInfo, openedInfo) {
 		return nil, errors.New("dedicated NATS broker CA bundle changed while being opened")
+	}
+	if err := validateBrokerCAFilePermissions(file, openedInfo); err != nil {
+		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxBrokerTrustBundleBytes+1))
 	if err != nil {
