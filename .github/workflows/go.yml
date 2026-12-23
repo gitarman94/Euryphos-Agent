@@ -49,7 +49,8 @@ jobs:
       - name: Check tests
         run: go test ./...
       - name: Repeat NATS running-claim heartbeat regression 100 times
-        run: go test ./cmd/euryphos-agent -run '^TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly
+        run: |
+          go test ./cmd/euryphos-agent -run TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly -count=100 -timeout=2m
 
       - name: Run real Agent NATS bootstrap against pinned NATS Server
         shell: bash
