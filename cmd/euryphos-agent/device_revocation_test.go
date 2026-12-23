@@ -2,19 +2,14 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,15 +29,6 @@ type endpointDeviceServerCRLResponse struct {
 	RevokedCount int `json:"revoked_count"`
 }
 
-type agentServerCRLTestAuthority struct {
-	rootPEM   []byte
-	issuerPEM []byte
-	issuer    *x509.Certificate
-	issuerKey *ecdsa.PrivateKey
-	serverPair tls.Certificate
-	serverLeaf *x509.Certificate
-}
-
 type agentServerCRLTestState struct {
 	authority          *agentServerCRLTestAuthority
 	crlPEM             []byte
@@ -57,144 +43,6 @@ type agentServerCRLTestFixture struct {
 	server  *httptest.Server
 	state   *agentServerCRLTestState
 	crlPath string
-}
-
-func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Second)
-	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rootTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject: pkix.Name{CommonName: "Euryphos Test Root"},
-		NotBefore: now.Add(-time.Hour),
-		NotAfter: now.Add(48 * time.Hour),
-		IsCA: true,
-		BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		SubjectKeyId: []byte{1, 2, 3, 4},
-	}
-	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := x509.ParseCertificate(rootDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
-
-	issuerKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuerTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject: pkix.Name{CommonName: "Euryphos Online Issuing Intermediate"},
-		NotBefore: now.Add(-time.Hour),
-		NotAfter: now.Add(36 * time.Hour),
-		IsCA: true,
-		BasicConstraintsValid: true,
-		MaxPathLen: 0,
-		MaxPathLenZero: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		SubjectKeyId: []byte{5, 6, 7, 8},
-		AuthorityKeyId: root.SubjectKeyId,
-	}
-	issuerDER, err := x509.CreateCertificate(rand.Reader, issuerTemplate, root, &issuerKey.PublicKey, rootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer, err := x509.ParseCertificate(issuerDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuerDER})
-
-	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	brokerURI, err := url.Parse("spiffe://euryphos/deployment-01/broker-01/nats")
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(3),
-		Subject: pkix.Name{CommonName: "agent.example.test"},
-		NotBefore: now.Add(-time.Minute),
-		NotAfter: now.Add(12 * time.Hour),
-		BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
-		URIs: []*url.URL{brokerURI},
-		AuthorityKeyId: issuer.SubjectKeyId,
-	}
-	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, issuer, &serverKey.PublicKey, issuerKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverLeaf, err := x509.ParseCertificate(serverDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverKeyDER, err := x509.MarshalPKCS8PrivateKey(serverKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverChain := append(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER}),
-		issuerPEM...,
-	)
-	serverKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: serverKeyDER})
-	serverPair, err := tls.X509KeyPair(serverChain, serverKeyPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &agentServerCRLTestAuthority{
-		rootPEM: rootPEM,
-		issuerPEM: issuerPEM,
-		issuer: issuer,
-		issuerKey: issuerKey,
-		serverPair: serverPair,
-		serverLeaf: serverLeaf,
-	}
-}
-
-func (a *agentServerCRLTestAuthority) rootCertificate() *x509.Certificate {
-	block, _ := pem.Decode(a.rootPEM)
-	if block == nil {
-		return nil
-	}
-	root, _ := x509.ParseCertificate(block.Bytes)
-	return root
-}
-
-func (a *agentServerCRLTestAuthority) makeCRL(t *testing.T, number int64, revokeServer bool) []byte {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Second)
-	entries := []x509.RevocationListEntry{}
-	if revokeServer {
-		entries = append(entries, x509.RevocationListEntry{
-			SerialNumber: new(big.Int).Set(a.serverLeaf.SerialNumber),
-			RevocationTime: now.Add(-time.Minute),
-			ReasonCode: 1,
-		})
-	}
-	template := &x509.RevocationList{
-		Number: big.NewInt(number),
-		ThisUpdate: now.Add(-time.Minute),
-		NextUpdate: now.Add(24 * time.Hour),
-		RevokedCertificateEntries: entries,
-	}
-	der, err := x509.CreateRevocationList(rand.Reader, template, a.issuer, a.issuerKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
 }
 
 func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool) *agentServerCRLTestFixture {
