@@ -1,0 +1,9 @@
+{
+  "publication_at_transfer": "none",
+  "unrelated_dirty_worktrees_preserved": true,
+  "documentation_diff_check": "pass",
+  "separate_patch_hash_check": "pass",
+  "approvals": "unchanged",
+  "validation": "prior Windows/amd64 tests and Linux-target vet/cross-compilation are retained in the separate validation audit; no native Linux or host qualification was performed",
+  "machine_specific_paths": "redacted from published repository records"
+}
