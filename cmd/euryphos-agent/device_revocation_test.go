@@ -8,12 +8,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,40 +20,24 @@ import (
 	"time"
 )
 
-type endpointDeviceServerCRLResponse struct {
-	ProtocolVersion int `json:"protocol_version"`
-	Status string `json:"status"`
-	IssuerCertificatePEM string `json:"issuer_certificate_pem"`
-	CRLPEM string `json:"crl_pem"`
-	Number string `json:"number"`
-	ThisUpdate time.Time `json:"this_update"`
-	NextUpdate time.Time `json:"next_update"`
-	RevokedCount int `json:"revoked_count"`
-}
-
 type agentServerCRLTestAuthority struct {
 	rootPEM   []byte
 	issuerPEM []byte
 	issuer    *x509.Certificate
 	issuerKey *ecdsa.PrivateKey
-	serverPair tls.Certificate
 	serverLeaf *x509.Certificate
 }
 
 type agentServerCRLTestState struct {
-	authority          *agentServerCRLTestAuthority
-	crlPEM             []byte
-	crlRequests        int
-	crlRefreshes       int
-	heartbeatRequests  int
-	bearerRequests     int
+	authority *agentServerCRLTestAuthority
+	crlPEM    []byte
 }
 
 type agentServerCRLTestFixture struct {
 	client  *Client
-	server  *httptest.Server
 	state   *agentServerCRLTestState
 	crlPath string
+	caPath  string
 }
 
 func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
@@ -141,25 +122,11 @@ func newAgentServerCRLTestAuthority(t *testing.T) *agentServerCRLTestAuthority {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverKeyDER, err := x509.MarshalPKCS8PrivateKey(serverKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverChain := append(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER}),
-		issuerPEM...,
-	)
-	serverKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: serverKeyDER})
-	serverPair, err := tls.X509KeyPair(serverChain, serverKeyPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &agentServerCRLTestAuthority{
 		rootPEM: rootPEM,
 		issuerPEM: issuerPEM,
 		issuer: issuer,
 		issuerKey: issuerKey,
-		serverPair: serverPair,
 		serverLeaf: serverLeaf,
 	}
 }
@@ -207,7 +174,6 @@ func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool)
 	configPath := filepath.Join(configDir, "agent.json")
 	deviceID := "device_crl_test_123"
 	cfg := Config{
-		ServerURL: "https://unused-server.example.test",
 		DeviceID: deviceID,
 		DeviceToken: "device-token",
 	}
@@ -226,66 +192,16 @@ func newAgentDeviceCRLTestFixture(t *testing.T, number int64, revokeServer bool)
 	if err := os.WriteFile(caPath, authority.rootPEM, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg.ServerCAFile = caPath
-	state := &agentServerCRLTestState{
-		authority: authority,
-		crlPEM: authority.makeCRL(t, number, revokeServer),
-	}
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			state.bearerRequests++
-		}
-		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
-			http.Error(w, "device mTLS client certificate required", http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/devices/"+deviceID+"/identity/revocation-list":
-			state.crlRequests++
-			_, metadata, err := inspectEndpointDeviceServerCRL(
-				state.crlPEM, authority.issuer, time.Now().UTC(), false,
-			)
-			if err != nil {
-				http.Error(w, "invalid test CRL", http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(endpointDeviceServerCRLResponse{
-				ProtocolVersion: endpointDeviceServerCRLProtocolVersion,
-				Status: "current",
-				IssuerCertificatePEM: string(authority.issuerPEM),
-				CRLPEM: string(state.crlPEM),
-				Number: metadata.Number.String(),
-				ThisUpdate: metadata.ThisUpdate,
-				NextUpdate: metadata.NextUpdate,
-				RevokedCount: metadata.RevokedCount,
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/devices/"+deviceID+"/heartbeat":
-			state.heartbeatRequests++
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		MaxVersion: tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
-		Certificates: []tls.Certificate{authority.serverPair},
-		ClientAuth: tls.RequireAnyClientCert,
-	}
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	cfg.AgentAPIURL = server.URL
-	crlPath, err := endpointDeviceServerCRLPath(configPath)
+	state := &agentServerCRLTestState{authority: authority, crlPEM: authority.makeCRL(t, number, revokeServer)}
+		crlPath, err := endpointDeviceServerCRLPath(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &agentServerCRLTestFixture{
-		client: &Client{cfg: cfg, http: &http.Client{Timeout: 5 * time.Second}, configPath: configPath},
-		server: server,
+		client: &Client{cfg: cfg, configPath: configPath},
 		state: state,
 		crlPath: crlPath,
+		caPath: caPath,
 	}
 }
 
@@ -297,7 +213,7 @@ func TestAgentNATSTLSRejectsCRLRevokedBroker(t *testing.T) {
 	config := AgentNATSConfig{
 		URL: "wss://127.0.0.1:443",
 		ServerName: "127.0.0.1",
-		CAFile: fixture.client.cfg.ServerCAFile,
+		CAFile: fixture.caPath,
 		DeploymentID: "deployment-01",
 		BrokerIdentities: []string{"spiffe://euryphos/deployment-01/broker-01/nats"},
 		DeviceID: fixture.client.cfg.DeviceID,

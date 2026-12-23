@@ -204,9 +204,8 @@ func validateAgentNATSInventoryUploadCorrelation(ack agentNATSInventoryUploadAck
 		return errors.New("NATS inventory acknowledgement correlation does not match the pending snapshot")
 	}
 	if !ack.Accepted {
-		return &HTTPStatusError{
+		return &NATSStatusError{
 			StatusCode: ack.HTTPStatus,
-			Path: "/api/v1/devices/" + pending.DeviceID + "/inventory",
 			Code: ack.Error,
 		}
 	}

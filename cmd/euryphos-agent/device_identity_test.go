@@ -9,8 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -36,27 +34,16 @@ func TestEnrollRequiresNATSBootstrapAndDoesNotUseHTTPS(t *testing.T) {
 		t.Skip("file-backed endpoint identity storage is Linux-only")
 	}
 	const bootstrap = "0123456789abcdef0123456789abcdef-bootstrap"
-	requests := 0
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer server.Close()
 
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", bootstrap)
 	configPath := filepath.Join(makeSecureIdentityTestDir(t), "agent.json")
 	client := &Client{
-		cfg: Config{ServerURL: server.URL},
-		http: server.Client(),
 		configPath: configPath,
 		natsBootstrapEnrollment: true,
 	}
 	err := client.enroll(configPath)
 	if err == nil || !strings.Contains(err.Error(), "NATS enrollment requires EURYPHOS_AGENT_NATS_URL") {
 		t.Fatalf("missing NATS configuration was not rejected clearly: %v", err)
-	}
-	if requests != 0 {
-		t.Fatalf("Agent attempted %d HTTPS enrollment requests; want zero", requests)
 	}
 	if _, exists := os.LookupEnv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"); exists {
 		t.Fatal("temporary bootstrap credential remained in the Agent process environment")
@@ -68,7 +55,7 @@ func TestEnrollRequiresNATSBootstrapAndDoesNotUseHTTPS(t *testing.T) {
 
 func TestEnrollRejectsInvalidBootstrapAndClearsEnvironment(t *testing.T) {
 	t.Setenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN", "too-short")
-	client := &Client{natsBootstrapEnrollment: true, http: &http.Client{}}
+	client := &Client{natsBootstrapEnrollment: true}
 	err := client.enroll(filepath.Join(t.TempDir(), "agent.json"))
 	if err == nil || !strings.Contains(err.Error(), "32 to 256 non-whitespace characters") {
 		t.Fatalf("invalid bootstrap credential was not rejected clearly: %v", err)
