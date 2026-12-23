@@ -204,7 +204,11 @@ if ! cmp -s "$ARTIFACT_DIR/expected-module-versions.tsv" "$ARTIFACT_DIR/discover
 fi
 
 awk -F '\t' '$4 == 0 { print $1 }' "$MODULE_SOURCE_MAP" | sort -u > "$ARTIFACT_DIR/expected-unlicensed-module-ids.txt"
-jq -r '.packages[] | select(.licenseConcluded == "NOASSERTION") | (.sourceInfo | capture("/(?<id>[0-9a-f]{20})/go\\.mod$").id)' \
+jq -r '.packages[]
+  | select(any(.externalRefs[]?; .referenceCategory == "PACKAGE-MANAGER" and (.referenceLocator | startswith("pkg:golang/"))))
+  | select(.licenseConcluded == "NOASSERTION")
+  | select((.sourceInfo // "") | test("/[0-9a-f]{20}/go\\.mod$"))
+  | (.sourceInfo | capture("/(?<id>[0-9a-f]{20})/go\\.mod$").id)' \
   "$ARTIFACT_DIR/go-module-sources.spdx.json" | sort -u > "$ARTIFACT_DIR/discovered-unlicensed-module-ids.txt"
 if ! cmp -s "$ARTIFACT_DIR/expected-unlicensed-module-ids.txt" "$ARTIFACT_DIR/discovered-unlicensed-module-ids.txt"; then
   echo "Syft unlicensed package IDs do not match modules without root-level license evidence" >&2
