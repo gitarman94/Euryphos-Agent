@@ -1,37 +1,30 @@
 # Euryphos-Agent — Continuation Handoff
 
-## Active CRL regression continuation — 2026-12-22
-
-Main baseline: Agent `23658c320f33d19acd055c323b9b533d9aa73e99`;
-Server `3afa20d6990912974ea238c84631ff9496ef8629`. The isolated
-`fix/crl-consumer-regressions-20261222` pair ports the missing Server #181 /
-Agent #78 regressions without importing their stale bases. Reusable authority
-support and new broker callback negatives live in `nats_crl_test.go`, independent
-of the transitional HTTP fixture. Existing revoked, receipt and restart tests
-remain intact. No runtime, dependency, license, freshness or session-policy change.
-
-**Single next action:** validate/review this exact-source pair on native Linux,
-including ten repetitions of the CRL consumers, both readonly suites/vet and
-checksum-pinned NATS integration; record results on the paired PRs and Server
-#107. Windows locally reproduces the separately tracked CA permission and
-heartbeat failures; it cannot execute Linux-only device-mTLS tests. Existing
-runtime/heartbeat diagnostics are not incorporated or accepted by this branch.
-
-Keep W1/W2 -> Server #22 acceptance -> accepted Agent package + A1 -> A5 ->
-independent source review -> production approval. Actual owner hosts, W2 procedure
-approval, scanner-license disposition (#86), independent reviews and #107
-freshness/established-session decisions remain external dependencies. Gate 0 OPEN;
-Gate 1 BLOCKED. No merge, release, installation or host acceptance is authorized.
-The earlier snapshots below are historical; refresh live GitHub before continuing.
-
-**Snapshot:** 2026-12-21  
+**Snapshot:** 2026-12-23 (live-state reconciliation)  
 **Repository:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Maturity:** early development; not production-ready.
 
 This file is the Agent continuation note. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) and [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md) on Server `main` are the canonical P0-A continuation references. Verify live GitHub state before continuing.
 
-## Current cross-repository checkpoint — 2026-12-21
+## Current cross-repository checkpoint — 2026-12-23
+
+**Verified source baselines and cross-repository pin:** Server product code remains at baseline `3afa20d6990912974ea238c84631ff9496ef8629`; its subsequent default-branch changes are documentation-only. The Server paired NATS integration workflow pins Agent source `1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec`. Agent `main` was verified ahead and zero behind that pin; the full delta consists only of `README.md` and `docs/PROJECT_HANDOFF.md`. No Agent runtime/build source is missing from the Server integration pin. Recheck live branch heads and exact-head Actions before acting. The Server [Implementation Backlog](https://github.com/gitarman94/Euryphos/blob/main/docs/IMPLEMENTATION_BACKLOG.md) remains the single pending-work queue; do not create a divergent Agent backlog. The Server [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md), [Alpha Test Plan](https://github.com/gitarman94/Euryphos/blob/main/docs/ALPHA_TEST_PLAN.md), [Installer Operator Runbook](https://github.com/gitarman94/Euryphos/blob/main/docs/INSTALLER_OPERATOR_RUNBOOK.md), and [Crypto Transport Profile](https://github.com/gitarman94/Euryphos/blob/main/docs/CRYPTO_TRANSPORT_PROFILE.md) are the current cross-repository references. Neither default branch contains a dedicated ADR directory; approved decisions remain in these canonical records and the linked owner-approved issues. Do not infer new decisions from stale checkpoint prose.
+
+**P0-A is still the first product/installer gate.** Server PR #190 is merged as `b01436660bb398701aef135eeb3dd0265e383f25`; Server PR #192 is merged as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; documentation PR #195 is merged as `2ab55de5d7984197b49ef02b945a826198a458f3`. Use only the current-main Setup candidate from [Server run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [#17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350), pinned to source `486fbd2bd96d8acdd409700833408a78cf036236`, archive SHA-256 `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. Exact-main hosted Go/supply-chain, Setup browser-trust, Debian 13/systemd container installer, hybrid/composite SSH, seven prerequisite-image checks and paired live NATS passed. These are hosted CI/container results only.
+
+**Required owner sequence:** W1 actual workstation browser-root fingerprint/import/removal and Setup restart/reconnect; then issue [Server #22](https://github.com/gitarman94/Euryphos/issues/22) on one disposable full Debian 13/systemd VM or bare-metal host with SELinux Enforcing. Prove the all-in-one Master + local SQLite + mandatory co-located NATS install, activation/readiness, negative tests, rollback/interruption, SSH-loss/read-only recovery and actual reboot. The GitHub integration cannot access the owner's workstation or disposable host; do not claim these checks or close #22 based on CI/container runs. Only after #22 acceptance proceed to one, then five, separate Agents under [Server #53](https://github.com/gitarman94/Euryphos/issues/53). The Server backlog makes this dependency explicit.
+
+**Current Agent source/validation PRs:** Agent #87 (`4e5dbd6a35e71d60ac8c928ad1b9d134d390c26e`), #90 (`0239653895c11f421901c11c08808fcabdbb7b10`) and #91 (`2ca9699a8e3e366b83e9edf4344bf9473f26029b`) remain open drafts. Validation-only PR [#96](https://github.com/gitarman94/Euryphos-Agent/pull/96) at `ccd9533985433c5f95841610fe0e95ca3f3eb765` passed exact-head Go validation [#51304695952](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304695952) and workflow lint [#51304696036](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304696036); it does not merge source changes or replace independent review, overlap resolution, or the 30 Windows skips documented for the #87 overlap. Keep all source/validation PRs draft until the documented reviews and integration criteria are met.
+
+**Agent supply-chain gate:** Agent [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) remains open/draft at `0a894cc157995ae300a247bc1c457bf6fe3d502f`. Latest exact-head push/PR runs [#51308923831](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308923831) / [#51308933367](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308933367) pass Go validation and Windows process-tree tests but fail at the required Grant license-policy gate. The current log reports 356 packages: 329 allowed, 27 denied and four unlicensed. This is an intentional fail-closed policy finding, not a green supply-chain check. Do not add exceptions, ignores or dependency changes without the owner-approved disposition required by DEC-086. This is not a prerequisite to the Server-only W1/#22 alpha; it blocks acceptance of an Agent package for #53/release.
+
+**Security/architecture gates:** PQC Gate 0 remains open and Gate 1 blocked under [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183). Preserve TLS 1.3 hybrid key establishment on every required TLS leg with no classical-only fallback; direct Agent WSS to NATS on IPv4/TCP 443; native Master-to-NATS TCP remains loopback-only; no Agent SSH or HTTPS management fallback. Multi-node/multi-NATS and HA remain out of the supported P0-A profile and are tracked separately by [Server issue #171](https://github.com/gitarman94/Euryphos/issues/171). NATS-only legacy HTTP compatibility retirement remains paired work under [Server issue #173](https://github.com/gitarman94/Euryphos/issues/173), downstream of the P0-A/#22/#53 order.
+
+The previous December 21 checkpoint below is retained as history only; its artifact pin, branch heads and Actions run statuses are superseded by this section.
+
+## Historical checkpoint — 2026-12-21 (superseded)
+
 
 **Server P0-A integration:** Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190) is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`. Its exact-head push/PR Go, supply-chain, hybrid/composite OpenSSH and paired live NATS checks passed. Server P0-A PR [#192](https://github.com/gitarman94/Euryphos/pull/192) is merged as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`. Server main subsequently received documentation synchronization commit `6aed9fe9c3672b58ca09cb9c8ad7cba371af072d`; current main-branch validation is pending. On merge commit `ac9dc419`, supply-chain and seven minimal-image installer checks passed, paired live NATS [#50888924722](https://github.com/gitarman94/Euryphos/actions/runs/50888924722) passed, and the Go `validate`, OpenSSH hybrid/composite and Debian 13/systemd Setup-over-SSH jobs remain in progress in push run [#50888924750](https://github.com/gitarman94/Euryphos/actions/runs/50888924750). The documentation-only `6aed9fe9` push started a paired NATS run [#50889258069](https://github.com/gitarman94/Euryphos/actions/runs/50889258069); check live Actions for its result.
 

@@ -67,7 +67,7 @@ CI generates SPDX JSON and CycloneDX JSON SBOMs with pinned FOSS Syft, checks de
 
 ## Build from source
 
-Requires Go 1.27.0 or later; the repository pins toolchain Go 1.27.4 for the required hybrid PQC TLS groups.
+The module language version is Go 1.27.0; the repository pins toolchain Go 1.27.5 for the required hybrid PQC TLS groups.
 
 ~~~bash
 git clone https://github.com/gitarman94/Euryphos-Agent.git
