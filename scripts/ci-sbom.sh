@@ -96,6 +96,7 @@ LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
 MODULE_SOURCE_MAP="$ARTIFACT_DIR/module-source-map.tsv"
 : > "$MODULE_SOURCE_MAP"
 mkdir -p "$LICENSE_SCAN_DIR"
+GOMODCACHE_DIR="$(go env GOMODCACHE)"
 
 # Use one isolated synthetic main module per real module/version pair. Each
 # go.mod requires exactly that dependency so Syft emits one versioned package
@@ -114,7 +115,6 @@ while IFS= read -r module_version; do
   module_path="$(printf '%s' "$module_version" | sed 's/@[^@]*$//')"
   module_version_only="$(printf '%s' "$module_version" | sed 's/^.*@//')"
 
-  printf '%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" >> "$MODULE_SOURCE_MAP"
   printf 'module example.com/euryphos-license-scan/%s\n\ngo 1.27.0\n\nrequire (\n\t%s %s\n)\n' \
     "$target_name" "$module_path" "$module_version_only" > "$target_dir/go.mod"
 
@@ -124,21 +124,48 @@ while IFS= read -r module_version; do
     echo "Generated Go module scan manifest is invalid for $module_version" >&2
     exit 1
   fi
+
+  # Syft resolves Go licenses from the exact path pattern
+  # **/go/pkg/mod/<escaped-module>@<version>/*. Stage only root-level license
+  # evidence there; do not pull in test, example, vendored or nested licenses.
+  module_cache_relative="$(realpath --relative-to="$GOMODCACHE_DIR" "$module_dir")"
+  case "$module_cache_relative" in
+    ""|"."|../*|*/../*|/*)
+      echo "Go module source path is outside GOMODCACHE for $module_version" >&2
+      exit 1
+      ;;
+  esac
+  license_evidence_dir="$LICENSE_SCAN_DIR/go/pkg/mod/$module_cache_relative"
+  mkdir -p "$license_evidence_dir"
+  evidence_count=0
+  shopt -s nullglob nocaseglob
+  for evidence in "$module_dir"/LICENSE "$module_dir"/LICENSE.* \
+                  "$module_dir"/COPYING "$module_dir"/COPYING.* \
+                  "$module_dir"/NOTICE "$module_dir"/NOTICE.* \
+                  "$module_dir"/PATENTS "$module_dir"/PATENTS.*; do
+    if [[ -f "$evidence" && ! -L "$evidence" ]]; then
+      cp -- "$evidence" "$license_evidence_dir/"
+      evidence_count=$((evidence_count + 1))
+    fi
+  done
+  shopt -u nullglob nocaseglob
+
+  printf '%s\t%s\t%s\t%s\n' "$target_name" "$module_path" "$module_version_only" "$evidence_count" >> "$MODULE_SOURCE_MAP"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
 jq -Rn '
   reduce inputs as $line ({};
     ($line | split("\t")) as $parts |
-    .[$parts[0]] = {name: $parts[1], version: $parts[2]}
+    .[$parts[0]] = {name: $parts[1], version: $parts[2], root_license_files: ($parts[3] | tonumber)}
   )
 ' "$MODULE_SOURCE_MAP" > "$ARTIFACT_DIR/module-source-map.json"
 
-# Resolve license text only from the exact module versions in Go's local
-# module cache. Remote license lookup remains disabled.
+# Read only the explicitly staged root-level license evidence above. Local
+# cache and remote license discovery remain disabled to prevent recursive
+# inclusion of unrelated nested files.
 cat > "$TOOLS_DIR/syft-config.yaml" <<EOF
 golang:
-  search-local-mod-cache-licenses: true
-  local-mod-cache-dir: "$(go env GOMODCACHE)"
+  search-local-mod-cache-licenses: false
   use-packages-lib: false
 EOF
 
