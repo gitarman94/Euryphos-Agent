@@ -334,12 +334,16 @@ first_pid=$!
 PATH="$TMP/race-bin:$PATH" TEST_RACER=two OUTPUT_DIR="$TEST_RACE_OUTPUT" \
   bash "$fixture/scripts/evaluate-go-licenses.sh" > "$TMP/concurrent-two.log" 2>&1 &
 second_pid=$!
-set +e
-wait "$first_pid"
-first_status=$?
-wait "$second_pid"
-second_status=$?
-set -e
+if wait "$first_pid"; then
+  first_status=0
+else
+  first_status=$?
+fi
+if wait "$second_pid"; then
+  second_status=0
+else
+  second_status=$?
+fi
 if [[ "$first_status" -eq 0 && "$second_status" -ne 0 ]]; then
   rejected_log="$TMP/concurrent-two.log"
 elif [[ "$second_status" -eq 0 && "$first_status" -ne 0 ]]; then
