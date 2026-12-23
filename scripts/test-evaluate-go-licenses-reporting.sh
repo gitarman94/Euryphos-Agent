@@ -71,9 +71,9 @@ name=go-licenses
 [[ "$PWD" != "$TEST_SOURCE" ]] || name=agent
 if [[ " $* " == *" --include_tests "* ]]; then
   [[ "$name" == agent ]] || exit 93
-  printf '%s %s/%s project-tests\\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
+  printf '%s %s/%s project-tests\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
 else
-  printf '%s %s/%s dependency-modules\\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
+  printf '%s %s/%s dependency-modules\n' "$name" "$GOOS" "$GOARCH" >> "$TEST_CALLS"
 fi
 if [[ "$TEST_FAILURE" == scanner && "$name" == agent && "$GOOS" == linux ]]; then
   echo 'simulated scanner package-load failure' >&2
