@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -92,3 +93,45 @@ func TestValidateAgentMTLSURLsRequiresHTTPSForBootstrap(t *testing.T) {
 		t.Fatalf("legacy non-mTLS mode should not be changed by the mTLS validator: %v", err)
 	}
 }
+
+func TestDeviceMTLSHTTPVerifyConnectionEnforcesProtectedServerCRL(t *testing.T) {
+	fixture := newAgentDeviceCRLTestFixture(t, 1, false)
+	agentHTTP, err := newDeviceMTLSHTTPClientWithCRL(fixture.client.cfg, fixture.crlPath)
+	if err != nil {
+		t.Fatalf("construct device mTLS HTTP client with CRL validation: %v", err)
+	}
+	transport, ok := agentHTTP.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil || transport.TLSClientConfig.VerifyConnection == nil {
+		t.Fatal("device mTLS HTTP transport did not install its protected-CRL VerifyConnection callback")
+	}
+	state := tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{
+			fixture.state.authority.serverLeaf,
+			fixture.state.authority.issuer,
+		},
+		VerifiedChains: [][]*x509.Certificate{{
+			fixture.state.authority.serverLeaf,
+			fixture.state.authority.issuer,
+			fixture.state.authority.rootCertificate(),
+		}},
+	}
+	verify := transport.TLSClientConfig.VerifyConnection
+	if err := verify(state); err == nil {
+		t.Fatal("device mTLS Server TLS accepted a missing protected CRL")
+	}
+	if err := writeProtectedIdentityFileExclusive(fixture.crlPath, fixture.state.crlPEM, maxEndpointDeviceServerCRLBytes); err != nil {
+		t.Fatalf("provision current protected Server CRL: %v", err)
+	}
+	if err := verify(state); err != nil {
+		t.Fatalf("current signed Server CRL rejected a valid Agent API Server certificate: %v", err)
+	}
+
+	revoked := fixture.state.authority.makeCRL(t, 2, true)
+	if err := atomicReplaceEndpointDeviceServerCRL(fixture.crlPath, revoked); err != nil {
+		t.Fatalf("publish higher-numbered CRL revoking Agent API Server certificate: %v", err)
+	}
+	if err := verify(state); err == nil {
+		t.Fatal("device mTLS HTTP accepted an Agent API Server certificate revoked by the current protected CRL")
+	}
+}
+
