@@ -1,8 +1,9 @@
 # Euryphos Agent — Project Handoff
 
 **Updated:** 2026-12-27  
-**Agent main:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
-**Server main:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`
+**Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
+**Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
+Both main branches subsequently received documentation-only workflow updates (Server PR #206 and Agent PR #103). Verify live branch heads before development.
 
 ## Current role and boundaries
 
