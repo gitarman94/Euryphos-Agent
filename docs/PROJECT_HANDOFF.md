@@ -3,7 +3,7 @@
 **Updated:** 2026-12-27  
 **Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
 **Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
-Both main branches subsequently received documentation-only workflow updates (Server PR #206 and Agent PR #103). Verify live branch heads before development.
+Live main heads: Server `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`; Agent `7edad852a9ee781b086d6d5cb51ecdfe0aebe812`. Server Go/installer validation [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) and paired NATS integration [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) passed; Agent Go validation [#52133973379](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) passed. The current Server Setup test candidate and full Debian 13 operator steps are linked from the Server [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md).
 
 ## Current role and boundaries
 
@@ -26,6 +26,8 @@ These are drafts, not merged work; verify their live heads and CI before acting:
 - [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90) — broker CA trust permissions.
 - [#91](https://github.com/gitarman94/Euryphos-Agent/pull/91) — NATS heartbeat test synchronization.
 - [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) — dependency license SBOM discovery; disposition still blocks accepted Agent packaging.
+- [#99](https://github.com/gitarman94/Euryphos-Agent/pull/99) — negotiated hybrid TLS for Agent NATS sessions; Gate 1 remains downstream of Gate 0.
+- [#101](https://github.com/gitarman94/Euryphos-Agent/pull/101) and [#102](https://github.com/gitarman94/Euryphos-Agent/pull/102) — draft continuation/test work for the Server CRL-session enforcement and legacy HTTP mTLS path; not prerequisites for the Server-only Debian 13 alpha.
 
 ## Canonical references
 
