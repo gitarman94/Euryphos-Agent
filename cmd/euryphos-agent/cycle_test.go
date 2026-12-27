@@ -42,6 +42,7 @@ func TestNormalizeJobTimeoutSeconds(t *testing.T) {
 func TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly(t *testing.T) {
 	var deviceHeartbeats, jobHeartbeats, httpRequests int32
 	var lastSequence uint64
+	heartbeatsDelivered := make(chan struct{})
 	server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		atomic.AddInt32(&httpRequests,1)
 		http.Error(w,"Agent Job heartbeat must not use HTTPS",http.StatusForbidden)
@@ -59,15 +60,25 @@ func TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly(t *testing.T) {
 				t.Errorf("invalid NATS running-claim heartbeat: pending=%+v sequence=%d previous=%d",got,sequence,lastSequence)
 			}
 			lastSequence=sequence
-			atomic.AddInt32(&jobHeartbeats,1)
+			if atomic.AddInt32(&jobHeartbeats,1)==2 {
+				close(heartbeatsDelivered)
+			}
 			return nil
 		},
 	}
 	stop:=client.startJobHeartbeat(context.Background(),pending,5*time.Millisecond)
-	time.Sleep(30*time.Millisecond)
+	defer stop()
+	// Wait for two delivered running-claim heartbeats, not an assumed number
+	// of ticker intervals. stop joins the worker before inspecting its state.
+	select {
+	case <-heartbeatsDelivered:
+	case <-time.After(5*time.Second):
+		t.Fatalf("timed out waiting for two NATS heartbeats: device=%d job=%d",
+			atomic.LoadInt32(&deviceHeartbeats),atomic.LoadInt32(&jobHeartbeats))
+	}
 	stop()
-	if got:=atomic.LoadInt32(&deviceHeartbeats);got==0{t.Fatal("long-running job did not refresh the device heartbeat over NATS")}
-	if got:=atomic.LoadInt32(&jobHeartbeats);got==0{t.Fatal("long-running job did not renew its running claim over NATS")}
+	if got:=atomic.LoadInt32(&deviceHeartbeats);got<2{t.Fatalf("long-running job delivered only %d device heartbeats over NATS",got)}
+	if got:=atomic.LoadInt32(&jobHeartbeats);got<2{t.Fatalf("long-running job delivered only %d running-claim heartbeats over NATS",got)}
 	if got:=atomic.LoadInt32(&httpRequests);got!=0{t.Fatalf("Agent used HTTPS for %d Job heartbeat requests",got)}
 	if lastSequence<2{t.Fatalf("heartbeat sequence did not advance across retries: %d",lastSequence)}
 }
