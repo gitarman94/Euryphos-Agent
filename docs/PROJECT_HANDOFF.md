@@ -3,7 +3,7 @@
 **Updated:** 2026-12-27  
 **Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
 **Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
-Live main heads: Server `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`; Agent `7edad852a9ee781b086d6d5cb51ecdfe0aebe812`. Server Go/installer validation [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) and paired NATS integration [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) passed; Agent Go validation [#52133973379](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) passed. The current Server Setup test candidate and full Debian 13 operator steps are linked from the Server [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md).
+The current Server Setup candidate was built from Server main commit `f04e00dc75bcdccbddb37f90a93ec5b6026ab890` (reviewed product-code baseline `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`). The Agent reviewed product-code baseline remains `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; subsequent commits have updated handoff/workflow documentation only. Server Go/installer validation [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) and paired NATS integration [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) passed; Agent Go validation [#52133973379](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) passed. The current Server Setup test candidate and full Debian 13 operator steps are linked from the Server [Project Handoff](https://github.com/gitarman94/Euryphos/blob/main/docs/PROJECT_HANDOFF.md).
 
 ## Current role and boundaries
 
