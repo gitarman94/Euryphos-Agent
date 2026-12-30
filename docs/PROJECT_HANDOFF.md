@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-30  
 **Reviewed Agent code baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`  
-**Reviewed Server source baseline:** `2ce7282427a28d987e7798d30f6ae8cfd70fa7fc`
+**Reviewed Server product-code baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`
 
 Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into `main` as `2ce7282427a28d987e7798d30f6ae8cfd70fa7fc`. Setup now runs on the infrastructure controller and originates SSH to target infrastructure servers; the administrator workstation is browser-only and is never an SSH endpoint. Setup creates an ephemeral composite ML-DSA-44/Ed25519 SSH client keypair in controller process memory and exposes only its public key. The operator obtains a short-lived User CA-signed composite SSH user certificate and submits only that certificate and the User CA public key through the authenticated browser UI. Password SSH authentication is disabled in this alpha; the target must already trust the User CA public key through `TrustedUserCAKeys`, and first-use host identity is approved by out-of-band fingerprint. This flow is part of the current unsigned disposable alpha candidate. The separate browser HTTPS trust bootstrap remains: Setup prints its temporary public ML-DSA root and DER SHA-256 fingerprint for workstation-local copy/paste/import. That trust bootstrap does not require SSH/scp. The 256-bit URL-fragment Setup session token and TLS certificate validation remain required.
 
